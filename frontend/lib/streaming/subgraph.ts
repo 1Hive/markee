@@ -13,6 +13,8 @@ export interface BoardTotals {
 export interface BackerPosition {
   contributed: bigint
   rate: bigint
+  gross?: bigint
+  refunded?: bigint
 }
 
 interface SnapshotRow {
@@ -142,12 +144,13 @@ function endpoint(): string {
   return process.env.STREAMING_SUBGRAPH_URL || DEFAULT_ENDPOINT
 }
 
-async function query<T>(q: string, variables: Record<string, unknown>): Promise<T> {
+async function query<T>(q: string, variables: Record<string, unknown>, signal?: AbortSignal): Promise<T> {
   const res = await fetch(endpoint(), {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ query: q, variables }),
     cache: 'no-store',
+    signal,
   })
   if (!res.ok) throw new Error(`subgraph HTTP ${res.status}`)
   const json = await res.json() as { data?: T; errors?: { message: string }[] }
@@ -288,6 +291,7 @@ export async function fetchBackerPositions(
   boards: readonly string[],
   token: string,
   atTimestamp: bigint,
+  signal?: AbortSignal,
 ): Promise<Map<string, BackerPosition>> {
   const out = new Map<string, BackerPosition>()
   if (boards.length === 0) return out
@@ -302,7 +306,7 @@ export async function fetchBackerPositions(
     // entity per close/reopen, so a single page silently truncates a long history into a low total.
     for (let skip = 0; ; skip += PAGE) {
       const { streams } = await query<{ streams: BackerStreamRow[] }>(
-        BACKER_STREAM_QUERY, { sender, token: tokenId, receivers: batch, skip },
+        BACKER_STREAM_QUERY, { sender, token: tokenId, receivers: batch, skip }, signal,
       )
       for (const row of streams) {
         const board = row.receiver.id.toLowerCase()
@@ -312,9 +316,10 @@ export async function fetchBackerPositions(
         // A board can hold several Stream entities for one sender: each close/reopen starts a new one.
         if (entry) {
           entry.contributed += streamed
+          entry.gross = (entry.gross ?? 0n) + streamed
           entry.rate += rate
         } else {
-          out.set(board, { contributed: streamed, rate })
+          out.set(board, { contributed: streamed, rate, gross: streamed, refunded: 0n })
         }
       }
       if (streams.length < PAGE) break
@@ -325,7 +330,7 @@ export async function fetchBackerPositions(
     const members: BackerMemberRow[] = []
     for (let skip = 0; ; skip += PAGE) {
       const { poolMembers } = await query<{ poolMembers: BackerMemberRow[] }>(
-        BACKER_REFUND_QUERY, { account: sender, token: tokenId, admins: batch, skip },
+        BACKER_REFUND_QUERY, { account: sender, token: tokenId, admins: batch, skip }, signal,
       )
       members.push(...poolMembers)
       if (poolMembers.length < PAGE) break
@@ -346,6 +351,7 @@ export async function fetchBackerPositions(
         memberRate, BigInt(member.pool.updatedAtTimestamp), atTimestamp,
       )
       entry.contributed = entry.contributed > refunded ? entry.contributed - refunded : 0n
+      entry.refunded = (entry.refunded ?? 0n) + refunded
       entry.rate = entry.rate > memberRate ? entry.rate - memberRate : 0n
     }
   }
