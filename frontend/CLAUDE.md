@@ -104,6 +104,8 @@ Contract addresses and ABIs are in `lib/contracts/addresses.ts` and `lib/contrac
 | `views:github:{address}` | Cached traffic data | 1 hour |
 | `cache:superfluid:leaderboards` | Cached Superfluid leaderboard API response | 60 s |
 | `cache:github:leaderboards` | Cached GitHub leaderboard API response | 60 s |
+| `cache:revnet:inflow` | All-time ETH into the Markee Revnet (v5 + v6, all chains) from Bendystraw, for the revenue metric (`lib/revenue/revnet.ts`) | 10 min |
+| `cache:revnet:inflow:last` | Last good copy of the above, served when Bendystraw is down | none |
 | `creator:sf:{address}` | Creator (msg.sender) of a Superfluid leaderboard, for display only and never for authorization | permanent |
 
 ## Integrations

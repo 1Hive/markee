@@ -19,6 +19,8 @@ import { getEthPriceUsdWithin } from '@/lib/server/ethPrice'
 import { originalAddress } from '@/lib/contracts/successorAliases'
 import { isDisqualifiedBoard } from '@/lib/leaderboards/disqualified'
 import { verificationStatusFor } from '@/lib/leaderboards/verificationStatus'
+import { getRevnetInflow } from '@/lib/revenue/revnet'
+import { beneficiaryPayoutsWei, platformRevenue } from '@/lib/revenue/platformRevenue'
 
 export const dynamic = 'force-dynamic'
 
@@ -40,6 +42,8 @@ async function loadListing(request: Request) {
     // get every metric in one response instead of waiting on a separate price call.
     // Never let slow price providers hold up the listing: without a price in time, USD totals are omitted.
     const ethPricePromise = getEthPriceUsdWithin()
+    // Bendystraw, not RPC: cached for 10 minutes and never throws (null when it has never been read).
+    const revnetPromise = getRevnetInflow()
 
     // Fetch all platform APIs in parallel
     const [oiRes, githubRes, sfRes, fsRes] = await Promise.all([
@@ -152,10 +156,17 @@ async function loadListing(request: Request) {
       ? Math.round(parseFloat(totalPlatformFunds) * ethPriceUsd)
       : null
 
+    // Revenue counts every sign, verified or not: an unverified sign's payments still reach its
+    // beneficiary and the Revnet. Null when the Revnet total is unavailable; pages then fall back
+    // to totalPlatformFunds.
+    const revnet = await revnetPromise
+    const revenue = revnet ? platformRevenue(revnet, beneficiaryPayoutsWei(preFilterLeaderboards), ethPriceUsd) : null
+
     const payload = {
       leaderboards,
       totalPlatformFunds,
       totalPlatformFundsUsd,
+      revenue,
       ethPriceUsd,
       counts: {
         website: oiLeaderboards.length,

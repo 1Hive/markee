@@ -24,6 +24,7 @@ import { MONO, PINK, BLUE, GREEN, BG2, BG, TEXT2, TEXT, MUTED, BORDER } from '@/
 import { useBoardIntegrations } from '@/lib/integrations/useBoardIntegrations'
 import { logoDevUrl } from '@/lib/utils'
 import { LiveDot } from '@/components/ui/LiveDot'
+import { RevenueBreakdown, readRevenueSplit, type RevenueSplit } from '@/components/ui/RevenueBreakdown'
 
 // ── Design tokens ─────────────────────────────────────────────────────────────
 const PURP  = '#7B6AF4'
@@ -152,12 +153,13 @@ function useNarrow() {
 }
 
 // ── Stat cell ─────────────────────────────────────────────────────────────────
-function StatCell({ n, label, color, dot }: { n: string; label: string; color: string; dot: string }) {
+function StatCell({ n, label, color, dot, breakdown }: { n: string; label: string; color: string; dot: string; breakdown?: RevenueSplit | null }) {
+  const num = <span className="metric-num" style={{ fontSize: 34, fontWeight: 800, color, letterSpacing: -1, lineHeight: 1, fontVariantNumeric: 'tabular-nums' }}>{n}</span>
   return (
     <div className="metric-cell">
       <span className="metric-head" style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
         <span className="metric-dot" style={{ width: 9, height: 9, borderRadius: 99, background: dot, boxShadow: `0 0 12px ${dot}`, flexShrink: 0 }} />
-        <span className="metric-num" style={{ fontSize: 34, fontWeight: 800, color, letterSpacing: -1, lineHeight: 1, fontVariantNumeric: 'tabular-nums' }}>{n}</span>
+        {breakdown ? <RevenueBreakdown split={breakdown}>{num}</RevenueBreakdown> : num}
       </span>
       <span className="metric-label" style={{ fontSize: 13, color: MUTED, marginLeft: 17 }}>{label}</span>
     </div>
@@ -176,7 +178,20 @@ function SkeletonStatCell() {
   )
 }
 
-function MetricsStrip({ stats, loaded }: { stats: { markees: number; messages: number; usd: number | null; views: number }; loaded: boolean }) {
+
+// Revenue split with USD filled from the browser's ETH price when the server had none.
+function priceSplit(split: RevenueSplit | null, ethPrice: number | null): RevenueSplit | null {
+  if (!split) return null
+  const usd = (eth: number, server: number | null) => server ?? (ethPrice ? Math.round(eth * ethPrice) : null)
+  return {
+    ...split,
+    revnetUsd: usd(split.revnetEth, split.revnetUsd),
+    beneficiariesUsd: usd(split.beneficiariesEth, split.beneficiariesUsd),
+    totalUsd: usd(split.revnetEth + split.beneficiariesEth, split.totalUsd),
+  }
+}
+
+function MetricsStrip({ stats, loaded }: { stats: { markees: number; messages: number; usd: number | null; views: number; revenue: RevenueSplit | null }; loaded: boolean }) {
   const ref = useRef<HTMLDivElement>(null)
   const [started, setStarted] = useState(false)
   useEffect(() => {
@@ -203,7 +218,7 @@ function MetricsStrip({ stats, loaded }: { stats: { markees: number; messages: n
           <>
             <StatCell n={fmt(markees)}   label="active Markees"     color={PINK}  dot={PINK}  />
             <StatCell n={fmt(messages)}  label="messages bought"    color={TEXT}  dot={TEXT}  />
-            <StatCell n={stats.usd === null ? '—' : `$${fmt(usd)}`} label="total funds raised" color={GREEN} dot={GREEN} />
+            <StatCell n={stats.usd === null ? '—' : `$${fmt(usd)}`} label="total funds raised" color={GREEN} dot={GREEN} breakdown={stats.revenue} />
             <StatCell n={fmt(views)}     label="views"              color={PURP}  dot={PURP}  />
           </>
         ) : (
@@ -654,7 +669,7 @@ export default function MarketplacePage() {
   const [loading, setLoading]           = useState(true)
   const [viewsMap, setViewsMap]         = useState<Map<string, number>>(new Map())
   const [viewsLoading, setViewsLoading] = useState(true)
-  const [ecoTotals, setEcoTotals]       = useState({ markees: 0, messages: 0, totalEth: 0, serverUsd: null as number | null })
+  const [ecoTotals, setEcoTotals]       = useState({ markees: 0, messages: 0, totalEth: 0, serverUsd: null as number | null, revenue: null as RevenueSplit | null })
 
   // Wallet's rank on every board, fetched in bulk (not per-row) so sorting by rank can happen before
   // pagination -- see app/api/marketplace/positions.
@@ -700,6 +715,7 @@ export default function MarketplacePage() {
           messages,
           totalEth: parseFloat(data.totalPlatformFunds ?? '0'),
           serverUsd: typeof data.totalPlatformFundsUsd === 'number' ? data.totalPlatformFundsUsd : null,
+          revenue: readRevenueSplit(data.revenue),
         })
       })
       .catch(() => {})
@@ -707,10 +723,13 @@ export default function MarketplacePage() {
   [])
   useEffect(() => { loadListings() }, [loadListings])
   const refreshAfterTx = useCallback(() => { loadListings(true).then(loadPositions) }, [loadListings, loadPositions])
+  // Revenue (Revnet inflow + beneficiary payouts) when the API has it, else the older sign-payment total.
+  const revenue = priceSplit(ecoTotals.revenue, ethPrice)
   const ecoStats = {
     markees: ecoTotals.markees,
     messages: ecoTotals.messages,
-    usd: ecoTotals.serverUsd ?? (ethPrice ? Math.round(ecoTotals.totalEth * ethPrice) : null),
+    revenue,
+    usd: revenue ? revenue.totalUsd : ecoTotals.serverUsd ?? (ethPrice ? Math.round(ecoTotals.totalEth * ethPrice) : null),
   }
 
   // Batch-fetch views for all top markees
