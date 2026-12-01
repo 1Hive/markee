@@ -16,6 +16,7 @@ import { usePrivy, useFundWallet } from '@privy-io/react-auth'
 import { useSponsoredWriteContract } from '@/hooks/useSponsoredWriteContract'
 import { useTrackedReceipt } from '@/hooks/useTrackedReceipt'
 import { formatEther, erc20Abi, type Address, type Hex } from 'viem'
+import type { ApproveAndCallMode } from '@/lib/tx/approveAndCall'
 import { Eye, Pencil } from 'lucide-react'
 import { useActiveWallet } from '@/hooks/useActiveWallet'
 import { CANONICAL_CHAIN, CANONICAL_CHAIN_ID } from '@/lib/contracts/addresses'
@@ -842,19 +843,26 @@ export function StreamSignModal({ isOpen, onClose, board, initialView, initialTa
 
   const stepLabel = view === 'fund' ? 'FUND MESSAGE' : view === 'manage' ? 'MANAGE YOUR STREAM' : 'CHANGE THE MARKEE SIGN'
 
+  // "Approve Deposit" is its own step only on the two-transaction path. With an allowance that
+  // already covers the deposit, or a wallet that batches approve + action atomically (Safe, smart
+  // wallets), the wallet asks for a single transaction.
   const createSteps = [
     { label: 'Create Markee Message', done: createFlow.phase !== 'creating' && createFlow.phase !== 'idle', active: createFlow.phase === 'creating' },
-    { label: 'Approve Deposit', done: createFlow.phase === 'streaming' || createFlow.isSuccess, active: createFlow.phase === 'approving' },
+    ...(createFlow.mode === 'sequential'
+      ? [{ label: 'Approve Deposit', done: createFlow.phase === 'streaming' || createFlow.isSuccess, active: createFlow.phase === 'approving' }]
+      : []),
     { label: calc.value > DISPLAY_DUST_WEI ? 'Deposit ETH & Start Stream' : 'Start Stream', done: createFlow.isSuccess, active: createFlow.phase === 'streaming' },
   ]
 
-  // Same 2-step shape as createSteps' last two steps, just without "Create Markee Message" (the
-  // message already exists) -- openFlow/moveFlow expose approving/submitting flags instead of a
-  // phase enum, so the step boundary is "no longer approving" rather than a named phase.
-  const fundFlowSteps = (flow: { approving: boolean; submitting: boolean; isSuccess: boolean }, actionLabel: string) => [
-    { label: 'Approve Deposit', done: (flow.submitting && !flow.approving) || flow.isSuccess, active: flow.approving },
-    { label: actionLabel, done: flow.isSuccess, active: flow.submitting && !flow.approving && !flow.isSuccess },
-  ]
+  // Same shape as createSteps' last two steps, just without "Create Markee Message" (the message
+  // already exists) -- openFlow/moveFlow expose approving/submitting flags instead of a phase enum,
+  // so the step boundary is "no longer approving" rather than a named phase. A single-transaction
+  // path has nothing to list.
+  const fundFlowSteps = (flow: { approving: boolean; submitting: boolean; isSuccess: boolean; mode: ApproveAndCallMode | null }, actionLabel: string) =>
+    flow.mode !== 'sequential' ? undefined : [
+      { label: 'Approve Deposit', done: (flow.submitting && !flow.approving) || flow.isSuccess, active: flow.approving },
+      { label: actionLabel, done: flow.isSuccess, active: flow.submitting && !flow.approving && !flow.isSuccess },
+    ]
   const fundStreamLabel = (fundTotalValue > DISPLAY_DUST_WEI ? 'Deposit ETH & ' : '') + (backsOther ? 'Move Stream' : 'Start Stream')
   const fundSteps = view === 'fund' ? fundFlowSteps(backsOther ? moveFlow : openFlow, fundStreamLabel) : undefined
   const manageSteps = view === 'manage' ? fundFlowSteps(rateFlow, 'Update Stream') : undefined
@@ -875,6 +883,12 @@ export function StreamSignModal({ isOpen, onClose, board, initialView, initialTa
       : (rateFlow.isSuccess ? 'Success! Your rate is updated'
         : rateFlow.approving ? (rateFlow.isPending ? 'Waiting for wallet…' : 'Approving the deposit…')
         : rateFlow.isPending ? 'Waiting for wallet…' : 'Confirming on Base')
+
+  const activeFlow = view === 'list' ? createFlow : view === 'fund' ? (backsOther ? moveFlow : openFlow) : rateFlow
+  const txDetail = activeIsSuccess ? 'The sign will refresh in a moment.'
+    : !activeFlow.isPending ? 'Usually under 2 seconds on Base.'
+    : activeFlow.mode === 'batch' ? 'One transaction approves the deposit and sends this.'
+    : 'Sign the transaction in your wallet.'
 
   return (
     <>
@@ -918,7 +932,7 @@ export function StreamSignModal({ isOpen, onClose, board, initialView, initialTa
           <TxProgress
             isSuccess={activeIsSuccess}
             headline={txHeadline}
-            detail={activeIsSuccess ? 'The sign will refresh in a moment.' : 'Usually under 2 seconds on Base.'}
+            detail={txDetail}
             steps={view === 'list' ? createSteps : view === 'fund' ? fundSteps : manageSteps}
           />
 

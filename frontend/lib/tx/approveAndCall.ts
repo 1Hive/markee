@@ -36,6 +36,9 @@ export type ApproveAndCallDeps = {
   waitForReceipt: (hash: Hex) => Promise<{ status: 'success' | 'reverted' }>
   sendCalls: (account: Address, chainId: number, calls: ContractCall[]) => Promise<string>
   waitForCalls: (id: string) => Promise<CallsOutcome>
+  // Called with the path chosen, just before the wallet is prompted for it, so the UI shows the
+  // steps the wallet will actually ask for. A refused batch reports 'sequential' afterwards.
+  onMode?: (mode: ApproveAndCallMode) => void
   onApproving?: () => void
   onApproved?: () => void
   isActive?: () => boolean
@@ -82,11 +85,13 @@ export async function approveAndCall(params: ApproveAndCallParams, deps: Approve
 
   const allowance = await deps.readAllowance(account, token, spender)
   if (!needsApproval(allowance, amount)) {
+    deps.onMode?.('direct')
     return { kind: 'submitted', hash: await deps.write(call), mode: 'direct' }
   }
 
   const atomic = await deps.supportsAtomicBatch(account, call.chainId).catch(() => false)
   if (atomic) {
+    deps.onMode?.('batch')
     const id = await deps.sendCalls(account, call.chainId, [approveCall(token, spender, amount, call.chainId), call])
       .catch((e: unknown) => { if (isBatchUnsupportedError(e)) return null; throw e })
     if (id !== null) {
@@ -97,6 +102,7 @@ export async function approveAndCall(params: ApproveAndCallParams, deps: Approve
     }
   }
 
+  deps.onMode?.('sequential')
   deps.onApproving?.()
   const approveHash = await deps.write(approveCall(token, spender, amount, call.chainId))
   if (!active()) return { kind: 'aborted' }
