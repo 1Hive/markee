@@ -1,6 +1,6 @@
 'use client'
 
-import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { BG2, BORDER, MONO, MUTED, TEXT } from '@/lib/design-tokens'
 
 export interface RevenueSplit {
@@ -40,10 +40,30 @@ function Row({ label, detail, ethValue, usdValue }: { label: string; detail: str
   )
 }
 
-// Wraps the revenue figure; hovering, focusing or tapping it shows where the money went.
+const VIEWPORT_MARGIN = 16
+
+// Wraps the revenue figure; hovering it with a mouse, focusing it from the keyboard or tapping it shows
+// where the money went. A second tap closes it.
 export function RevenueBreakdown({ split, children }: { split: RevenueSplit; children: ReactNode }) {
   const [open, setOpen] = useState(false)
+  const [shift, setShift] = useState(0)
   const ref = useRef<HTMLSpanElement>(null)
+  const panelRef = useRef<HTMLDivElement>(null)
+  const pointerType = useRef('')
+  const tooltipId = useId()
+
+  // Centred under the figure, then nudged sideways so it never runs off a narrow screen.
+  useLayoutEffect(() => {
+    if (!open) { setShift(0); return }
+    const panel = panelRef.current
+    if (!panel) return
+    const rect = panel.getBoundingClientRect()
+    const left = rect.left - shift
+    const right = rect.right - shift
+    const max = document.documentElement.clientWidth - VIEWPORT_MARGIN
+    setShift(left < VIEWPORT_MARGIN ? VIEWPORT_MARGIN - left : right > max ? max - right : 0)
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- measured once per opening
+  }, [open])
 
   useEffect(() => {
     if (!open) return
@@ -57,22 +77,27 @@ export function RevenueBreakdown({ split, children }: { split: RevenueSplit; chi
   return (
     <span
       ref={ref}
+      role="button"
       tabIndex={0}
-      aria-label="Show revenue breakdown"
       aria-expanded={open}
-      onMouseEnter={() => setOpen(true)}
-      onMouseLeave={() => setOpen(false)}
-      onFocus={() => setOpen(true)}
+      aria-describedby={open ? tooltipId : undefined}
+      onPointerEnter={(e) => { if (e.pointerType === 'mouse') setOpen(true) }}
+      onPointerLeave={(e) => { if (e.pointerType === 'mouse') setOpen(false) }}
+      onFocus={(e) => { if (e.currentTarget.matches(':focus-visible')) setOpen(true) }}
       onBlur={() => setOpen(false)}
-      onClick={() => setOpen(true)}
+      onPointerDown={(e) => { pointerType.current = e.pointerType }}
+      onClick={() => { if (pointerType.current !== 'mouse') setOpen((v) => !v) }}
+      onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); setOpen((v) => !v) } }}
       style={{ position: 'relative', display: 'inline-flex', cursor: 'help', outline: 'none' }}
     >
       {children}
       {open && (
         <div
+          ref={panelRef}
+          id={tooltipId}
           role="tooltip"
           style={{
-            position: 'absolute', top: 'calc(100% + 12px)', left: '50%', transform: 'translateX(-50%)', zIndex: 50,
+            position: 'absolute', top: 'calc(100% + 12px)', left: '50%', transform: `translateX(calc(-50% + ${shift}px))`, zIndex: 50,
             width: 'min(320px, calc(100vw - 32px))', background: BG2, border: `1px solid ${BORDER}`, borderRadius: 12,
             boxShadow: '0 16px 48px rgba(0,0,0,0.45)', padding: '16px 18px', display: 'flex', flexDirection: 'column', gap: 14,
             fontFamily: 'Manrope, system-ui, sans-serif', fontWeight: 400, letterSpacing: 0, lineHeight: 1.4, cursor: 'default',
