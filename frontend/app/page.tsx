@@ -20,7 +20,7 @@ import { CANONICAL_CHAIN_ID } from '@/lib/contracts/addresses'
 import { StrategyBadge } from '@/components/StrategyBadge'
 import { MarkeeWatermark } from '@/components/board-detail/shared'
 import { LiveDot } from '@/components/ui/LiveDot'
-import { RevenueBreakdown, readRevenueSplit, type RevenueSplit } from '@/components/ui/RevenueBreakdown'
+import { RevenueBreakdown, readRevenueSplit, type RevenueSplit, priceSplit } from '@/components/ui/RevenueBreakdown'
 import { Campaign1HiveBanner } from '@/components/campaigns/Campaign1HiveBanner'
 
 const MONO = "var(--font-jetbrains-mono), 'JetBrains Mono', monospace"
@@ -155,18 +155,6 @@ function SkeletonStatCell() {
   )
 }
 
-
-// Revenue split with USD filled from the browser's ETH price when the server had none.
-function priceSplit(split: RevenueSplit | null, ethPrice: number | null): RevenueSplit | null {
-  if (!split) return null
-  const usd = (eth: number, server: number | null) => server ?? (ethPrice ? Math.round(eth * ethPrice) : null)
-  return {
-    ...split,
-    revnetUsd: usd(split.revnetEth, split.revnetUsd),
-    beneficiariesUsd: usd(split.beneficiariesEth, split.beneficiariesUsd),
-    totalUsd: usd(split.revnetEth + split.beneficiariesEth, split.totalUsd),
-  }
-}
 
 function MetricsRow({ stats, loaded }: { stats: { markees: number; messages: number; usd: number | null; views: number; revenue: RevenueSplit | null }; loaded: boolean }) {
   const ref = useRef<HTMLDivElement>(null)

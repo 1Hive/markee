@@ -22,6 +22,18 @@ export function readRevenueSplit(raw: unknown): RevenueSplit | null {
   return { revnetEth, beneficiariesEth, revnetUsd: num(r.revnetUsd), beneficiariesUsd: num(r.beneficiariesUsd), totalUsd: num(r.totalUsd) }
 }
 
+// Fills any USD value the server couldn't price (no ETH price at build time) from the client's price.
+export function priceSplit(split: RevenueSplit | null, ethPrice: number | null): RevenueSplit | null {
+  if (!split) return null
+  const usd = (eth: number, server: number | null) => server ?? (ethPrice ? Math.round(eth * ethPrice) : null)
+  return {
+    ...split,
+    revnetUsd: usd(split.revnetEth, split.revnetUsd),
+    beneficiariesUsd: usd(split.beneficiariesEth, split.beneficiariesUsd),
+    totalUsd: usd(split.revnetEth + split.beneficiariesEth, split.totalUsd),
+  }
+}
+
 const eth = (v: number) => `${v.toLocaleString('en', { minimumFractionDigits: 4, maximumFractionDigits: 4 })} ETH`
 const usd = (v: number | null) => (v === null ? '—' : `$${v.toLocaleString('en')}`)
 

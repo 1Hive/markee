@@ -24,7 +24,7 @@ import { MONO, PINK, BLUE, GREEN, BG2, BG, TEXT2, TEXT, MUTED, BORDER } from '@/
 import { useBoardIntegrations } from '@/lib/integrations/useBoardIntegrations'
 import { logoDevUrl } from '@/lib/utils'
 import { LiveDot } from '@/components/ui/LiveDot'
-import { RevenueBreakdown, readRevenueSplit, type RevenueSplit } from '@/components/ui/RevenueBreakdown'
+import { RevenueBreakdown, readRevenueSplit, type RevenueSplit, priceSplit } from '@/components/ui/RevenueBreakdown'
 
 // ── Design tokens ─────────────────────────────────────────────────────────────
 const PURP  = '#7B6AF4'
@@ -178,18 +178,6 @@ function SkeletonStatCell() {
   )
 }
 
-
-// Revenue split with USD filled from the browser's ETH price when the server had none.
-function priceSplit(split: RevenueSplit | null, ethPrice: number | null): RevenueSplit | null {
-  if (!split) return null
-  const usd = (eth: number, server: number | null) => server ?? (ethPrice ? Math.round(eth * ethPrice) : null)
-  return {
-    ...split,
-    revnetUsd: usd(split.revnetEth, split.revnetUsd),
-    beneficiariesUsd: usd(split.beneficiariesEth, split.beneficiariesUsd),
-    totalUsd: usd(split.revnetEth + split.beneficiariesEth, split.totalUsd),
-  }
-}
 
 function MetricsStrip({ stats, loaded }: { stats: { markees: number; messages: number; usd: number | null; views: number; revenue: RevenueSplit | null }; loaded: boolean }) {
   const ref = useRef<HTMLDivElement>(null)
