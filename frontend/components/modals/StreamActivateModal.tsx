@@ -101,7 +101,7 @@ export function StreamActivateModal({
   const [depositManagerOpen, setDepositManagerOpen] = useState(false)
   const [reviewOpen, setReviewOpen] = useState(false)
 
-  const { phase, error, setError, notice, isPending, isConfirming, isSuccess, activate } = useCreateStreamFlow(board, isOpen)
+  const { phase, mode, error, setError, notice, isPending, isConfirming, isSuccess, activate } = useCreateStreamFlow(board, isOpen)
 
   const { data: balanceData, refetch: refetchBalance } = useBalance({ address: activeAddress as Address | undefined, chainId: CANONICAL_CHAIN.id })
   const { fundWallet } = useFundWallet({ onUserExited: () => refetchBalance() })
@@ -214,7 +214,9 @@ export function StreamActivateModal({
 
   const activationSteps = [
     { label: 'Create Markee Message', done: phase !== 'creating' && phase !== 'idle', active: phase === 'creating' },
-    { label: 'Approve Deposit', done: phase === 'streaming' || done, active: phase === 'approving' },
+    // Its own step only on the two-transaction path; a covering allowance or an atomic batch
+    // (Safe, smart wallets) is one wallet prompt.
+    ...(mode === 'sequential' ? [{ label: 'Approve Deposit', done: phase === 'streaming' || done, active: phase === 'approving' }] : []),
     { label: calc.value > DISPLAY_DUST_WEI ? 'Deposit ETH & Start Stream' : 'Start Stream', done: done, active: phase === 'streaming' },
   ]
 
@@ -241,7 +243,7 @@ export function StreamActivateModal({
       : phase === 'approving'
         ? 'A quick approval so the stream can pull the deposit.'
         : isPending
-          ? 'Last step — sign to open your stream.'
+          ? (mode === 'batch' ? 'Last step — one transaction approves the deposit and opens your stream.' : 'Last step — sign to open your stream.')
           : 'Usually under 2 seconds on Base.'
 
   const streamPaymentPending = phase === 'idle' && !isPending && !isConfirming && pendingStreams.length > 0

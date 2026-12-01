@@ -9,7 +9,7 @@ import { waitForStep, type StepContext } from '@/lib/tx/stepReceipt'
 import { CANONICAL_CHAIN } from '@/lib/contracts/addresses'
 import {
   approveAndCall, isBatchUnsupportedError, supportsAtomicBatch,
-  type ApproveAndCallParams, type ApproveAndCallResult, type CallsOutcome, type ContractCall,
+  type ApproveAndCallMode, type ApproveAndCallParams, type ApproveAndCallResult, type CallsOutcome, type ContractCall,
 } from '@/lib/tx/approveAndCall'
 import {
   browserPendingCallsStore, clearPendingCalls, confirmPendingCalls, guardPendingCalls, pendingCallsStorageWritable, sendRecoverableCalls, PENDING_CALLS_STORAGE_MESSAGE,
@@ -67,7 +67,7 @@ export function useApproveAndCall() {
 
   const run = useCallback(async (
     params: ApproveAndCallParams,
-    opts: { step: StepContext; onApproving?: () => void; onApproved?: () => void; isActive?: () => boolean },
+    opts: { step: StepContext; onMode?: (mode: ApproveAndCallMode) => void; onApproving?: () => void; onApproved?: () => void; isActive?: () => boolean },
   ): Promise<ApproveAndCallResult> => {
     if (!publicClient) throw new Error('Network client is not ready. Please try again.')
 
@@ -140,6 +140,7 @@ export function useApproveAndCall() {
           return { status: 'pending' }
         }
       },
+      onMode: opts.onMode,
       onApproving: opts.onApproving,
       onApproved: opts.onApproved,
       isActive: opts.isActive,

@@ -146,3 +146,32 @@ test('a user rejecting the batch does not fall back to separate transactions', a
   assert.equal(isBatchUnsupportedError({ code: 4001 }), false)
   assert.equal(isBatchUnsupportedError({ code: -32601 }), true)
 })
+
+test('the chosen path is reported before the wallet is prompted', async () => {
+  const run = async (opts: Parameters<typeof harness>[0], tweak?: (deps: ApproveAndCallDeps) => void) => {
+    const h = harness(opts)
+    const seen: string[] = []
+    h.deps.onMode = mode => { seen.push(mode); h.log.push(`mode:${mode}`) }
+    tweak?.(h.deps)
+    await approveAndCall(params, h.deps)
+    return { seen, log: h.log }
+  }
+
+  const direct = await run({ allowance: 100n, atomic: true })
+  assert.deepEqual(direct.seen, ['direct'])
+  assert.ok(direct.log.indexOf('mode:direct') < direct.log.indexOf('write:batchCall'))
+
+  const batch = await run({ allowance: 0n, atomic: true })
+  assert.deepEqual(batch.seen, ['batch'])
+  assert.ok(batch.log.indexOf('mode:batch') < batch.log.indexOf('sendCalls'))
+
+  const sequential = await run({ allowance: 0n, atomic: false })
+  assert.deepEqual(sequential.seen, ['sequential'])
+  assert.ok(sequential.log.indexOf('mode:sequential') < sequential.log.indexOf('write:approve'))
+
+  // A wallet that refuses the batch outright ends up on the two-step path, and says so.
+  const refused = await run({ allowance: 0n, atomic: true }, deps => {
+    deps.sendCalls = async () => { throw Object.assign(new Error('unsupported'), { code: 5700 }) }
+  })
+  assert.deepEqual(refused.seen, ['batch', 'sequential'])
+})

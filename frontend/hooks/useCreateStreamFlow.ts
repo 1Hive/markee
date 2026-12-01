@@ -11,7 +11,7 @@ import { useApproveAndCall } from '@/hooks/useApproveAndCall'
 import { useTrackedReceipt } from '@/hooks/useTrackedReceipt'
 import { recordSubmitted, waitForStep } from '@/lib/tx/stepReceipt'
 import { isPendingTxTracked } from '@/lib/tx/pendingStore'
-import { BATCH_PROPOSED_NOTICE } from '@/lib/tx/approveAndCall'
+import { BATCH_PROPOSED_NOTICE, type ApproveAndCallMode } from '@/lib/tx/approveAndCall'
 import { decodeEventLog, type Address, type Hex } from 'viem'
 import { CANONICAL_CHAIN } from '@/lib/contracts/addresses'
 import { StreamingLeaderboardABI } from '@/lib/contracts/abis'
@@ -62,6 +62,8 @@ export function useCreateStreamFlow(board: Address, isOpen: boolean) {
   const publicClient = usePublicClient({ chainId: CANONICAL_CHAIN.id })
 
   const [phase, setPhase] = useState<CreateStreamPhase>('idle')
+  // Which path approveAndCall took, so the modal only lists the steps the wallet will ask for.
+  const [mode, setMode] = useState<ApproveAndCallMode | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [notice, setNotice] = useState<string | null>(null)
   const [txHash, setTxHash] = useState<Hex | undefined>(undefined)
@@ -84,7 +86,7 @@ export function useCreateStreamFlow(board: Address, isOpen: boolean) {
 
   useEffect(() => {
     if (!isOpen) {
-      setPhase('idle'); setError(null); setNotice(null); setTxHash(undefined); createdRef.current = null; reset()
+      setPhase('idle'); setMode(null); setError(null); setNotice(null); setTxHash(undefined); createdRef.current = null; reset()
     }
   }, [isOpen, reset])
 
@@ -103,6 +105,7 @@ export function useCreateStreamFlow(board: Address, isOpen: boolean) {
   ) {
     setError(null)
     setNotice(null)
+    setMode(null)
     if (!address || !publicClient) return
     if (!message.trim()) { setError('Enter a message.'); return }
     const textError = textLimitError('Message', message, opts.maxLen) ?? textLimitError('Name', name, opts.maxNameLen)
@@ -242,6 +245,7 @@ export function useCreateStreamFlow(board: Address, isOpen: boolean) {
         },
         {
           step: stepCtx,
+          onMode: setMode,
           onApproving: () => setPhase('approving'),
           onApproved: () => setPhase('streaming'),
           isActive: () => mountedRef.current,
@@ -269,5 +273,5 @@ export function useCreateStreamFlow(board: Address, isOpen: boolean) {
     }
   }
 
-  return { phase, error, setError, notice, txHash, isPending, isConfirming, isSuccess, activate }
+  return { phase, mode, error, setError, notice, txHash, isPending, isConfirming, isSuccess, activate }
 }
