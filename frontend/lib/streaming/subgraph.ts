@@ -151,7 +151,7 @@ const CAMPAIGN_REFUND_QUERY = `query CampaignRefunds($token: String!, $admins: [
   }
 }`
 
-const META_QUERY = `query SubgraphMeta { _meta { block { number timestamp } } }`
+const META_QUERY = `query SubgraphMeta { _meta { block { number } } }`
 
 function endpoint(): string {
   return process.env.STREAMING_SUBGRAPH_URL || DEFAULT_ENDPOINT
@@ -175,12 +175,13 @@ function carryForward(amount: bigint, rate: bigint, updatedAt: bigint, atTimesta
   return amount + rate * (atTimestamp > updatedAt ? atTimestamp - updatedAt : 0n)
 }
 
-export async function fetchStreamingSubgraphHead(): Promise<{ number: bigint; timestamp: bigint }> {
-  const data = await query<{ _meta: { block: { number: number; timestamp: number } } }>(META_QUERY, {})
-  return {
-    number: BigInt(data._meta.block.number),
-    timestamp: BigInt(data._meta.block.timestamp),
-  }
+// graph-node's `_meta.block.timestamp` is nullable (an indexer behind the load balancer can
+// report a head pointer without one), so only the block number is relied on here.
+export async function fetchStreamingSubgraphHead(): Promise<{ number: bigint }> {
+  const data = await query<{ _meta?: { block?: { number?: number | null } | null } | null }>(META_QUERY, {})
+  const number = data._meta?.block?.number
+  if (typeof number !== 'number') throw new Error('subgraph: _meta.block.number missing')
+  return { number: BigInt(number) }
 }
 
 // Bulk campaign snapshot at a finalized Base block. Values are cumulative lifetime amounts at
