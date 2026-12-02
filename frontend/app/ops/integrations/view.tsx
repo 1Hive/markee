@@ -7,7 +7,23 @@ import type { SdkVersionObservation } from '@/lib/sdk/client-observations'
 type Board = { address: string; name?: string; migratedFrom?: string | null; siteUrl?: string | null; category: string }
 type Verification = { verifiedUrls: string[]; linkedFiles: Array<{ repoFullName: string; filePath: string; verified: boolean }> }
 type Evidence = { verification: Record<string, Verification>; sdk: Record<string, Record<string, SdkVersionObservation>>; apiObserved: Record<string, Record<string, { lastSeen: number }>> }
-type Filter = 'all' | 'missing' | 'sdk' | 'api' | 'unknown'
+type Column = 'board' | 'category' | 'contract' | 'integration' | 'sdk'
+type Sort = { column: Column; direction: 'ascending' | 'descending' }
+
+const columns = [
+  ['board', 'Board'], ['category', 'Category'], ['contract', 'Contract'],
+  ['integration', 'Verified integrations'], ['sdk', 'SDK version'],
+] as const
+const initialFilters = { category: 'all', contract: 'all', integration: 'all', sdk: 'all' }
+const collator = new Intl.Collator('en', { numeric: true, sensitivity: 'base' })
+
+function compareVersions(left: string, right: string) {
+  const [leftRelease, ...leftTags] = left.split('-')
+  const [rightRelease, ...rightTags] = right.split('-')
+  return collator.compare(leftRelease, rightRelease)
+    || Number(leftTags.length === 0) - Number(rightTags.length === 0)
+    || collator.compare(leftTags.join('-'), rightTags.join('-'))
+}
 
 const categories = ['openinternet', 'forsale', 'streaming'] as const
 const categoryName: Record<string, string> = { openinternet: 'Open Internet', forsale: 'For Sale', streaming: 'For Rent' }
@@ -40,13 +56,56 @@ async function loadEvidence(addresses: string[]): Promise<Evidence> {
   return result
 }
 
-function verifiedCount(value?: Verification) {
-  return (value?.verifiedUrls?.length ?? 0) + (value?.linkedFiles?.filter(file => file.verified).length ?? 0)
+function describeBoard(board: Board, evidence: Evidence) {
+  const address = board.address.toLowerCase()
+  const verification = evidence.verification[address]
+  const sites = verification?.verifiedUrls ?? []
+  const files = verification?.linkedFiles?.filter(file => file.verified) ?? []
+  const sdk = evidence.sdk[address] ?? {}
+  const api = evidence.apiObserved[address] ?? {}
+  const versions = Object.values(sdk).map(signal => signal.version).sort(compareVersions)
+  const hosts = sites.map(url => normalizeHost(url) ?? url)
+  const repositories = files.map(file => `${file.repoFullName}/${file.filePath}`)
+  const sortValues: Record<Column, string | undefined> = {
+    board: board.name || board.address,
+    category: categoryName[board.category],
+    contract: board.migratedFrom ? 'Migrated successor' : 'No predecessor listed',
+    integration: hosts[0] ?? (repositories[0] ? `GitHub: ${repositories[0]}` : undefined),
+    sdk: versions.at(-1),
+  }
+
+  return {
+    board, sites, files, sdk, api, versions, sortValues,
+    apiOnly: Object.keys(api).some(host => !sdk[host]),
+    searchText: [board.name, board.address, board.siteUrl, ...sites, ...repositories, ...versions].join(' ').toLowerCase(),
+  }
 }
 
-function hasUnmarkedApiOnly(evidence: Evidence, address: string) {
-  const sdk = evidence.sdk[address] ?? {}
-  return Object.keys(evidence.apiObserved[address] ?? {}).some(host => !sdk[host])
+function compareRows(left: ReturnType<typeof describeBoard>, right: ReturnType<typeof describeBoard>, sort: Sort) {
+  const a = left.sortValues[sort.column]
+  const b = right.sortValues[sort.column]
+  const compare = sort.column === 'sdk' ? compareVersions : collator.compare
+  if (a === undefined || b === undefined) return Number(a === undefined) - Number(b === undefined)
+  return (sort.direction === 'ascending' ? 1 : -1) * compare(a, b)
+}
+
+function matchesFilters(row: ReturnType<typeof describeBoard>, filters: typeof initialFilters, term: string) {
+  const { board, sites, files, api, versions, apiOnly, searchText } = row
+  if (term && !searchText.includes(term)) return false
+  if (filters.category !== 'all' && board.category !== filters.category) return false
+  if (filters.contract !== 'all' && Boolean(board.migratedFrom) !== (filters.contract === 'migrated')) return false
+  if (filters.integration === 'website' && !sites.length) return false
+  if (filters.integration === 'github' && !files.length) return false
+  if (filters.integration === 'both' && (!sites.length || !files.length)) return false
+  if (filters.integration === 'none' && (sites.length || files.length)) return false
+
+  switch (filters.sdk) {
+    case 'all': return true
+    case 'reported': return versions.length > 0
+    case 'api': return apiOnly
+    case 'unknown': return (sites.length > 0 || files.length > 0) && versions.length === 0 && Object.keys(api).length === 0
+    default: return versions.includes(filters.sdk)
+  }
 }
 
 export function IntegrationAudit() {
@@ -54,7 +113,8 @@ export function IntegrationAudit() {
   const [evidence, setEvidence] = useState<Evidence>({ verification: {}, sdk: {}, apiObserved: {} })
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
-  const [filter, setFilter] = useState<Filter>('all')
+  const [filters, setFilters] = useState(initialFilters)
+  const [sort, setSort] = useState<Sort>()
   const [query, setQuery] = useState('')
 
   useEffect(() => {
@@ -66,23 +126,31 @@ export function IntegrationAudit() {
     return () => { current = false }
   }, [])
 
-  const rows = useMemo(() => boards.filter(board => {
-    const address = board.address.toLowerCase()
-    const verification = evidence.verification[address]
-    const sdk = evidence.sdk[address] ?? {}
+  const allRows = useMemo(() => boards.map(board => describeBoard(board, evidence)), [boards, evidence])
+  const sdkVersions = useMemo(() => [...new Set(allRows.flatMap(row => row.versions))].sort(compareVersions).reverse(), [allRows])
+  const rows = useMemo(() => {
     const term = query.trim().toLowerCase()
-    if (term && ![board.name, board.address, board.siteUrl, ...(verification?.verifiedUrls ?? [])].some(value => value?.toLowerCase().includes(term))) return false
-    if (filter === 'missing' && verifiedCount(verification) > 0) return false
-    if (filter === 'sdk' && Object.keys(sdk).length === 0) return false
-    if (filter === 'api' && !hasUnmarkedApiOnly(evidence, address)) return false
-    if (filter === 'unknown' && (verifiedCount(verification) === 0 || Object.keys(sdk).length > 0 || Object.keys(evidence.apiObserved[address] ?? {}).length > 0)) return false
-    return true
-  }), [boards, evidence, filter, query])
+    const filtered = allRows.filter(row => matchesFilters(row, filters, term))
+    return sort ? filtered.sort((left, right) => compareRows(left, right, sort)) : filtered
+  }, [allRows, filters, query, sort])
 
-  const noVerified = boards.filter(board => verifiedCount(evidence.verification[board.address.toLowerCase()]) === 0).length
-  const sdkSeen = boards.filter(board => Object.keys(evidence.sdk[board.address.toLowerCase()] ?? {}).length > 0).length
-  const apiOnly = boards.filter(board => hasUnmarkedApiOnly(evidence, board.address.toLowerCase())).length
+  const noVerified = allRows.filter(row => !row.sites.length && !row.files.length).length
+  const sdkSeen = allRows.filter(row => row.versions.length > 0).length
+  const apiOnly = allRows.filter(row => row.apiOnly).length
+  const hasFilters = Boolean(query) || Object.values(filters).some(value => value !== 'all')
+  function toggleSort(column: Column) {
+    setSort(current => ({
+      column,
+      direction: current?.column === column && current.direction === 'ascending' ? 'descending' : 'ascending',
+    }))
+  }
   const inputStyle = { background: colors.bg, color: colors.text, border: `1px solid ${colors.border}`, borderRadius: 8, padding: '10px 12px' }
+  const filterControls = [
+    { key: 'category', label: 'Category', options: [['all', 'All categories'], ...categories.map(category => [category, categoryName[category]])] },
+    { key: 'contract', label: 'Migration status', options: [['all', 'Any migration status'], ['migrated', 'Migrated successor'], ['unlisted', 'No predecessor listed']] },
+    { key: 'integration', label: 'Verified integrations', options: [['all', 'Any integration'], ['website', 'Verified website'], ['github', 'Verified GitHub'], ['both', 'Website and GitHub'], ['none', 'None verified']] },
+    { key: 'sdk', label: 'SDK evidence or version', options: [['all', 'Any SDK evidence'], ['reported', 'Version reported'], ['api', 'API observed, version unknown'], ['unknown', 'Verified, no API signal'], ...sdkVersions.map(version => [version, `SDK ${version}`])] },
+  ] as const
 
   return <main style={{ minHeight: '100vh', background: colors.bg, color: colors.text, padding: '32px clamp(16px, 4vw, 64px)', fontFamily: 'Inter, system-ui, sans-serif' }}>
     <div style={{ maxWidth: 1300, margin: '0 auto' }}>
@@ -94,29 +162,43 @@ export function IntegrationAudit() {
       {loading ? <p>Loading boards and integration evidence…</p> : error ? <p role="alert" style={{ color: '#ff9c9c' }}>{error}</p> : <>
         <p style={{ color: colors.muted }}>{boards.length} boards · {noVerified} without a verified integration · {sdkSeen} with a version signal · {apiOnly} with unmarked SDK API calls</p>
         <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', margin: '24px 0 16px' }}>
-          <input aria-label="Search boards" placeholder="Search board, address, or site" value={query} onChange={event => setQuery(event.target.value)} style={{ ...inputStyle, flex: '1 1 270px' }} />
-          <select aria-label="Filter integrations" value={filter} onChange={event => setFilter(event.target.value as Filter)} style={inputStyle}>
-            <option value="all">All boards</option><option value="missing">No verified integration</option><option value="sdk">SDK version signal</option><option value="api">SDK API observed, version unknown</option><option value="unknown">Verified, no API signal</option>
-          </select>
+          <input aria-label="Search boards" placeholder="Search board, address, site, or repo" value={query} onChange={event => setQuery(event.target.value)} style={{ ...inputStyle, minWidth: 0, flex: '1 1 260px' }} />
+          {filterControls.map(({ key, label, options }) => (
+            <select key={key} aria-label={label} value={filters[key]} onChange={event => {
+              const value = event.target.value
+              setFilters(current => ({ ...current, [key]: value }))
+            }} style={{ ...inputStyle, maxWidth: '100%' }}>
+              {options.map(([value, text]) => <option key={value} value={value}>{text}</option>)}
+            </select>
+          ))}
+          {hasFilters && <button type="button" style={{ ...inputStyle, cursor: 'pointer' }} onClick={() => { setQuery(''); setFilters(initialFilters) }}>Clear filters</button>}
         </div>
         <div style={{ overflowX: 'auto', border: `1px solid ${colors.border}`, borderRadius: 12 }}>
           <table style={{ width: '100%', borderCollapse: 'collapse', minWidth: 760, textAlign: 'left' }}>
-            <thead style={{ background: colors.panel }}><tr>{['Board', 'Category', 'Contract', 'Verified integrations', 'SDK version'].map(label => <th key={label} style={{ padding: '12px 14px', fontSize: 12, color: colors.muted }}>{label}</th>)}</tr></thead>
-            <tbody>{rows.map(board => {
-              const address = board.address.toLowerCase()
-              const verification = evidence.verification[address]
-              const sdk = evidence.sdk[address] ?? {}
-              const sites = verification?.verifiedUrls ?? []
-              const files = verification?.linkedFiles?.filter(file => file.verified) ?? []
-              return <tr key={address} style={{ borderTop: `1px solid ${colors.border}`, verticalAlign: 'top' }}>
+            <thead style={{ background: colors.panel }}><tr>{columns.map(([column, label]) => {
+              const direction = sort?.column === column ? sort.direction : undefined
+              return <th key={column} scope="col" aria-sort={direction} style={{ padding: 0 }}>
+                <button type="button" onClick={() => toggleSort(column)} style={{
+                  border: 0, background: 'transparent', padding: '12px 14px', display: 'flex', alignItems: 'center',
+                  gap: 6, width: '100%', cursor: 'pointer', color: direction ? colors.text : colors.muted,
+                  font: 'inherit', fontSize: 12, fontWeight: 700, textAlign: 'left',
+                }}>
+                  {label}<span aria-hidden="true" style={{ opacity: direction ? 1 : 0.55 }}>{direction === 'ascending' ? '↑' : direction === 'descending' ? '↓' : '↕'}</span>
+                </button>
+              </th>
+            })}</tr></thead>
+            <tbody>
+            {rows.length === 0 && <tr><td colSpan={columns.length} style={{ padding: '24px 14px', color: colors.muted }}>No boards match these filters.</td></tr>}
+            {rows.map(({ board, sites, files, sdk, api, sortValues }) => {
+              return <tr key={board.address} style={{ borderTop: `1px solid ${colors.border}`, verticalAlign: 'top' }}>
                 <td style={{ padding: '14px' }}><a href={`/markee/${board.address}`} style={{ color: colors.text, fontWeight: 650 }}>{board.name || `${board.address.slice(0, 8)}…`}</a><div style={{ color: colors.muted, fontFamily: 'monospace', fontSize: 11 }}>{board.address}</div></td>
-                <td style={{ padding: '14px', whiteSpace: 'nowrap' }}>{categoryName[board.category]}</td>
-                <td style={{ padding: '14px', whiteSpace: 'nowrap', color: colors.muted }}>{board.migratedFrom ? 'Migrated successor' : 'No predecessor listed'}</td>
+                <td style={{ padding: '14px', whiteSpace: 'nowrap' }}>{sortValues.category}</td>
+                <td style={{ padding: '14px', whiteSpace: 'nowrap', color: colors.muted }}>{sortValues.contract}</td>
                 <td style={{ padding: '14px' }}>{sites.length === 0 && files.length === 0 ? <span style={{ color: colors.muted }}>None verified</span> : <>{sites.map(url => <div key={url}><a href={url} target="_blank" rel="noopener noreferrer" style={{ color: colors.pink }}>{normalizeHost(url) ?? url}</a></div>)}{files.map(file => <div key={`${file.repoFullName}/${file.filePath}`} style={{ color: colors.muted }}>GitHub: {file.repoFullName}/{file.filePath}</div>)}</>}</td>
                 <td style={{ padding: '14px' }}>{sites.length === 0 ? <span style={{ color: colors.muted }}>No website to classify</span> : sites.map(url => {
                   const host = normalizeHost(url) ?? ''
                   const signal = sdk[host]
-                  const apiCall = evidence.apiObserved[address]?.[host]
+                  const apiCall = api[host]
                   const title = signal ? `Self-reported SDK version; last seen ${new Date(signal.lastSeen).toLocaleString()}` : apiCall ? `Unmarked SDK API snapshot last seen ${new Date(apiCall.lastSeen).toLocaleString()}. This does not identify the npm package.` : 'No observed SDK API call from this verified host. Older SDK or custom client usage remains unknown.'
                   return <div key={url} title={title} style={{ color: signal ? colors.green : apiCall ? colors.pink : colors.muted, whiteSpace: 'nowrap' }}>{signal ? `Markee SDK ${signal.version}` : apiCall ? 'SDK API observed; client unknown' : 'Unknown'}</div>
                 })}</td>
@@ -124,7 +206,7 @@ export function IntegrationAudit() {
             })}</tbody>
           </table>
         </div>
-        <p style={{ color: colors.muted, fontSize: 12 }}>{rows.length} shown. This page is unlisted and excluded from search indexing; the link itself is not access control.</p>
+        <p style={{ color: colors.muted, fontSize: 12 }}>{rows.length} of {boards.length} boards shown. This page is unlisted and excluded from search indexing; the link itself is not access control.</p>
       </>}
     </div>
   </main>
