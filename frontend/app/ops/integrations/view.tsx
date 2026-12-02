@@ -134,9 +134,6 @@ export function IntegrationAudit() {
     return sort ? filtered.sort((left, right) => compareRows(left, right, sort)) : filtered
   }, [allRows, filters, query, sort])
 
-  const noVerified = allRows.filter(row => !row.sites.length && !row.files.length).length
-  const sdkSeen = allRows.filter(row => row.versions.length > 0).length
-  const apiOnly = allRows.filter(row => row.apiOnly).length
   const hasFilters = Boolean(query) || Object.values(filters).some(value => value !== 'all')
   function toggleSort(column: Column) {
     setSort(current => ({
@@ -156,11 +153,7 @@ export function IntegrationAudit() {
     <div style={{ maxWidth: 1300, margin: '0 auto' }}>
       <p style={{ color: colors.pink, fontSize: 12, letterSpacing: 2, textTransform: 'uppercase' }}>Markee operations</p>
       <h1 style={{ margin: '6px 0 10px', fontSize: 'clamp(26px, 3vw, 36px)' }}>Integration audit</h1>
-      <p style={{ color: colors.muted, maxWidth: 800, lineHeight: 1.6 }}>
-        Live board listings and verified website or GitHub placements. A version signal is self-reported. “SDK API observed; client unknown” means an unmarked snapshot request came from a verified host; it could be an older SDK or a custom client. A missing verified placement does not prove the board has no website.
-      </p>
       {loading ? <p>Loading boards and integration evidence…</p> : error ? <p role="alert" style={{ color: '#ff9c9c' }}>{error}</p> : <>
-        <p style={{ color: colors.muted }}>{boards.length} boards · {noVerified} without a verified integration · {sdkSeen} with a version signal · {apiOnly} with unmarked SDK API calls</p>
         <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', margin: '24px 0 16px' }}>
           <input aria-label="Search boards" placeholder="Search board, address, site, or repo" value={query} onChange={event => setQuery(event.target.value)} style={{ ...inputStyle, minWidth: 0, flex: '1 1 260px' }} />
           {filterControls.map(({ key, label, options }) => (
