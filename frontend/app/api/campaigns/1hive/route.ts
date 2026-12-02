@@ -24,18 +24,17 @@
 // lists are also checked here directly, not only through the upstream listing's own cache.
 
 import { NextResponse } from 'next/server'
-import { kv } from '@vercel/kv'
 import { internalOrigin, internalHeaders } from '@/lib/internal-origin'
 import { cachedListing } from '@/lib/leaderboards/cached'
 import { readTopHistories } from '@/lib/leaderboard/topHistory'
 import { verificationStatusFor } from '@/lib/leaderboards/verificationStatus'
 import { DISQUALIFIED_BOARDS, isDisqualifiedBoard } from '@/lib/leaderboards/disqualified'
-import { viewsKey } from '@/lib/views/boards'
+import { readHistoricalBoardViews } from '@/lib/views/boards'
 import { createStreamingClient } from '@/lib/streaming/client'
 import { BASE_STREAMING_FACTORY, FACTORIES } from '@/lib/contracts/addresses'
 import { LeaderboardFactoryABI } from '@/lib/contracts/abis'
 import {
-  CAMPAIGN_1HIVE_EXCLUDED_BOARDS, FOR_RENT_BOARDS_BEFORE_V14, FOR_SALE_V13_BOARDS_BEFORE_V14, isCampaignBoard, isEligibleBoard, siteLabel, viewAddresses,
+  CAMPAIGN_1HIVE_EXCLUDED_BOARDS, FOR_RENT_BOARDS_BEFORE_V14, FOR_SALE_V13_BOARDS_BEFORE_V14, isCampaignBoard, isEligibleBoard, siteLabel,
   type CampaignListingRow, type Campaign1HiveSign,
 } from '@/lib/campaigns/1hive'
 
@@ -93,17 +92,13 @@ async function load() {
       const v = verification[addrs[i]]
       const row = v ? { ...listed, verifiedUrls: v.verifiedUrls, linkedFiles: v.linkedFiles } : listed
       const spans = histories.get(addrs[i])
-      return isEligibleBoard({ ...row, disqualified: row.disqualified || isDisqualifiedBoard(row.address) || (!!row.migratedFrom && isDisqualifiedBoard(row.migratedFrom)) }, spans, newBoards) ? [{ row, spans }] : []
+      return isEligibleBoard({ ...row, disqualified: row.disqualified || isDisqualifiedBoard(row.address) || (!!row.migratedFrom && isDisqualifiedBoard(row.migratedFrom)) }, spans, newBoards) ? [row] : []
     })
 
-    // All-time views for every address the eligible signs were counted under, in one read.
-    const addressesPer = eligible.map(e => viewAddresses(e.row, e.spans))
     stage = 'view counts'
-    const keys = [...new Set(addressesPer.flat().map(viewsKey))]
-    const counts = keys.length ? await kv.mget<(number | string | null)[]>(...keys) : []
-    const viewsByKey = new Map(keys.map((k, i) => [k, Number(counts[i] ?? 0) || 0]))
+    const views = await readHistoricalBoardViews(eligible, histories)
 
-    const signs: Campaign1HiveSign[] = eligible.map(({ row }, i) => {
+    const signs: Campaign1HiveSign[] = eligible.map(row => {
       const streaming = row.strategy === 'streaming'
       return {
         address: row.address,
@@ -111,7 +106,7 @@ async function load() {
         strategy: streaming ? 'streaming' : 'fixed',
         topMessage: row.topMessage ?? null,
         topMarkeeAddress: row.topMarkeeAddress ?? null,
-        views: addressesPer[i].reduce((sum, a) => sum + (viewsByKey.get(viewsKey(a)) ?? 0), 0),
+        views: views.get(row.address.toLowerCase())?.total ?? 0,
         topRateRaw: streaming ? (row.topRateRaw ?? '0') : '0',
         topBidRaw: streaming ? '0' : (row.topFundsAddedRaw ?? '0'),
         totalFundsRaw: row.totalFundsRaw ?? '0',

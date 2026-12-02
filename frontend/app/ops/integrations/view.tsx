@@ -3,19 +3,22 @@
 import { useEffect, useMemo, useState } from 'react'
 import { normalizeHost } from '@/lib/views/host'
 import type { SdkVersionObservation } from '@/lib/sdk/client-observations'
+import type { BoardViewBreakdown } from '@/lib/views/boards'
 
-type Board = { address: string; name?: string; migratedFrom?: string | null; siteUrl?: string | null; category: string }
+type Board = { address: string; name?: string; migratedFrom?: string | null; siteUrl?: string | null; topMarkeeAddress?: string | null; category: string }
 type Verification = { verifiedUrls: string[]; linkedFiles: Array<{ repoFullName: string; filePath: string; verified: boolean }> }
-type Evidence = { verification: Record<string, Verification>; sdk: Record<string, Record<string, SdkVersionObservation>>; apiObserved: Record<string, Record<string, { lastSeen: number }>> }
-type Column = 'board' | 'category' | 'contract' | 'integration' | 'sdk'
+type Evidence = { verification: Record<string, Verification>; sdk: Record<string, Record<string, SdkVersionObservation>>; apiObserved: Record<string, Record<string, { lastSeen: number }>>; views: Record<string, BoardViewBreakdown> }
+type Column = 'board' | 'category' | 'contract' | 'integration' | 'sdk' | 'totalViews' | 'currentMessageViews'
 type Sort = { column: Column; direction: 'ascending' | 'descending' }
 
 const columns = [
   ['board', 'Board'], ['category', 'Category'], ['contract', 'Contract'],
   ['integration', 'Verified integrations'], ['sdk', 'SDK version'],
+  ['totalViews', 'Total views'], ['currentMessageViews', 'Current message views'],
 ] as const
 const initialFilters = { category: 'all', contract: 'all', integration: 'all', sdk: 'all' }
 const collator = new Intl.Collator('en', { numeric: true, sensitivity: 'base' })
+const formatViews = new Intl.NumberFormat('en-US')
 
 function compareVersions(left: string, right: string) {
   const [leftRelease, ...leftTags] = left.split('-')
@@ -40,18 +43,23 @@ async function loadBoards(): Promise<Board[]> {
   return [...new Map(lists.flat().map(board => [board.address.toLowerCase(), board])).values()]
 }
 
-async function loadEvidence(addresses: string[]): Promise<Evidence> {
-  const result: Evidence = { verification: {}, sdk: {}, apiObserved: {} }
-  for (let i = 0; i < addresses.length; i += 200) {
+async function loadEvidence(boards: Board[]): Promise<Evidence> {
+  const result: Evidence = { verification: {}, sdk: {}, apiObserved: {}, views: {} }
+  for (let i = 0; i < boards.length; i += 200) {
+    const batch = boards.slice(i, i + 200)
     const response = await fetch('/api/boards/client-observations', {
       method: 'POST', headers: { 'Content-Type': 'application/json' }, cache: 'no-store',
-      body: JSON.stringify({ addresses: addresses.slice(i, i + 200) }),
+      body: JSON.stringify({
+        addresses: batch.map(board => board.address),
+        topMarkeeAddresses: batch.map(board => board.topMarkeeAddress ?? null),
+      }),
     })
     if (!response.ok) throw new Error(`Integration evidence: HTTP ${response.status}`)
     const data = await response.json() as Evidence
     Object.assign(result.verification, data.verification)
     Object.assign(result.sdk, data.sdk)
     Object.assign(result.apiObserved, data.apiObserved)
+    Object.assign(result.views, data.views)
   }
   return result
 }
@@ -66,16 +74,19 @@ function describeBoard(board: Board, evidence: Evidence) {
   const versions = Object.values(sdk).map(signal => signal.version).sort(compareVersions)
   const hosts = sites.map(url => normalizeHost(url) ?? url)
   const repositories = files.map(file => `${file.repoFullName}/${file.filePath}`)
-  const sortValues: Record<Column, string | undefined> = {
+  const views = evidence.views[address]
+  const sortValues: Record<Column, string | number | undefined> = {
     board: board.name || board.address,
     category: categoryName[board.category],
     contract: board.migratedFrom ? 'Migrated successor' : 'No predecessor listed',
     integration: hosts[0] ?? (repositories[0] ? `GitHub: ${repositories[0]}` : undefined),
     sdk: versions.at(-1),
+    totalViews: views?.total,
+    currentMessageViews: views?.currentMessage ?? undefined,
   }
 
   return {
-    board, sites, files, sdk, api, versions, sortValues,
+    board, sites, files, sdk, api, versions, views, sortValues,
     apiOnly: Object.keys(api).some(host => !sdk[host]),
     searchText: [board.name, board.address, board.siteUrl, ...sites, ...repositories, ...versions].join(' ').toLowerCase(),
   }
@@ -86,7 +97,8 @@ function compareRows(left: ReturnType<typeof describeBoard>, right: ReturnType<t
   const b = right.sortValues[sort.column]
   const compare = sort.column === 'sdk' ? compareVersions : collator.compare
   if (a === undefined || b === undefined) return Number(a === undefined) - Number(b === undefined)
-  return (sort.direction === 'ascending' ? 1 : -1) * compare(a, b)
+  const order = typeof a === 'number' && typeof b === 'number' ? a - b : compare(String(a), String(b))
+  return (sort.direction === 'ascending' ? 1 : -1) * order
 }
 
 function matchesFilters(row: ReturnType<typeof describeBoard>, filters: typeof initialFilters, term: string) {
@@ -110,7 +122,7 @@ function matchesFilters(row: ReturnType<typeof describeBoard>, filters: typeof i
 
 export function IntegrationAudit() {
   const [boards, setBoards] = useState<Board[]>([])
-  const [evidence, setEvidence] = useState<Evidence>({ verification: {}, sdk: {}, apiObserved: {} })
+  const [evidence, setEvidence] = useState<Evidence>({ verification: {}, sdk: {}, apiObserved: {}, views: {} })
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
   const [filters, setFilters] = useState(initialFilters)
@@ -120,7 +132,7 @@ export function IntegrationAudit() {
   useEffect(() => {
     let current = true
     loadBoards()
-      .then(async list => ({ list, details: await loadEvidence(list.map(board => board.address)) }))
+      .then(async list => ({ list, details: await loadEvidence(list) }))
       .then(({ list, details }) => { if (current) { setBoards(list); setEvidence(details); setLoading(false) } })
       .catch(reason => { if (current) { setError(reason instanceof Error ? reason.message : 'Unable to load integration audit'); setLoading(false) } })
     return () => { current = false }
@@ -167,7 +179,7 @@ export function IntegrationAudit() {
           {hasFilters && <button type="button" style={{ ...inputStyle, cursor: 'pointer' }} onClick={() => { setQuery(''); setFilters(initialFilters) }}>Clear filters</button>}
         </div>
         <div style={{ overflowX: 'auto', border: `1px solid ${colors.border}`, borderRadius: 12 }}>
-          <table style={{ width: '100%', borderCollapse: 'collapse', minWidth: 760, textAlign: 'left' }}>
+          <table style={{ width: '100%', borderCollapse: 'collapse', minWidth: 1000, textAlign: 'left' }}>
             <thead style={{ background: colors.panel }}><tr>{columns.map(([column, label]) => {
               const direction = sort?.column === column ? sort.direction : undefined
               return <th key={column} scope="col" aria-sort={direction} style={{ padding: 0 }}>
@@ -182,7 +194,7 @@ export function IntegrationAudit() {
             })}</tr></thead>
             <tbody>
             {rows.length === 0 && <tr><td colSpan={columns.length} style={{ padding: '24px 14px', color: colors.muted }}>No boards match these filters.</td></tr>}
-            {rows.map(({ board, sites, files, sdk, api, sortValues }) => {
+            {rows.map(({ board, sites, files, sdk, api, views, sortValues }) => {
               return <tr key={board.address} style={{ borderTop: `1px solid ${colors.border}`, verticalAlign: 'top' }}>
                 <td style={{ padding: '14px' }}><a href={`/markee/${board.address}`} style={{ color: colors.text, fontWeight: 650 }}>{board.name || `${board.address.slice(0, 8)}…`}</a><div style={{ color: colors.muted, fontFamily: 'monospace', fontSize: 11 }}>{board.address}</div></td>
                 <td style={{ padding: '14px', whiteSpace: 'nowrap' }}>{sortValues.category}</td>
@@ -195,6 +207,12 @@ export function IntegrationAudit() {
                   const title = signal ? `Self-reported SDK version; last seen ${new Date(signal.lastSeen).toLocaleString()}` : apiCall ? `Unmarked SDK API snapshot last seen ${new Date(apiCall.lastSeen).toLocaleString()}. This does not identify the npm package.` : 'No observed SDK API call from this verified host. Older SDK or custom client usage remains unknown.'
                   return <div key={url} title={title} style={{ color: signal ? colors.green : apiCall ? colors.pink : colors.muted, whiteSpace: 'nowrap' }}>{signal ? `Markee SDK ${signal.version}` : apiCall ? 'SDK API observed; client unknown' : 'Unknown'}</div>
                 })}</td>
+                <td style={{ padding: '14px', fontVariantNumeric: 'tabular-nums' }} title={views
+                  ? 'All-time views for the board and every message that has held #1'
+                  : 'View counts unavailable'}>{views ? formatViews.format(views.total) : '—'}</td>
+                <td style={{ padding: '14px', fontVariantNumeric: 'tabular-nums' }} title={views
+                  ? views.currentMessage === null ? 'No current message' : 'All-time views for the current #1 message'
+                  : 'View counts unavailable'}>{views && views.currentMessage !== null ? formatViews.format(views.currentMessage) : '—'}</td>
               </tr>
             })}</tbody>
           </table>
