@@ -2,11 +2,11 @@
 
 import { useEffect, useMemo, useState } from 'react'
 import { normalizeHost } from '@/lib/views/host'
+import type { SdkVersionObservation } from '@/lib/sdk/client-observations'
 
 type Board = { address: string; name?: string; migratedFrom?: string | null; siteUrl?: string | null; category: string }
 type Verification = { verifiedUrls: string[]; linkedFiles: Array<{ repoFullName: string; filePath: string; verified: boolean }> }
-type Signal = { version: string; lastSeen: number }
-type Evidence = { verification: Record<string, Verification>; sdk: Record<string, Record<string, Signal>>; apiObserved: Record<string, Record<string, { lastSeen: number }>> }
+type Evidence = { verification: Record<string, Verification>; sdk: Record<string, Record<string, SdkVersionObservation>>; apiObserved: Record<string, Record<string, { lastSeen: number }>> }
 type Filter = 'all' | 'missing' | 'sdk' | 'api' | 'unknown'
 
 const categories = ['openinternet', 'forsale', 'streaming'] as const
@@ -101,7 +101,7 @@ export function IntegrationAudit() {
         </div>
         <div style={{ overflowX: 'auto', border: `1px solid ${colors.border}`, borderRadius: 12 }}>
           <table style={{ width: '100%', borderCollapse: 'collapse', minWidth: 760, textAlign: 'left' }}>
-            <thead style={{ background: colors.panel }}><tr>{['Board', 'Category', 'Contract', 'Verified integrations', 'Client evidence'].map(label => <th key={label} style={{ padding: '12px 14px', fontSize: 12, color: colors.muted }}>{label}</th>)}</tr></thead>
+            <thead style={{ background: colors.panel }}><tr>{['Board', 'Category', 'Contract', 'Verified integrations', 'SDK version'].map(label => <th key={label} style={{ padding: '12px 14px', fontSize: 12, color: colors.muted }}>{label}</th>)}</tr></thead>
             <tbody>{rows.map(board => {
               const address = board.address.toLowerCase()
               const verification = evidence.verification[address]
@@ -118,7 +118,7 @@ export function IntegrationAudit() {
                   const signal = sdk[host]
                   const apiCall = evidence.apiObserved[address]?.[host]
                   const title = signal ? `Self-reported SDK version; last seen ${new Date(signal.lastSeen).toLocaleString()}` : apiCall ? `Unmarked SDK API snapshot last seen ${new Date(apiCall.lastSeen).toLocaleString()}. This does not identify the npm package.` : 'No observed SDK API call from this verified host. Older SDK or custom client usage remains unknown.'
-                  return <div key={url} title={title} style={{ color: signal ? colors.green : apiCall ? colors.pink : colors.muted, whiteSpace: 'nowrap' }}>{signal ? `SDK ${signal.version} signal` : apiCall ? 'SDK API observed; client unknown' : 'Unknown'}</div>
+                  return <div key={url} title={title} style={{ color: signal ? colors.green : apiCall ? colors.pink : colors.muted, whiteSpace: 'nowrap' }}>{signal ? `Markee SDK ${signal.version}` : apiCall ? 'SDK API observed; client unknown' : 'Unknown'}</div>
                 })}</td>
               </tr>
             })}</tbody>

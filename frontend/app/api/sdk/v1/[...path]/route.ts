@@ -8,7 +8,7 @@ import { isHex, type Hex } from 'viem';
 import { createHash } from 'node:crypto';
 import { executeAdmin, operationStatus } from '@/lib/sdk/operations';
 import { snapshot, resolvePlacement } from '@/lib/sdk/snapshot';
-import { prepare, verifyTransaction } from '@/lib/sdk/transactions';
+import { prepare, verifyEnvelope, verifyTransaction } from '@/lib/sdk/transactions';
 import { address, object, parseAction, placement, SDKError } from '@/lib/sdk/validation';
 import { readLimitedJsonBody, RequestBodyTooLargeError } from '@/lib/sdk/gardens/body';
 import { cors, rateLimit } from '@/lib/sdk/http';
@@ -25,7 +25,7 @@ import { verifySite } from '@/lib/sdk/site-verification';
 import { SnapshotUnavailable } from '@/lib/sdk/snapshot-cache';
 import { platformActivate } from '@/lib/sdk/platform-activate';
 import { platformAdminStatus } from '@/lib/sdk/platform-admin';
-import { observeSdkClient } from '@/lib/sdk/client-observations';
+import { clientLabel, observeSdkClient } from '@/lib/sdk/client-observations';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -112,7 +112,18 @@ async function handle(request: NextRequest, context: { params: Promise<{ path: s
         return cors(NextResponse.json(await checkoutRequest(path.slice(9), body)), request);
       }
       if (path === 'sites/verify') return cors(NextResponse.json(await verifySite(placement(body.placement), body.siteUrl, request.headers.get('origin'), { userAgent: request.headers.get('user-agent'), country: request.headers.get('x-vercel-ip-country') })), request);
-      if (path === 'prepare') { const p = placement(body.placement); return cors(NextResponse.json(await prepare(p, address(body.account), parseAction(body.action), await severity(p, body.policy, body.severity, body.rules))), request); }
+      if (path === 'prepare') {
+        const p = placement(body.placement);
+        const prepared = await prepare(p, address(body.account), parseAction(body.action), await severity(p, body.policy, body.severity, body.rules));
+        const marker = search.get('client');
+        if (prepared.transaction.chainId === 8453 && clientLabel(marker) !== 'unattributed') {
+          try {
+            const { board } = verifyEnvelope(prepared.id);
+            await observeSdkClient(board, marker, request.headers.get('origin'));
+          } catch { /* Diagnostics must never block payment preparation. */ }
+        }
+        return cors(NextResponse.json(prepared), request);
+      }
       if (path === 'verify') {
         if (typeof body.id !== 'string') throw new SDKError('INVALID_PREPARATION', 'A preparation ID is required.');
         return cors(NextResponse.json(await verifyTransaction(body.id, hash(body.hash), body.mode === 'batch' ? 'batch' : 'direct')), request);
