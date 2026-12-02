@@ -33,6 +33,11 @@ interface ICFAForwarder {
 
 interface IGDAForwarder {
     function connectPool(ISuperfluidPool pool, bytes memory userData) external returns (bool);
+    function isMemberConnected(ISuperfluidPool pool, address member) external view returns (bool);
+}
+
+interface IGDAConnectPermission {
+    function setConnectPermission(bool allow) external;
 }
 
 interface IGov {
@@ -2070,6 +2075,204 @@ contract StreamingLeaderboardTest is Test {
             assertEq(IERC20(address(ETHX)).balanceOf(who[i]) - balBefore, deposit, "deposit not refundable");
         }
     }
+
+    // ─── streaming-1.2.0: create + stream in one wallet batch, refund-pool autoconnect ───────────
+
+    address internal constant SL_GDA_AGREEMENT = 0xfE6c87BE05feDB2059d2EC41bA0A09826C9FD7aa;
+
+    function _connected(address markee, address who) internal view returns (bool) {
+        return GDA.isMemberConnected(board.poolOf(markee), who);
+    }
+
+    function test_createMarkee_recordsPendingCreatedMarkee() public {
+        address creator = makeAddr("pendingCreator");
+        vm.prank(creator);
+        address m = board.createMarkee("hello", "alpha");
+        assertEq(board.pendingCreatedMarkee(creator), m, "creator's new markee not recorded");
+
+        vm.prank(creator);
+        address m2 = board.createMarkee("again", "beta");
+        assertEq(board.pendingCreatedMarkee(creator), m2, "only the newest markee is pending");
+    }
+
+    /// @notice Empty userData backs the sender's own just-created Markee and consumes the record.
+    function test_emptyUserData_backsSendersPendingMarkee_andClearsIt() public {
+        address backer = _backer("emptyDataBacker");
+        vm.prank(backer);
+        address m = board.createMarkee("mine", "alpha");
+        int96 r = _rate(0.02 ether);
+
+        vm.startPrank(backer);
+        board.depositBuffer(backer, uint256(uint96(r)) * BUFFER_PERIOD);
+        CFA.createFlow(ETHX, backer, address(board), r, "");
+        vm.stopPrank();
+
+        assertEq(board.backerMarkee(backer), m, "stream did not back the pending markee");
+        assertEq(board.aggregateRate(m), uint256(uint96(r)), "aggregate rate mismatch");
+        assertEq(board.pendingCreatedMarkee(backer), address(0), "pending record not consumed");
+        _notJailed();
+    }
+
+    /// @notice Someone else's pending Markee is never used: an account with no record of its own reverts.
+    function test_emptyUserData_withoutOwnPendingMarkee_reverts() public {
+        address creator = makeAddr("otherCreator");
+        vm.prank(creator);
+        board.createMarkee("theirs", "alpha");
+
+        address backer = _backer("noPendingBacker");
+        int96 r = _rate(0.02 ether);
+        vm.startPrank(backer);
+        board.depositBuffer(backer, uint256(uint96(r)) * BUFFER_PERIOD);
+        vm.expectRevert();
+        CFA.createFlow(ETHX, backer, address(board), r, "");
+        vm.stopPrank();
+        assertEq(CFA.getFlowrate(ETHX, backer, address(board)), 0, "stream must not open");
+    }
+
+    /// @notice A consumed record cannot be reused: after closing, an empty-userData reopen reverts.
+    function test_emptyUserData_afterRecordConsumed_reverts() public {
+        address backer = _backer("consumedBacker");
+        vm.prank(backer);
+        board.createMarkee("mine", "alpha");
+        int96 r = _rate(0.02 ether);
+        vm.startPrank(backer);
+        board.depositBuffer(backer, uint256(uint96(r)) * BUFFER_PERIOD);
+        CFA.createFlow(ETHX, backer, address(board), r, "");
+        CFA.deleteFlow(ETHX, backer, address(board), "");
+        vm.expectRevert();
+        CFA.createFlow(ETHX, backer, address(board), r, "");
+        vm.stopPrank();
+    }
+
+    /// @notice Explicit userData behaves as before and leaves the sender's pending record alone.
+    function test_explicitUserData_ignoresPendingMarkee() public {
+        address other = _newMarkee("other", "alpha");
+        address backer = _backer("explicitBacker");
+        vm.prank(backer);
+        address mine = board.createMarkee("mine", "beta");
+
+        _open(backer, other, _rate(0.02 ether));
+
+        assertEq(board.backerMarkee(backer), other, "explicit userData must win");
+        assertEq(board.pendingCreatedMarkee(backer), mine, "pending record must survive an explicit stream");
+    }
+
+    /// @notice createMarkee connects the creator to the new refund pool, so a creator streaming to its
+    ///         own Markee needs no connectPool op (and no pool address) in its transaction.
+    function test_createMarkee_autoConnectsCreatorToRefundPool() public {
+        address creator = makeAddr("autoConnectCreator");
+        vm.prank(creator);
+        address m = board.createMarkee("mine", "alpha");
+        assertTrue(_connected(m, creator), "creator not auto-connected to the refund pool");
+    }
+
+    /// @notice A creator who opted out of autoconnect can still create; it just is not connected.
+    function test_createMarkee_autoConnect_respectsOptOut() public {
+        address creator = makeAddr("optOutCreator");
+        vm.startPrank(creator);
+        IGDAConnectPermission(SL_GDA_AGREEMENT).setConnectPermission(false);
+        address m = board.createMarkee("mine", "alpha");
+        vm.stopPrank();
+
+        assertTrue(board.isMarkeeOnLeaderboard(m), "createMarkee must still succeed");
+        assertFalse(_connected(m, creator), "opted-out creator must not be connected");
+    }
+
+    /// @notice With every autoconnect slot taken, createMarkee still succeeds unconnected, a stream to
+    ///         it still opens, and the creator can connect itself afterwards.
+    function test_createMarkee_autoConnect_noFreeSlot_stillWorks() public {
+        address backer = _backer("fullSlotsBacker");
+        vm.startPrank(backer);
+        for (uint256 i = 0; i < 4; i++) {
+            board.createMarkee(string.concat("filler", vm.toString(i)), "f");
+        }
+        address m = board.createMarkee("target", "alpha");
+        assertFalse(_connected(m, backer), "no autoconnect slot should be left");
+
+        int96 r = _rate(0.02 ether);
+        board.depositBuffer(backer, uint256(uint96(r)) * BUFFER_PERIOD);
+        CFA.createFlow(ETHX, backer, address(board), r, "");
+        assertEq(board.backerMarkee(backer), m, "stream must open without a free slot");
+
+        GDA.connectPool(board.poolOf(m), "");
+        vm.stopPrank();
+        assertTrue(_connected(m, backer), "creator can still connect itself");
+        _notJailed();
+    }
+
+    /// @notice Backing someone else's Markee does not connect the backer: that flow keeps its explicit
+    ///         connectPool op, since the pool address is known there.
+    function test_streamToOthersMarkee_doesNotAutoConnect() public {
+        address m = _newMarkee("theirs", "alpha");
+        address backer = _backer("otherBacker");
+        int96 r = _rate(0.02 ether);
+        vm.startPrank(backer);
+        board.depositBuffer(backer, uint256(uint96(r)) * BUFFER_PERIOD);
+        CFA.createFlow(ETHX, backer, address(board), r, abi.encode(m));
+        vm.stopPrank();
+        assertFalse(_connected(m, backer), "only creators are auto-connected");
+    }
+
+    /// @notice What an EIP-5792 wallet batch from a Safe or other smart account sends: createMarkee,
+    ///         approve, then the existing host.batchCall (wrap, depositBuffer, createFlow) with empty
+    ///         userData and no connectPool op. Every argument is known before the transaction runs.
+    function test_smartAccountBatch_createsAndStreamsInOneTransaction() public {
+        BatchAccount account = new BatchAccount();
+        int96 r = _rate(0.05 ether);
+        uint256 buffer = uint256(uint96(r)) * BUFFER_PERIOD;
+        uint256 wrapAmount = 1 ether + buffer;
+        vm.deal(address(account), wrapAmount);
+
+        BatchAccount.Call[] memory calls = _createAndStreamCalls(board, address(account), r, buffer, wrapAmount, "batched");
+        account.execute(calls);
+
+        address m = board.backerMarkee(address(account));
+        assertTrue(board.isMarkeeOnLeaderboard(m), "markee not created");
+        assertEq(IMarkee(m).owner(), address(account), "account must own its markee");
+        assertEq(board.aggregateRate(m), uint256(uint96(r)), "stream not opened to the new markee");
+        assertEq(board.backerDeposit(address(account)), buffer, "deposit not credited");
+        assertEq(board.pendingCreatedMarkee(address(account)), address(0), "pending record not consumed");
+        assertTrue(_connected(m, address(account)), "account not connected to its refund pool");
+        assertEq(board.topMarkee(), m, "first backed markee should be #1");
+        _notJailed();
+    }
+
+    function _createAndStreamCalls(
+        StreamingLeaderboard bd,
+        address account,
+        int96 r,
+        uint256 buffer,
+        uint256 wrapAmount,
+        string memory message
+    ) internal view returns (BatchAccount.Call[] memory calls) {
+        ISuperfluid.Operation[] memory ops = new ISuperfluid.Operation[](3);
+        ops[0] = ISuperfluid.Operation({
+            operationType: uint32(301),
+            target: address(ETHX),
+            data: abi.encodeWithSignature("upgradeByETHTo(address)", account)
+        });
+        ops[1] = ISuperfluid.Operation({
+            operationType: uint32(301),
+            target: address(bd),
+            data: abi.encodeWithSelector(StreamingLeaderboard.depositBuffer.selector, account, buffer)
+        });
+        address cfa = address(
+            ISuperfluid(HOST).getAgreementClass(keccak256("org.superfluid-finance.agreements.ConstantFlowAgreement.v1"))
+        );
+        ops[2] = ISuperfluid.Operation({
+            operationType: uint32(201),
+            target: cfa,
+            data: abi.encode(
+                abi.encodeWithSelector(ICFAv1Agreement.createFlow.selector, ETHX, address(bd), r, new bytes(0)),
+                new bytes(0)
+            )
+        });
+
+        calls = new BatchAccount.Call[](3);
+        calls[0] = BatchAccount.Call(address(bd), 0, abi.encodeCall(StreamingLeaderboard.createMarkee, (message, "")));
+        calls[1] = BatchAccount.Call(address(ETHX), 0, abi.encodeCall(IERC20.approve, (address(bd), buffer)));
+        calls[2] = BatchAccount.Call(HOST, wrapAmount, abi.encodeCall(ISuperfluid.batchCall, (ops)));
+    }
 }
 
 /// @dev Repoints a Markee back to a board it was migrated away from (only the current strategy may).
@@ -2141,4 +2344,27 @@ contract BadBacker {
     receive() external payable {
         revert("BadBacker rejects ETH");
     }
+}
+
+/// @dev A minimal smart account: runs its calls in order and reverts them all if one fails, like a
+///      Safe executing an EIP-5792 batch through MultiSendCallOnly.
+contract BatchAccount {
+    struct Call {
+        address to;
+        uint256 value;
+        bytes data;
+    }
+
+    function execute(Call[] calldata calls) external {
+        for (uint256 i = 0; i < calls.length; i++) {
+            (bool ok, bytes memory ret) = calls[i].to.call{value: calls[i].value}(calls[i].data);
+            if (!ok) {
+                assembly {
+                    revert(add(ret, 0x20), mload(ret))
+                }
+            }
+        }
+    }
+
+    receive() external payable {}
 }
