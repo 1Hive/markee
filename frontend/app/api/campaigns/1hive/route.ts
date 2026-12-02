@@ -2,8 +2,8 @@
 //
 // The /1hive "Signs earning bonuses" leaderboard. Every new For Rent or For Sale Markee that has been
 // activated and has a verified embed is listed automatically; CAMPAIGN_1HIVE_EXCLUDED_BOARDS removes
-// rejected ones and disqualified boards never count. Rules are in lib/campaigns/1hive.ts. This route
-// only reads:
+// rejected ones, CAMPAIGN_1HIVE_GRANDFATHERED_BOARDS admits specific older ones, and disqualified
+// boards never count. Rules are in lib/campaigns/1hive.ts. This route only reads:
 //
 //   - boards and on-chain totals from the cached marketplace listing (/api/ecosystem/leaderboards);
 //   - which boards were created since the v1.4 launch on factories that predate it (the For Rent
@@ -19,9 +19,10 @@
 // Served through the shared listing snapshot cache (60 s fresh), so viewers never fan out to KV/RPC.
 // Public and read-only: there is no ?bust=1 here (nothing on this page needs a post-transaction
 // refresh), so callers can't force fresh chain reads across every listing. Taking a sign off is a
-// deploy (CAMPAIGN_1HIVE_EXCLUDED_BOARDS or lib/leaderboards/disqualified.ts), and the cache key
-// changes with those lists, so the deploy serves a fresh snapshot instead of the cached one. The
-// lists are also checked here directly, not only through the upstream listing's own cache.
+// deploy (CAMPAIGN_1HIVE_EXCLUDED_BOARDS, CAMPAIGN_1HIVE_GRANDFATHERED_BOARDS or
+// lib/leaderboards/disqualified.ts), and the cache key changes with those lists, so the deploy serves
+// a fresh snapshot instead of the cached one. The lists are also checked here directly, not only
+// through the upstream listing's own cache.
 
 import { NextResponse } from 'next/server'
 import { kv } from '@vercel/kv'
@@ -35,15 +36,20 @@ import { createStreamingClient } from '@/lib/streaming/client'
 import { BASE_STREAMING_FACTORY, FACTORIES } from '@/lib/contracts/addresses'
 import { LeaderboardFactoryABI } from '@/lib/contracts/abis'
 import {
-  CAMPAIGN_1HIVE_EXCLUDED_BOARDS, FOR_RENT_BOARDS_BEFORE_V14, FOR_SALE_V13_BOARDS_BEFORE_V14, isCampaignBoard, isEligibleBoard, siteLabel, viewAddresses,
+  CAMPAIGN_1HIVE_EXCLUDED_BOARDS, CAMPAIGN_1HIVE_GRANDFATHERED_BOARDS,
+  FOR_RENT_BOARDS_BEFORE_V14, FOR_SALE_V13_BOARDS_BEFORE_V14, isCampaignBoard, isEligibleBoard, siteLabel, viewAddresses,
   type CampaignListingRow, type Campaign1HiveSign,
 } from '@/lib/campaigns/1hive'
 
 export const dynamic = 'force-dynamic'
 
-/** Short, stable fingerprint of the exclusion and disqualification lists (FNV-1a). */
+/** Short, stable fingerprint of the exclusion, grandfather and disqualification lists (FNV-1a). */
 function listsVersion(): string {
-  const text = [...Object.keys(CAMPAIGN_1HIVE_EXCLUDED_BOARDS), ...DISQUALIFIED_BOARDS.keys()].map(a => a.toLowerCase()).sort().join(',')
+  const text = [
+    ...Object.keys(CAMPAIGN_1HIVE_EXCLUDED_BOARDS),
+    ...Object.keys(CAMPAIGN_1HIVE_GRANDFATHERED_BOARDS),
+    ...DISQUALIFIED_BOARDS.keys(),
+  ].map(a => a.toLowerCase()).sort().join(',')
   let h = 0x811c9dc5
   for (let i = 0; i < text.length; i++) h = Math.imul(h ^ text.charCodeAt(i), 0x01000193)
   return (h >>> 0).toString(36)

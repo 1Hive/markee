@@ -8,6 +8,7 @@ import {
   isCampaignBoard,
   isEligibleBoard,
   isExcludedBoard,
+  isGrandfatheredBoard,
   siteLabel,
   viewAddresses,
   type CampaignListingRow,
@@ -78,6 +79,31 @@ test('a migrated copy of a board created after the launch is a campaign board', 
   // Even a copy on a non-For-Sale v1.4 factory, as long as its original is new.
   assert.equal(isCampaignBoard({ address: BOARD, strategy: 'fixed', migratedFrom: OLD }, newOriginal), true)
   assert.equal(isEligibleBoard({ ...forSale, migratedFrom: OLD }, saleSpans, newOriginal, {}), true)
+})
+
+test('a grandfathered sign counts even when its original predates the launch', () => {
+  const migrated = { ...forRent, migratedFrom: OLD }
+  assert.equal(isCampaignBoard(migrated, NONE), false)
+  const list = { [BOARD]: 'site moved to the latest version' }
+  assert.equal(isGrandfatheredBoard(migrated, list), true)
+  assert.equal(isCampaignBoard(migrated, NONE, list), true)
+  // Listed under the original, in any case, matches the copy too.
+  assert.equal(isGrandfatheredBoard(migrated, { [OLD.toUpperCase().replace('0X', '0x')]: 'x' }), true)
+  assert.equal(isGrandfatheredBoard({ ...migrated, address: PAID }, list), false)
+})
+
+test('a grandfathered sign still needs a verified embed and is subject to exclusions', () => {
+  const migrated = { ...forRent, migratedFrom: OLD }
+  const list = { [BOARD]: 'late migration' }
+  assert.equal(isEligibleBoard(migrated, rentSpans, NONE, {}, list), true)
+  assert.equal(isEligibleBoard({ ...migrated, verifiedUrls: [] }, rentSpans, NONE, {}, list), false)
+  assert.equal(isEligibleBoard(migrated, rentSpans, NONE, { [OLD]: 'rejected' }, list), false)
+  assert.equal(isEligibleBoard({ ...migrated, disqualified: true }, rentSpans, NONE, {}, list), false)
+})
+
+test('the Flow State successor is on the grandfather list', () => {
+  const flowState = { address: '0xfce318cd002aa75e513c2a3e4cb429693386a2dd', strategy: 'streaming', ...EMBED } as CampaignListingRow
+  assert.equal(isCampaignBoard(flowState, NONE), true)
 })
 
 test('an exclusion or disqualification made under the original address still applies', () => {

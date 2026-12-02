@@ -19,9 +19,9 @@ export function campaign1HiveMonthlyBonusUsd(views: number): number {
 // views: every view the sign has ever had counts, including views while only the placeholder
 // message was up. A board copied over by the v1.4 migration counts only if its original was created
 // after the v1.4 launch; copies of older signs never count. Disqualified
-// boards (lib/leaderboards/disqualified.ts) never count, and signs rejected from this campaign only
-// are removed via CAMPAIGN_1HIVE_EXCLUDED_BOARDS. The pure rules live here; /api/campaigns/1hive
-// does the reads.
+// boards (lib/leaderboards/disqualified.ts) never count, signs rejected from this campaign only are
+// removed via CAMPAIGN_1HIVE_EXCLUDED_BOARDS, and specific older signs can be admitted by hand with
+// CAMPAIGN_1HIVE_GRANDFATHERED_BOARDS. The pure rules live here; /api/campaigns/1hive does the reads.
 
 /**
  * For Rent boards that already existed at the v1.4 launch (2026-11-13 16:59:17 UTC,
@@ -42,6 +42,16 @@ export const FOR_SALE_V13_BOARDS_BEFORE_V14 = 18
  * deploy to take a sign off the leaderboard.
  */
 export const CAMPAIGN_1HIVE_EXCLUDED_BOARDS: Record<string, string> = {}
+
+/**
+ * Signs admitted even though they predate v1.4: board or original address (any case) -> why. This is
+ * for signs whose site moved to the latest version at Markee's request after the launch; the default
+ * rule (copies of pre-launch signs never count) still applies to everything else.
+ */
+export const CAMPAIGN_1HIVE_GRANDFATHERED_BOARDS: Record<string, string> = {
+  '0xfce318cd002aa75e513c2a3e4cb429693386a2dd':
+    "Flow State moved flowstate.network/explore to the latest version at Markee's request; its views moved to the successor markee.",
+}
 
 /** The subset of an /api/ecosystem/leaderboards row the campaign reads. */
 export interface CampaignListingRow {
@@ -76,7 +86,12 @@ const lower = (a: string | null | undefined) => (a ?? '').toLowerCase()
  * original, so a copy of a sign created after the launch still counts and a copy of an older one
  * (every pre-launch v1.3 board was copied to v1.4) doesn't.
  */
-export function isCampaignBoard(row: CampaignListingRow, newBoards: ReadonlySet<string>): boolean {
+export function isCampaignBoard(
+  row: CampaignListingRow,
+  newBoards: ReadonlySet<string>,
+  grandfathered: Record<string, string> = CAMPAIGN_1HIVE_GRANDFATHERED_BOARDS,
+): boolean {
+  if (isGrandfatheredBoard(row, grandfathered)) return true
   if (row.migratedFrom) return newBoards.has(lower(row.migratedFrom))
   if (row.strategy === 'streaming') return newBoards.has(lower(row.address))
   return row.verificationGated === true
@@ -89,6 +104,15 @@ export function isExcludedBoard(row: CampaignListingRow, excluded: Record<string
   let set = excludedSets.get(excluded)
   if (!set) excludedSets.set(excluded, set = new Set(Object.keys(excluded).map(lower)))
   // Listed under either address: an entry added before the migration names the original board.
+  return set.has(lower(row.address)) || (!!row.migratedFrom && set.has(lower(row.migratedFrom)))
+}
+
+// The grandfather list's addresses, lowercased once per list, so each board is a single lookup.
+const grandfatheredSets = new WeakMap<Record<string, string>, ReadonlySet<string>>()
+
+export function isGrandfatheredBoard(row: CampaignListingRow, grandfathered: Record<string, string> = CAMPAIGN_1HIVE_GRANDFATHERED_BOARDS): boolean {
+  let set = grandfatheredSets.get(grandfathered)
+  if (!set) grandfatheredSets.set(grandfathered, set = new Set(Object.keys(grandfathered).map(lower)))
   return set.has(lower(row.address)) || (!!row.migratedFrom && set.has(lower(row.migratedFrom)))
 }
 
@@ -124,8 +148,9 @@ export function isEligibleBoard(
   spans: CampaignTopSpan[] | undefined,
   newBoards: ReadonlySet<string>,
   excluded: Record<string, string> = CAMPAIGN_1HIVE_EXCLUDED_BOARDS,
+  grandfathered: Record<string, string> = CAMPAIGN_1HIVE_GRANDFATHERED_BOARDS,
 ): boolean {
-  return isCampaignBoard(row, newBoards) && row.disqualified !== true && !isExcludedBoard(row, excluded)
+  return isCampaignBoard(row, newBoards, grandfathered) && row.disqualified !== true && !isExcludedBoard(row, excluded)
     && hasVerifiedEmbed(row) && isActivated(row, spans)
 }
 
@@ -176,7 +201,7 @@ export interface Campaign1HiveSign {
 export const CAMPAIGN_1HIVE_TERMS: string[] = [
   'Signs need at least 100 views to get funded.',
   'More views, more funding: $10/mo for 100 views, up to $1k/mo for 1M+ views.',
-  'Available on For Rent and For Sale signs created on or after November 13, 2026, with a verified site or GitHub embed.',
+  'Available on For Rent and For Sale signs created on or after November 13, 2026, or grandfathered into the campaign, with a verified site or GitHub embed.',
   "The bonus is paid in ETH as a bid on the Markee sign. The sign's beneficiary receives the funds, and 1Hive's message is displayed while its bid is winning.",
   "1Hive updates its bid weekly to match the sign's view count.",
   "As with any Markee, anyone can outbid 1Hive and take over the sign. Their payment replaces 1Hive's message while it's winning. A site doesn't get the bonus on top of an outbidding payment. 1Hive's bid stays active and pays out whenever it's winning.",
