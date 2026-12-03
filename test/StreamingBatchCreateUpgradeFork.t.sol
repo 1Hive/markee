@@ -13,6 +13,52 @@ import { StreamingLeaderboard } from "../contracts/v1.3/streaming/StreamingLeade
 import { StreamingBoardBeacon } from "../contracts/upgrade/StreamingBoardBeacon.sol";
 import { BatchAccount, ICFAv1Agreement, ICFAForwarder, IGDAForwarder, IMarkee } from "./StreamingLeaderboard.t.sol";
 
+interface ISafeProxyFactory {
+    function createProxyWithNonce(address singleton, bytes memory initializer, uint256 saltNonce) external returns (address);
+}
+
+interface ISafe {
+    function setup(
+        address[] calldata owners,
+        uint256 threshold,
+        address to,
+        bytes calldata data,
+        address fallbackHandler,
+        address paymentToken,
+        uint256 payment,
+        address payable paymentReceiver
+    ) external;
+    function nonce() external view returns (uint256);
+    function getTransactionHash(
+        address to,
+        uint256 value,
+        bytes calldata data,
+        uint8 operation,
+        uint256 safeTxGas,
+        uint256 baseGas,
+        uint256 gasPrice,
+        address gasToken,
+        address refundReceiver,
+        uint256 _nonce
+    ) external view returns (bytes32);
+    function execTransaction(
+        address to,
+        uint256 value,
+        bytes calldata data,
+        uint8 operation,
+        uint256 safeTxGas,
+        uint256 baseGas,
+        uint256 gasPrice,
+        address gasToken,
+        address payable refundReceiver,
+        bytes memory signatures
+    ) external payable returns (bool);
+}
+
+interface IMultiSend {
+    function multiSend(bytes memory transactions) external payable;
+}
+
 /// @notice Dry-runs the streaming-1.2.0 beacon upgrade against the live Base streaming beacon, then a
 ///         smart-account create + stream batch on a live board. Checks the upgrade keeps every board's
 ///         state and its already-created Markees, and that the one-transaction purchase works there.
@@ -135,6 +181,100 @@ contract StreamingBatchCreateUpgradeForkTest is Test {
 
         assertEq(BOARD.backerMarkee(backer), UNBACKED_MARKEE, "stream did not back the existing markee");
         assertFalse(ISuperfluid(HOST).isAppJailed(ISuperApp(address(BOARD))), "board jailed");
+    }
+
+
+    // ─── A real Safe v1.4.1 without EIP-5792: one proposal delegatecalling Safe's MultiSend ─────
+
+    address constant SAFE_L2_141 = 0x29fcB43b46531BcA003ddC8FCB67FFE91900C762;
+    ISafeProxyFactory constant SAFE_FACTORY_141 = ISafeProxyFactory(0x4e1DCf7AD4e460CfD30791CCC4F9c8a4f820ec67);
+    address constant SAFE_FALLBACK_141 = 0xfd0732Dc9E303f09fCEf3a7388Ad10A83459Ec99;
+    /// Safe's canonical MultiSend v1.4.1 (reverts unless delegatecalled).
+    address constant MULTI_SEND_141 = 0x38869bf66a61cF6bDB996A6aE40D5853Fd43B526;
+
+    function _newSafe(address owner) internal returns (ISafe safe) {
+        address[] memory owners = new address[](1);
+        owners[0] = owner;
+        bytes memory init = abi.encodeCall(
+            ISafe.setup, (owners, 1, address(0), "", SAFE_FALLBACK_141, address(0), 0, payable(address(0)))
+        );
+        safe = ISafe(SAFE_FACTORY_141.createProxyWithNonce(SAFE_L2_141, init, uint256(keccak256("markee-test"))));
+    }
+
+    function _packMultiSend(BatchAccount.Call[] memory calls) internal pure returns (bytes memory packed) {
+        for (uint256 i = 0; i < calls.length; i++) {
+            packed = abi.encodePacked(
+                packed, uint8(0), calls[i].to, calls[i].value, uint256(calls[i].data.length), calls[i].data
+            );
+        }
+    }
+
+    function _signSafeTx(ISafe safe, uint256 ownerKey, address to, bytes memory data, uint8 operation)
+        internal
+        view
+        returns (bytes memory)
+    {
+        bytes32 txHash =
+            safe.getTransactionHash(to, 0, data, operation, 0, 0, 0, address(0), address(0), safe.nonce());
+        (uint8 v, bytes32 r, bytes32 sig) = vm.sign(ownerKey, txHash);
+        return abi.encodePacked(r, sig, v);
+    }
+
+    function _execAsSafe(ISafe safe, uint256 ownerKey, address to, bytes memory data, uint8 operation)
+        internal
+        returns (bool)
+    {
+        bytes memory sigs = _signSafeTx(safe, ownerKey, to, data, operation);
+        return safe.execTransaction(to, 0, data, operation, 0, 0, 0, address(0), payable(address(0)), sigs);
+    }
+
+    /// @notice The Rabby + Safe fallback: createMarkee, approve and the stream batch packed into one
+    ///         Safe transaction that delegatecalls MultiSend, so every inner call comes from the Safe.
+    function test_liveUpgrade_safeProposalViaMultiSendDelegatecall() public {
+        _upgrade();
+        (address owner, uint256 ownerKey) = makeAddrAndKey("safeOwner");
+        ISafe safe = _newSafe(owner);
+        int96 r = _rateAtLeast(BOARD.minimumMonthlyRate());
+        uint256 buffer = uint256(uint96(r)) * BUFFER_PERIOD;
+        uint256 wrapAmount = 0.05 ether + buffer;
+        vm.deal(address(safe), wrapAmount);
+
+        bytes memory data = abi.encodeCall(
+            IMultiSend.multiSend, (_packMultiSend(_createAndStreamCalls(address(safe), r, buffer, wrapAmount)))
+        );
+        assertTrue(_execAsSafe(safe, ownerKey, MULTI_SEND_141, data, 1), "safe transaction failed");
+
+        address m = BOARD.backerMarkee(address(safe));
+        assertTrue(BOARD.isMarkeeOnLeaderboard(m), "markee not created");
+        assertEq(IMarkee(m).owner(), address(safe), "the Safe must own its markee");
+        assertEq(BOARD.aggregateRate(m), uint256(uint96(r)), "stream not opened to the new markee");
+        assertEq(BOARD.backerDeposit(address(safe)), buffer, "deposit not credited to the Safe");
+        assertTrue(GDA.isMemberConnected(BOARD.poolOf(m), address(safe)), "Safe not connected to refund pool");
+        assertFalse(ISuperfluid(HOST).isAppJailed(ISuperApp(address(BOARD))), "board jailed");
+    }
+
+    /// @notice A wallet that drops `operation` sends a plain CALL to MultiSend, which reverts as a whole:
+    ///         nothing runs from MultiSend's own address and nothing leaves the Safe.
+    function test_liveUpgrade_multiSendCalledWithoutDelegatecallRevertsWholly() public {
+        _upgrade();
+        (address owner, uint256 ownerKey) = makeAddrAndKey("safeOwner");
+        ISafe safe = _newSafe(owner);
+        int96 r = _rateAtLeast(BOARD.minimumMonthlyRate());
+        uint256 buffer = uint256(uint96(r)) * BUFFER_PERIOD;
+        uint256 wrapAmount = 0.05 ether + buffer;
+        vm.deal(address(safe), wrapAmount);
+        uint256 countBefore = BOARD.markeeCount();
+
+        bytes memory data = abi.encodeCall(
+            IMultiSend.multiSend, (_packMultiSend(_createAndStreamCalls(address(safe), r, buffer, wrapAmount)))
+        );
+        // Safe 1.4.1 execTransaction with safeTxGas 0 and gasPrice 0 reverts GS013 when the inner call fails.
+        bytes memory sigs = _signSafeTx(safe, ownerKey, MULTI_SEND_141, data, 0);
+        vm.expectRevert(bytes("GS013"));
+        safe.execTransaction(MULTI_SEND_141, 0, data, 0, 0, 0, 0, address(0), payable(address(0)), sigs);
+
+        assertEq(BOARD.markeeCount(), countBefore, "no markee may be created");
+        assertEq(address(safe).balance, wrapAmount, "no ETH may leave the Safe");
     }
 
     function _rateAtLeast(uint256 monthlyMin) internal pure returns (int96) {

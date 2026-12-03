@@ -75,6 +75,19 @@ export function isBatchUnsupportedError(error: unknown): boolean {
   return false
 }
 
+// EIP-1193/EIP-5792 errors that mean the wallet refused or could not process the request, so nothing
+// was signed: user rejection (4001, 5750), unauthorized (4100), disconnected (4900/4901), plus the
+// unsupported-batch codes. Matches the SDK's NOT_SENT_CODES. Any other error stays ambiguous.
+const NOT_SUBMITTED_CODES = new Set([4001, 5750, 4100, 4900, 4901])
+
+export function isDefinitelyNotSubmitted(error: unknown): boolean {
+  if (isBatchUnsupportedError(error)) return true
+  for (let e = error, depth = 0; e && typeof e === 'object' && depth < 8; e = (e as { cause?: unknown }).cause, depth++) {
+    if (NOT_SUBMITTED_CODES.has((e as { code?: unknown }).code as number)) return true
+  }
+  return false
+}
+
 export function approveCall(token: Address, spender: Address, amount: bigint, chainId: number): ContractCall {
   return { address: token, abi: erc20Abi, functionName: 'approve', args: [spender, amount], chainId }
 }
