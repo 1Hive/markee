@@ -32,6 +32,7 @@ test('board observations deduplicate, store no wallet or path, and never block s
 });
 
 test('marked version changes and rollbacks reach the same per-host Redis record', async t => {
+  clearClientObservationsForTests();
   const writes: Array<[string, string, string, number]> = [];
   const versions = ['0.1.0-beta.17', '0.1.0-beta.18', '0.1.0-beta.17'];
   const start = 1_000_000;
@@ -84,4 +85,26 @@ test('unmarked SDK API calls are reported only for verified hosts without claimi
     'example.org': { lastSeen: 3000 },
   });
   assert.deepEqual(unmarkedApiCallsForVerifiedUrls(fields, []), {});
+});
+
+test('a repeated version from the same host skips Redis until the window passes', async t => {
+  clearClientObservationsForTests();
+  let now = 2_000_000;
+  const writes: unknown[] = [];
+  t.mock.method(observationDeps, 'now', () => now);
+  t.mock.method(observationDeps, 'recordVersion', async (...args: unknown[]) => { writes.push(args); return 1; });
+  const marker = 'markee-sdk@0.1.0-beta.18';
+  await observeSdkClient(board, marker, 'https://example.org');
+  await observeSdkClient(board, marker, 'https://example.org');
+  assert.equal(writes.length, 1, 'repeat within the window: no Redis call');
+  await observeSdkClient(board, marker, 'https://other.example');
+  assert.equal(writes.length, 2, 'another host is recorded');
+  now += 30 * 60_000;
+  await observeSdkClient(board, marker, 'https://example.org');
+  assert.equal(writes.length, 3, 'refreshed after the window');
+  t.mock.method(observationDeps, 'recordVersion', async () => { throw new Error('Redis unavailable'); });
+  await observeSdkClient(board, 'markee-sdk@0.1.0-beta.19', 'https://example.org');
+  t.mock.method(observationDeps, 'recordVersion', async (...args: unknown[]) => { writes.push(args); return 1; });
+  await observeSdkClient(board, 'markee-sdk@0.1.0-beta.19', 'https://example.org');
+  assert.equal(writes.length, 4, 'a failed write is retried on the next request');
 });

@@ -6,6 +6,9 @@ const WINDOW_MS = 30 * 60_000;
 const RETENTION_SECONDS = 90 * 86400;
 const FIELD_LIMIT = 32;
 const recent = new Map<string, number>();
+// Last version each host reported to this instance, so a repeat skips the Redis round-trip but a
+// change or rollback (a different label) still reaches Redis at once.
+const recentVersions = new Map<string, { label: string; at: number }>();
 
 const observationsKey = (board: string) => `sdk:client-observations:v1:8453:${board.toLowerCase()}`;
 const versionsKey = (board: string) => `sdk:client-versions:v1:8453:${board.toLowerCase()}`;
@@ -67,8 +70,14 @@ export async function observeSdkClient(board: Address | null, marker: string | n
   if (label !== 'unattributed' && originName !== 'unknown-origin') {
     const host = normalizeHost(originName);
     if (host) {
-      try { await observationDeps.recordVersion(versionsKey(board), host, label, now); }
-      catch { /* Diagnostics must never block a snapshot. */ }
+      const key = versionsKey(board);
+      const memoryKey = `${key}:${host}`;
+      const last = recentVersions.get(memoryKey);
+      if (last && last.label === label && last.at <= now && last.at + WINDOW_MS > now) return;
+      if (recentVersions.size > 10_000) recentVersions.clear();
+      recentVersions.set(memoryKey, { label, at: now });
+      try { await observationDeps.recordVersion(key, host, label, now); }
+      catch { recentVersions.delete(memoryKey); /* Diagnostics must never block a snapshot. */ }
     }
     return;
   }
@@ -84,7 +93,7 @@ export async function observeSdkClient(board: Address | null, marker: string | n
   catch { recent.delete(memoryKey); /* Diagnostics must never block a snapshot. */ }
 }
 
-export function clearClientObservationsForTests() { recent.clear(); }
+export function clearClientObservationsForTests() { recent.clear(); recentVersions.clear(); }
 
 /** Positive, self-reported SDK evidence for verified website hosts only. */
 export function sdkVersionsForVerifiedUrls(
