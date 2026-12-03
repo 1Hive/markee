@@ -20,6 +20,7 @@ Targeted tests are configured in package.json. Run the relevant suites and TypeS
 
 - All deploys happen via GitHub push to Vercel — there is no local dev environment in active use
 - Run relevant tests before deploying; verify the resulting deployment and logs as well.
+- Backward compatible contract upgrades can be tested with candidate UI on staging before merging it. Follow the compatible-upgrade workflow in `../AGENTS.md`; ship any small production API compatibility fix independently, and merge the UI after user satisfaction.
 - `vercel.json` lives inside `frontend/` (matches Vercel's configured Root Directory)
 
 ## Key Principles

@@ -130,6 +130,33 @@ Before changing or deploying SDK API contracts:
 5. Report tested SDK/API versions, migration needs, deployment status, and skipped
    live validation. Do not sign transactions or spend funds in automated checks.
 
+## Compatible contract upgrades and staging UI validation
+
+Backward compatible contract changes may be deployed and tested from staging
+before the accompanying UI is merged to `main`. Do not require a production UI
+merge or an npm SDK release just to validate this flow.
+
+- Establish compatibility from storage layout, existing ABI/callbacks/events,
+  authorization and payment behavior, and supported published SDK checks. A new
+  version label alone is not proof. Preserve existing transaction recovery.
+- Keep the production app/API able to use the upgraded contracts through their
+  existing paths. If a verified compatible version needs registration or another
+  small compatibility fix, push that focused fix to `main` independently of the
+  unfinished UI. Register verified versions explicitly; do not accept arbitrary
+  unknown contract versions merely to avoid a release gate.
+- Deploy the implementation and perform authorized upgrades separately from the
+  UI release. Staging may use the same chain and beacon as production: report
+  that shared scope and preserve production compatibility before executing an
+  upgrade. This workflow does not itself authorize signing a new upgrade.
+- Keep candidate app/API and SDK UI changes on `dev` or a feature branch, deploy
+  their Vercel preview, and test against the upgraded contracts from staging.
+  Gate new calls on verified contract support; missing capabilities retain the
+  existing flow. Verify the preview commit, build logs and relevant UI flows.
+- Merge the UI when the user is satisfied with staging validation. SDK npm
+  publication and the public ConnectKit update may wait until this validation
+  is complete; they are final release delivery, not staging prerequisites.
+  State clearly what is deployed, upgraded, merged, tested and published.
+
 ## Release delivery
 
 - For SDK changes, publish a new npm version and update the ConnectKit sample at
