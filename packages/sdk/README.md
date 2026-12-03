@@ -61,7 +61,7 @@ import { MarkeeModal, MarkeeSign } from '@markee_team/sdk/react';
 />
 ```
 
-`MarkeeSign` shows the current winner and opens the modal by default. Pass `onOpen` to control a separate modal, or `showAction={false}` for a display-only sign. In plain JavaScript, use `createMarkeeSign(container, { placement })`; it returns `refresh()`, `setTheme()`, and `destroy()`. See the [ConnectKit adapter example](https://github.com/1Hive/markee/tree/main/examples/connectkit) for wallet reuse.
+`MarkeeSign` shows the current winner and opens the modal by default. Pass `onOpen` to control a separate modal, or `showAction={false}` for a display-only sign. In plain JavaScript, use `createMarkeeSign(container, { placement })`; it returns `refresh()`, `setTheme()`, and `destroy()`. The sign refreshes every 60 seconds while the page is visible (`refreshIntervalMs`, minimum 10 seconds); it skips timed refreshes in a hidden tab and catches up once when the tab is shown. Since beta.19 the default is 60 seconds (was 30), matching how long Markee's API shares a board's snapshot. See the [ConnectKit adapter example](https://github.com/1Hive/markee/tree/main/examples/connectkit) for wallet reuse.
 
 ## Match your app's theme
 
