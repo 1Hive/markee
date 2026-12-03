@@ -1,9 +1,7 @@
 'use client'
 
-// The 3-tx "buy a new message on a streaming board" sequence: create the markee, approve the
-// deposit if needed, then open the stream. Extracted verbatim from StreamActivateModal.tsx so both
-// it (kept for true board activation) and StreamSignModal share exactly one implementation of this
-// working, money-moving flow instead of two copies that can drift.
+// Shared purchase flow for activation and message creation. New boards create the Markee and
+// stream atomically after the required approvals; older boards retain their resumable sequence.
 
 import { useState, useEffect, useRef } from 'react'
 import { useAccount, usePublicClient } from 'wagmi'
@@ -24,7 +22,7 @@ import { CANONICAL_CHAIN } from '@/lib/contracts/addresses'
 import { StreamingLeaderboardABI } from '@/lib/contracts/abis'
 import {
   STREAMING_BASE, SUPERFLUID_HOST_ABI, CFA_AGREEMENT_ID, GDA_AGREEMENT_ID,
-  CFA_FORWARDER_ABI, buildCreateAndStreamOps, buildOpenStreamOps, supportsCreateAndStreamBatch,
+  CFA_FORWARDER_ABI, CFA_FLOW_OPERATOR_ABI, createStreamPermissionCall, buildOpenStreamOps, supportsCreateAndStreamBatch,
 } from '@/lib/superfluid/streaming'
 import { formatTransactionError, formatReceiptError, logTransactionError } from '@/lib/transactionErrors'
 import { classifyPriorStream, clearCreated, loadCreated, planCreateStep, saveCreated, type CreatedMarkee } from '@/lib/superfluid/createResume'
@@ -62,7 +60,7 @@ const MARKEE_CREATED_ABI = [
   },
 ] as const
 
-export type CreateStreamPhase = 'idle' | 'creating' | 'approving' | 'streaming' | 'done'
+export type CreateStreamPhase = 'idle' | 'creating' | 'authorizing' | 'approving' | 'streaming' | 'done'
 export type CreateStreamCalc = { monthlyWei: bigint; ratePerSec: bigint; buffer: bigint; prefund: bigint; value: bigint }
 
 export function useCreateStreamFlow(board: Address, isOpen: boolean) {
@@ -72,8 +70,9 @@ export function useCreateStreamFlow(board: Address, isOpen: boolean) {
   const [phase, setPhase] = useState<CreateStreamPhase>('idle')
   // Which path approveAndCall took, so the modal only lists the steps the wallet will ask for.
   const [mode, setMode] = useState<ApproveAndCallMode | null>(null)
-  // True when createMarkee, the deposit approval and the stream went to the wallet as one batch.
+  // The new entry point creates the Markee and stream in a single call; approvals may be separate.
   const [combined, setCombined] = useState(false)
+  const [permissionStep, setPermissionStep] = useState(false)
   // Waiting on Rabby to turn the one-transaction purchase into a Safe proposal.
   const [proposingToSafe, setProposingToSafe] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -98,7 +97,7 @@ export function useCreateStreamFlow(board: Address, isOpen: boolean) {
 
   useEffect(() => {
     if (!isOpen) {
-      setPhase('idle'); setMode(null); setCombined(false); setProposingToSafe(false); setError(null); setNotice(null); setTxHash(undefined); createdRef.current = null; reset()
+      setPhase('idle'); setMode(null); setCombined(false); setPermissionStep(false); setProposingToSafe(false); setError(null); setNotice(null); setTxHash(undefined); createdRef.current = null; reset()
     }
   }, [isOpen, reset])
 
@@ -130,6 +129,7 @@ export function useCreateStreamFlow(board: Address, isOpen: boolean) {
     setNotice(null)
     setMode(null)
     setCombined(false)
+    setPermissionStep(false)
     if (!address || !publicClient) return
     if (!message.trim()) { setError('Enter a message.'); return }
     const textError = textLimitError('Message', message, opts.maxLen) ?? textLimitError('Name', name, opts.maxNameLen)
@@ -191,38 +191,26 @@ export function useCreateStreamFlow(board: Address, isOpen: boolean) {
       }
       const stepCtx = { account: address, board, label: 'Your stream', chainId: CANONICAL_CHAIN.id }
 
-      // ── All three in one wallet batch, when the board and the wallet both support it ──
+      // ── Atomic createMarkeeAndStream on upgraded boards ──
       // A fresh purchase only: a saved, partly-finished attempt already has its Markee and resumes below.
-      // A wallet that cannot batch atomically sends nothing here and falls through to the steps below.
+      // A wallet that cannot batch approves first, then calls the same function below.
       if (!createdRef.current) {
         const version = await publicClient.readContract({ address: board, abi: StreamingLeaderboardABI, functionName: 'VERSION' })
           .catch(() => undefined) as string | undefined
         if (supportsCreateAndStreamBatch(version)) {
-          const [cfaAgreement, gdaAgreement, heldDeposit] = await Promise.all([
-            publicClient.readContract({ address: HOST, abi: SUPERFLUID_HOST_ABI, functionName: 'getAgreementClass', args: [CFA_AGREEMENT_ID] }),
-            publicClient.readContract({ address: HOST, abi: SUPERFLUID_HOST_ABI, functionName: 'getAgreementClass', args: [GDA_AGREEMENT_ID] }),
+          const [operator, heldDeposit] = await Promise.all([
+            publicClient.readContract({ address: CFA_FORWARDER, abi: CFA_FLOW_OPERATOR_ABI, functionName: 'getFlowOperatorPermissions', args: [ETHX, address, board] }),
             publicClient.readContract({ address: board, abi: StreamingLeaderboardABI, functionName: 'backerDeposit', args: [address] }),
           ])
-          const depositTopUp = calc.buffer > (heldDeposit as bigint) ? calc.buffer - (heldDeposit as bigint) : 0n
+          const depositTopUp = calc.buffer > heldDeposit ? calc.buffer - heldDeposit : 0n
+          const permission = createStreamPermissionCall(ETHX, board, calc.ratePerSec, operator[0], operator[1], CANONICAL_CHAIN.id)
           if (!mountedRef.current) return
-          const ops = buildCreateAndStreamOps({
-            ethx: ETHX,
-            board,
-            backer: address,
-            ratePerSec: calc.ratePerSec,
-            buffer: depositTopUp,
-            cfaAgreement: cfaAgreement as Address,
-            gdaAgreement: gdaAgreement as Address,
-            wrapValue: calc.value,
-          })
-          const createCall: ContractCall = {
-            address: board, abi: StreamingLeaderboardABI, functionName: 'createMarkee', args: [message, name], chainId: CANONICAL_CHAIN.id,
-          }
           const streamCall: ContractCall = {
-            address: HOST, abi: SUPERFLUID_HOST_ABI, functionName: 'batchCall', args: [ops], value: calc.value, chainId: CANONICAL_CHAIN.id,
+            address: board, abi: StreamingLeaderboardABI, functionName: 'createMarkeeAndStream',
+            args: [message, name, calc.ratePerSec], value: calc.value, chainId: CANONICAL_CHAIN.id,
           }
           const batch = await batchWithApproval(
-            { account: address, token: ETHX, spender: board, amount: depositTopUp, before: [createCall], call: streamCall },
+            { account: address, token: ETHX, spender: board, amount: depositTopUp, before: permission ? [permission] : [], call: streamCall },
             { onMode: m => { setMode(m); setCombined(true); setPhase('streaming') } },
           )
           if (batch.kind === 'proposed') {
@@ -241,13 +229,12 @@ export function useCreateStreamFlow(board: Address, isOpen: boolean) {
           setMode(null)
           setCombined(false)
 
-          // Rabby cannot batch for a Safe, but it proposes a Safe transaction that delegatecalls Safe's
-          // MultiSend: the same three calls, sent by the Safe, atomically, as one proposal.
+          // Rabby proposes permission + approval + createMarkeeAndStream through Safe MultiSend.
           const safeConnector = connector
           if (safeConnector && await isSafeViaRabby(address)) {
             const allowance = await publicClient.readContract({ address: ETHX, abi: erc20Abi, functionName: 'allowance', args: [address, board] })
             const calls = [
-              createCall,
+              ...(permission ? [permission] : []),
               ...(needsApproval(allowance, depositTopUp) ? [approveCall(ETHX, board, depositTopUp, CANONICAL_CHAIN.id)] : []),
               streamCall,
             ]
@@ -280,6 +267,41 @@ export function useCreateStreamFlow(board: Address, isOpen: boolean) {
             setNotice(SAFE_PROPOSED_NOTICE)
             return
           }
+
+          // Wallets without atomic batching authorize the board first, then approve the refundable
+          // buffer if needed and call the same atomic create+stream function. A failed final call
+          // leaves no orphan Markee, wrapped ETH or new deposit behind.
+          setCombined(true)
+          setMode(await previewMode(address, ETHX, board, depositTopUp, CANONICAL_CHAIN.id))
+          if (!mountedRef.current) return
+          if (permission) {
+            setPermissionStep(true)
+            setPhase('authorizing')
+            const hash = await writeContractAsync({
+              address: CFA_FORWARDER, abi: CFA_FLOW_OPERATOR_ABI, functionName: 'updateFlowOperatorPermissions',
+              args: permission.args as [Address, Address, number, bigint], chainId: CANONICAL_CHAIN.id,
+            })
+            const receipt = await waitForStep(publicClient, hash, { ...stepCtx, label: 'Allow stream creation' })
+            if (receipt.status !== 'success') throw new Error('The stream permission transaction reverted.')
+            if (!mountedRef.current) return
+          }
+          setPhase('streaming')
+          const result = await approveAndCall(
+            { account: address, token: ETHX, spender: board, amount: depositTopUp, call: streamCall },
+            {
+              step: stepCtx, onMode: setMode, onApproving: () => setPhase('approving'),
+              onApproved: () => setPhase('streaming'), isActive: () => mountedRef.current,
+            },
+          )
+          if (result.kind === 'aborted') return
+          if (result.kind === 'proposed') {
+            if (!mountedRef.current) return
+            setPhase('idle'); setNotice(BATCH_PROPOSED_NOTICE)
+            return
+          }
+          recordSubmitted(result.hash, stepCtx)
+          if (mountedRef.current) setTxHash(result.hash)
+          return
         }
       }
 
@@ -407,5 +429,5 @@ export function useCreateStreamFlow(board: Address, isOpen: boolean) {
     }
   }
 
-  return { phase, mode, combined, error, setError, notice, txHash, isPending: isPending || proposingToSafe, isConfirming, isSuccess, activate }
+  return { phase, mode, combined, permissionStep, error, setError, notice, txHash, isPending: isPending || proposingToSafe, isConfirming, isSuccess, activate }
 }

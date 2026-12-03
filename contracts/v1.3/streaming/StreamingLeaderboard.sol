@@ -196,14 +196,6 @@ contract StreamingLeaderboard is CFASuperAppBase, IPricingStrategy, IStreamingLe
     ///      make external calls (settle's ETH sends / RevNet pays, deposit withdrawals, the flow pokes).
     uint256 private _reentrancyLock;
 
-    // ─── Same-transaction create + stream (streaming-1.2.0, appended storage: keep last) ─────
-    // Storage slot 29 (forge inspect StreamingLeaderboard storageLayout). Every field above keeps its
-    // slot on upgrade; add new fields only below this one, never between it and _reentrancyLock.
-    /// @notice The Markee each account most recently made with createMarkee and has not yet streamed to.
-    ///         A stream opened with empty userData backs this Markee, so a wallet batch can create a
-    ///         Markee and stream to it without knowing its address in advance. Cleared when used.
-    mapping(address => address) public pendingCreatedMarkee;
-
     modifier onlyAdmin() {
         if (msg.sender != admin) revert OnlyAdmin();
         _;
@@ -295,7 +287,7 @@ contract StreamingLeaderboard is CFASuperAppBase, IPricingStrategy, IStreamingLe
     ///      This cannot move into onFlowCreated: the host decodes an agreement's return inside a
     ///      callback as (bytes ctx), and tryConnectPoolFor returns (bool, bytes).
     function createMarkee(string calldata _message, string calldata _name)
-        external
+        public
         returns (address markeeAddress)
     {
         if (!initialized) revert NotInitialized();
@@ -305,8 +297,26 @@ contract StreamingLeaderboard is CFASuperAppBase, IPricingStrategy, IStreamingLe
         Markee(markeeAddress).initialize(msg.sender, address(this), _message, _name, 0);
         _registerMarkee(markeeAddress);
         ETHX.tryConnectPoolFor(poolOf[markeeAddress], msg.sender);
-        pendingCreatedMarkee[msg.sender] = markeeAddress;
         emit MarkeeCreated(markeeAddress, msg.sender, _message, _name);
+    }
+
+    /// @notice Creates the caller's Markee and opens its ETHx stream atomically. Wraps all msg.value
+    ///         to the caller, and pulls only the missing refundable buffer deposit from their ETHx.
+    /// @dev Requires ETHx approval for the buffer shortfall and CFA CREATE permission for this board,
+    ///      with flow-rate allowance >= flowRate. The caller remains the Markee owner and flow sender.
+    function createMarkeeAndStream(string calldata _message, string calldata _name, int96 flowRate)
+        external
+        payable
+        nonReentrant
+        returns (address markeeAddress)
+    {
+        if (flowRate <= 0) revert BelowMinimumRate();
+        markeeAddress = createMarkee(_message, _name);
+        if (msg.value != 0) ISETH(address(ETHX)).upgradeByETHTo{ value: msg.value }(msg.sender);
+        uint256 required = uint256(uint96(flowRate)) * BUFFER_PERIOD;
+        uint256 held = backerDeposit[msg.sender];
+        if (required > held) _depositBuffer(msg.sender, required - held);
+        ETHX.createFlowFrom(msg.sender, address(this), flowRate, abi.encode(markeeAddress));
     }
 
     /// @notice Registers already-existing Markees, creating a pool for each. Migrator only.
@@ -370,6 +380,10 @@ contract StreamingLeaderboard is CFASuperAppBase, IPricingStrategy, IStreamingLe
     ///         party inflating the deposit off a standing allowance cannot lock funds.
     function depositBuffer(address backer, uint256 amount) external nonReentrant {
         if (amount == 0) revert ZeroDeposit();
+        _depositBuffer(backer, amount);
+    }
+
+    function _depositBuffer(address backer, uint256 amount) internal {
         if (!IERC20(address(ETHX)).transferFrom(backer, address(this), amount)) revert DepositTransferFailed();
         backerDeposit[backer] += amount;
         emit DepositAdded(backer, amount, backerDeposit[backer]);
@@ -647,19 +661,14 @@ contract StreamingLeaderboard is CFASuperAppBase, IPricingStrategy, IStreamingLe
 
     // ─── SuperApp CFA callbacks (via CFASuperAppBase hooks) ────────────────────
 
-    /// @dev A new inbound stream. userData tags the target Markee; empty userData targets the sender's
-    ///      pendingCreatedMarkee. Every new stream clears that record, tagged or not. Reverts (safe, non-termination) if the Markee is
-    ///      unknown, the deposit is insufficient, or the rate is below the minimum.
+    /// @dev A new inbound stream. userData tags the target Markee. Reverts (safe, non-termination)
+    ///      if the Markee is unknown, the deposit is insufficient, or the rate is below the minimum.
     function onFlowCreated(ISuperToken, address sender, int96 flowRate, bytes calldata ctx)
         internal
         override
         returns (bytes memory newCtx)
     {
-        bytes memory userData = HOST.decodeCtx(ctx).userData;
-        address markee = userData.length == 0 ? pendingCreatedMarkee[sender] : abi.decode(userData, (address));
-        // Any new stream consumes the record, so an untagged stream later on cannot back a Markee the
-        // sender created long before (e.g. one it then backed with an explicitly tagged stream).
-        delete pendingCreatedMarkee[sender];
+        address markee = abi.decode(HOST.decodeCtx(ctx).userData, (address));
         if (!isMarkeeOnLeaderboard[markee]) revert UnknownMarkee();
         uint256 rate = uint256(uint96(flowRate));
         if (rate * SECONDS_IN_MONTH < minimumMonthlyRate) revert BelowMinimumRate();

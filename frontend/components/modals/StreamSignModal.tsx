@@ -849,7 +849,9 @@ export function StreamSignModal({ isOpen, onClose, board, initialView, initialTa
   // wallets), the wallet asks for a single transaction. On a board that supports it, a batching
   // wallet also creates the message in that same transaction, leaving one step.
   const createSteps = createFlow.combined ? [
-    { label: 'Create Message & Start Stream', done: createFlow.isSuccess, active: !createFlow.isSuccess },
+    ...(createFlow.permissionStep ? [{ label: 'Allow Stream Creation', done: createFlow.phase !== 'authorizing', active: createFlow.phase === 'authorizing' }] : []),
+    ...(createFlow.mode === 'sequential' ? [{ label: 'Approve Deposit', done: createFlow.phase === 'streaming' || createFlow.isSuccess, active: createFlow.phase === 'approving' }] : []),
+    { label: 'Create Message & Start Stream', done: createFlow.isSuccess, active: createFlow.phase === 'streaming' && !createFlow.isSuccess },
   ] : [
     { label: 'Create Markee Message', done: createFlow.phase !== 'creating' && createFlow.phase !== 'idle', active: createFlow.phase === 'creating' },
     ...(createFlow.mode === 'sequential'
@@ -874,6 +876,7 @@ export function StreamSignModal({ isOpen, onClose, board, initialView, initialTa
   const txHeadline = view === 'list'
     ? (createFlow.isSuccess ? 'Success! Your message is live'
       : createFlow.phase === 'creating' ? (createFlow.isPending ? 'Waiting for wallet…' : 'Creating your message…')
+      : createFlow.phase === 'authorizing' ? (createFlow.isPending ? 'Waiting for wallet…' : 'Allowing stream creation…')
       : createFlow.phase === 'approving' ? (createFlow.isPending ? 'Waiting for wallet…' : 'Approving the deposit…')
       : createFlow.isPending ? 'Waiting for wallet…' : 'Starting your stream…')
     : view === 'fund'
@@ -891,6 +894,8 @@ export function StreamSignModal({ isOpen, onClose, board, initialView, initialTa
   const activeFlow = view === 'list' ? createFlow : view === 'fund' ? (backsOther ? moveFlow : openFlow) : rateFlow
   const txDetail = activeIsSuccess ? 'The sign will refresh in a moment.'
     : !activeFlow.isPending ? 'Usually under 2 seconds on Base.'
+    : view === 'list' && createFlow.phase === 'authorizing' ? 'Allow this board to create your stream at the requested rate.'
+    : view === 'list' && createFlow.phase === 'approving' ? 'Approve the refundable stream deposit.'
     : view === 'list' && createFlow.combined ? 'One transaction creates your message and starts the stream.'
     : activeFlow.mode === 'batch' ? 'One transaction approves the deposit and sends this.'
     : 'Sign the transaction in your wallet.'

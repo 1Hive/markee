@@ -63,6 +63,7 @@ interface IMultiSend {
 ///         smart-account create + stream batch on a live board. Checks the upgrade keeps every board's
 ///         state and its already-created Markees, and that the one-transaction purchase works there.
 /// Run: BASE_RPC_URL=<base-rpc> forge test --match-contract StreamingBatchCreateUpgradeForkTest -vvv
+/// Override FORK_BOARD and FORK_MARKEE together to rehearse on another board and its unbacked Markee.
 contract StreamingBatchCreateUpgradeForkTest is Test {
     address constant HOST = 0x4C073B3baB6d8826b8C5b229f3cfdC1eC6E47E74;
     ISuperToken constant ETHX = ISuperToken(0x46fd5cfB4c12D87acD3a13e92BAa53240C661D93);
@@ -73,8 +74,8 @@ contract StreamingBatchCreateUpgradeForkTest is Test {
     /// The streaming migrator baked into the live implementation as its MIGRATOR immutable.
     address constant MIGRATOR = 0xF714A057cf44E0371A9B6C766FF5A140595C5aE4;
     /// A live beacon-backed board, and a Markee created on it on 2026-12-01 that was never streamed to.
-    StreamingLeaderboard constant BOARD = StreamingLeaderboard(payable(0xBc912ba87e4f96ae36f1557E037b19170FcD0C8a));
-    address constant UNBACKED_MARKEE = 0xDdC2Bd05456519148bE0CFFCe2FA2DEcA8400C5c;
+    StreamingLeaderboard BOARD;
+    address UNBACKED_MARKEE;
 
     uint256 constant DEFAULT_FORK_BLOCK = 65322000;
     uint256 constant SECONDS_IN_MONTH = 2628000;
@@ -95,6 +96,8 @@ contract StreamingBatchCreateUpgradeForkTest is Test {
 
     function setUp() public {
         vm.createSelectFork(vm.envString("BASE_RPC_URL"), vm.envOr("FORK_BLOCK", DEFAULT_FORK_BLOCK));
+        BOARD = StreamingLeaderboard(payable(vm.envOr("FORK_BOARD", address(0xBc912ba87e4f96ae36f1557E037b19170FcD0C8a))));
+        UNBACKED_MARKEE = vm.envOr("FORK_MARKEE", address(0xDdC2Bd05456519148bE0CFFCe2FA2DEcA8400C5c));
     }
 
     function _snapshot() internal view returns (Snapshot memory s) {
@@ -137,7 +140,6 @@ contract StreamingBatchCreateUpgradeForkTest is Test {
         assertEq(after_.unbackedPool, before.unbackedPool, "existing markee's pool changed");
         assertTrue(after_.unbackedOnBoard, "existing markee dropped from the board");
         assertEq(after_.unbackedOwner, before.unbackedOwner, "existing markee's owner changed");
-        assertEq(BOARD.pendingCreatedMarkee(before.unbackedOwner), address(0), "new slot must start empty");
         assertFalse(ISuperfluid(HOST).isAppJailed(ISuperApp(address(BOARD))), "board jailed");
     }
 
@@ -150,7 +152,7 @@ contract StreamingBatchCreateUpgradeForkTest is Test {
         uint256 wrapAmount = 0.05 ether + buffer;
         vm.deal(address(account), wrapAmount);
 
-        account.execute(_createAndStreamCalls(address(account), r, buffer, wrapAmount));
+        account.execute(_createAndStreamCalls(r, buffer, wrapAmount));
 
         address m = BOARD.backerMarkee(address(account));
         assertTrue(BOARD.isMarkeeOnLeaderboard(m), "markee not created");
@@ -228,8 +230,8 @@ contract StreamingBatchCreateUpgradeForkTest is Test {
         return safe.execTransaction(to, 0, data, operation, 0, 0, 0, address(0), payable(address(0)), sigs);
     }
 
-    /// @notice The Rabby + Safe fallback: createMarkee, approve and the stream batch packed into one
-    ///         Safe transaction that delegatecalls MultiSend, so every inner call comes from the Safe.
+    /// @notice The Rabby + Safe fallback: deposit approval, bounded CFA permission and
+    ///         createMarkeeAndStream delegatecalled through MultiSend from the Safe.
     function test_liveUpgrade_safeProposalViaMultiSendDelegatecall() public {
         _upgrade();
         (address owner, uint256 ownerKey) = makeAddrAndKey("safeOwner");
@@ -240,7 +242,7 @@ contract StreamingBatchCreateUpgradeForkTest is Test {
         vm.deal(address(safe), wrapAmount);
 
         bytes memory data = abi.encodeCall(
-            IMultiSend.multiSend, (_packMultiSend(_createAndStreamCalls(address(safe), r, buffer, wrapAmount)))
+            IMultiSend.multiSend, (_packMultiSend(_createAndStreamCalls(r, buffer, wrapAmount)))
         );
         assertTrue(_execAsSafe(safe, ownerKey, MULTI_SEND_141, data, 1), "safe transaction failed");
 
@@ -266,7 +268,7 @@ contract StreamingBatchCreateUpgradeForkTest is Test {
         uint256 countBefore = BOARD.markeeCount();
 
         bytes memory data = abi.encodeCall(
-            IMultiSend.multiSend, (_packMultiSend(_createAndStreamCalls(address(safe), r, buffer, wrapAmount)))
+            IMultiSend.multiSend, (_packMultiSend(_createAndStreamCalls(r, buffer, wrapAmount)))
         );
         // Safe 1.4.1 execTransaction with safeTxGas 0 and gasPrice 0 reverts GS013 when the inner call fails.
         bytes memory sigs = _signSafeTx(safe, ownerKey, MULTI_SEND_141, data, 0);
@@ -282,37 +284,16 @@ contract StreamingBatchCreateUpgradeForkTest is Test {
         return int96(int256(monthly / SECONDS_IN_MONTH));
     }
 
-    function _createAndStreamCalls(address account, int96 r, uint256 buffer, uint256 wrapAmount)
+    function _createAndStreamCalls(int96 r, uint256 buffer, uint256 wrapAmount)
         internal
         view
         returns (BatchAccount.Call[] memory calls)
     {
-        ISuperfluid.Operation[] memory ops = new ISuperfluid.Operation[](3);
-        ops[0] = ISuperfluid.Operation({
-            operationType: uint32(301),
-            target: address(ETHX),
-            data: abi.encodeWithSignature("upgradeByETHTo(address)", account)
-        });
-        ops[1] = ISuperfluid.Operation({
-            operationType: uint32(301),
-            target: address(BOARD),
-            data: abi.encodeWithSelector(StreamingLeaderboard.depositBuffer.selector, account, buffer)
-        });
-        address cfa = address(
-            ISuperfluid(HOST).getAgreementClass(keccak256("org.superfluid-finance.agreements.ConstantFlowAgreement.v1"))
-        );
-        ops[2] = ISuperfluid.Operation({
-            operationType: uint32(201),
-            target: cfa,
-            data: abi.encode(
-                abi.encodeWithSelector(ICFAv1Agreement.createFlow.selector, ETHX, address(BOARD), r, new bytes(0)),
-                new bytes(0)
-            )
-        });
-
         calls = new BatchAccount.Call[](3);
-        calls[0] = BatchAccount.Call(address(BOARD), 0, abi.encodeCall(StreamingLeaderboard.createMarkee, ("live batch", "")));
-        calls[1] = BatchAccount.Call(address(ETHX), 0, abi.encodeCall(IERC20.approve, (address(BOARD), buffer)));
-        calls[2] = BatchAccount.Call(HOST, wrapAmount, abi.encodeCall(ISuperfluid.batchCall, (ops)));
+        calls[0] = BatchAccount.Call(address(ETHX), 0, abi.encodeCall(IERC20.approve, (address(BOARD), buffer)));
+        calls[1] = BatchAccount.Call(address(CFA), 0,
+            abi.encodeCall(ICFAForwarder.updateFlowOperatorPermissions, (ETHX, address(BOARD), 1, r)));
+        calls[2] = BatchAccount.Call(address(BOARD), wrapAmount,
+            abi.encodeCall(StreamingLeaderboard.createMarkeeAndStream, ("live batch", "", r)));
     }
 }

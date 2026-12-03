@@ -102,7 +102,7 @@ export function StreamActivateModal({
   const [depositManagerOpen, setDepositManagerOpen] = useState(false)
   const [reviewOpen, setReviewOpen] = useState(false)
 
-  const { phase, mode, combined, error, setError, notice, isPending, isConfirming, isSuccess, activate } = useCreateStreamFlow(board, isOpen)
+  const { phase, mode, combined, permissionStep, error, setError, notice, isPending, isConfirming, isSuccess, activate } = useCreateStreamFlow(board, isOpen)
 
   const { data: balanceData, refetch: refetchBalance } = useBalance({ address: activeAddress as Address | undefined, chainId: CANONICAL_CHAIN.id })
   const { fundWallet } = useFundWallet({ onUserExited: () => refetchBalance() })
@@ -216,7 +216,9 @@ export function StreamActivateModal({
   // On a board that supports it, a batching wallet creates the message and starts the stream in one
   // transaction, so there is one step to show.
   const activationSteps = combined ? [
-    { label: 'Create Message & Start Stream', done, active: !done },
+    ...(permissionStep ? [{ label: 'Allow Stream Creation', done: phase !== 'authorizing', active: phase === 'authorizing' }] : []),
+    ...(mode === 'sequential' ? [{ label: 'Approve Deposit', done: phase === 'streaming' || done, active: phase === 'approving' }] : []),
+    { label: 'Create Message & Start Stream', done, active: phase === 'streaming' && !done },
   ] : [
     { label: 'Create Markee Message', done: phase !== 'creating' && phase !== 'idle', active: phase === 'creating' },
     // Its own step only on the two-transaction path; a covering allowance or an atomic batch
@@ -231,6 +233,8 @@ export function StreamActivateModal({
        'Success! Your message is created')
     : phase === 'creating'
       ? (isPending ? 'Confirm in your wallet' : 'Creating your Markee…')
+      : phase === 'authorizing'
+        ? (isPending ? 'Confirm permission in wallet' : 'Allowing stream creation…')
       : phase === 'approving'
         ? (isPending ? 'Confirm approval in wallet' : 'Approving the deposit…')
         : isPending
@@ -245,6 +249,8 @@ export function StreamActivateModal({
          : 'Your stream is active on the leaderboard.')
     : phase === 'creating'
       ? (isPending ? 'This transaction is free — it registers your message on-chain.' : 'Usually under 2 seconds on Base.')
+      : phase === 'authorizing'
+        ? 'Allow this board to create your stream at the requested rate.'
       : phase === 'approving'
         ? 'A quick approval so the stream can pull the deposit.'
         : isPending && combined

@@ -24,6 +24,8 @@ import { StreamingBoardBeacon } from "../contracts/upgrade/StreamingBoardBeacon.
 /// Before scheduling: verify the deployed code, that VERSION is the expected one, and that the frontend
 /// release mapping that VERSION (lib/strategy.ts) is already live; an unknown VERSION is refused by the
 /// SDK snapshot API.
+/// Also mark createMarkeeAndStream as pausable on the existing beacon with setPausable(selector, true).
+/// Its CFA callback is already pausable, so a live paused board still rejects the purchase atomically.
 contract DeployStreamingImplementation is Script {
     address constant HOST = 0x4C073B3baB6d8826b8C5b229f3cfdC1eC6E47E74;
     address constant ETHX = 0x46fd5cfB4c12D87acD3a13e92BAa53240C661D93;

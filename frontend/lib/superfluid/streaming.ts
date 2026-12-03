@@ -3,12 +3,14 @@ import {
   encodeFunctionData,
   formatEther,
   keccak256,
+  parseAbi,
   toBytes,
   type Address,
   type Hex,
 } from 'viem'
 
 import { SECONDS_IN_MONTH } from '@/lib/strategy'
+import type { ContractCall } from '@/lib/tx/approveAndCall'
 
 // Mirrors StreamingLeaderboard.sol constants. SECONDS_IN_MONTH lives in lib/strategy (the shared
 // ranking module) and is re-exported here so streaming callers keep their import path.
@@ -343,12 +345,21 @@ export function buildOpenStreamOps(p: OpenStreamParams): Operation[] {
 
 export type CreateAndStreamParams = Omit<OpenStreamParams, 'markee' | 'pool'>
 
-// The open-stream ops for a Markee the backer creates earlier in the same wallet batch, on a board
-// where supportsCreateAndStreamBatch holds: createFlow carries empty userData, which the board resolves
-// to the backer's just-created Markee, and there is no connectPool op, because createMarkee already
-// connected its creator to the new refund pool. Neither address is known before the batch runs.
-export function buildCreateAndStreamOps(p: CreateAndStreamParams): Operation[] {
-  return openStreamOps(p, '0x', null)
+export const CFA_FLOW_OPERATOR_ABI = parseAbi([
+  'function getFlowOperatorPermissions(address token, address sender, address flowOperator) view returns (uint8 permissions, int96 flowrateAllowance)',
+  'function updateFlowOperatorPermissions(address token, address flowOperator, uint8 permissions, int96 flowrateAllowance) returns (bool)',
+])
+
+// ERC20 approval only covers the refundable buffer. The board also needs CFA CREATE permission to
+// open the caller's stream. Preserve existing rights and request only the missing creation allowance.
+export function createStreamPermissionCall(
+  token: Address, board: Address, rate: bigint, permissions: number, allowance: bigint, chainId: number,
+): ContractCall | null {
+  if ((permissions & 1) !== 0 && allowance >= rate) return null
+  return {
+    address: STREAMING_BASE.cfaForwarder, abi: CFA_FLOW_OPERATOR_ABI, functionName: 'updateFlowOperatorPermissions',
+    args: [token, board, permissions | 1, allowance > rate ? allowance : rate], chainId,
+  }
 }
 
 function openStreamOps(p: CreateAndStreamParams, userData: Hex, pool: Address | null): Operation[] {
@@ -600,11 +611,8 @@ export const SUPERFLUID_POOL_ABI = [
   },
 ] as const
 
-// Board versions that back the sender's just-created Markee from an empty-userData stream and connect
-// a creator to its new refund pool, so createMarkee, the deposit approval and the stream can go out as
-// one wallet batch with every argument known in advance.
+// createMarkeeAndStream replaces the create + untagged stream batch before 1.2.0 is deployed.
 const CREATE_AND_STREAM_BATCH_VERSIONS = new Set(['streaming-1.2.0'])
-
 export function supportsCreateAndStreamBatch(version: string | undefined): boolean {
   return version !== undefined && CREATE_AND_STREAM_BATCH_VERSIONS.has(version)
 }
