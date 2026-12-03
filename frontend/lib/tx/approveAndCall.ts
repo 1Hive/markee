@@ -75,6 +75,29 @@ export function isBatchUnsupportedError(error: unknown): boolean {
   return false
 }
 
+// EIP-1193/EIP-5792 errors that mean the wallet refused or could not process the request, so nothing
+// was signed: user rejection (4001, 5750), unauthorized (4100), disconnected (4900/4901), plus the
+// unsupported-batch codes. Matches the SDK's NOT_SENT_CODES. Any other error stays ambiguous.
+const NOT_SUBMITTED_CODES = new Set([4001, 5750, 4100, 4900, 4901])
+
+export function isDefinitelyNotSubmitted(error: unknown): boolean {
+  if (isBatchUnsupportedError(error)) return true
+  for (let e = error, depth = 0; e && typeof e === 'object' && depth < 8; e = (e as { cause?: unknown }).cause, depth++) {
+    if (NOT_SUBMITTED_CODES.has((e as { code?: unknown }).code as number)) return true
+  }
+  return false
+}
+
+// The path approveAndCall will take for this allowance and wallet, before anything is sent, so a
+// multi-step flow can list its steps up front instead of adding one mid-flow.
+export async function predictApproveMode(
+  deps: Pick<ApproveAndCallDeps, 'readAllowance' | 'supportsAtomicBatch'>,
+  account: Address, token: Address, spender: Address, amount: bigint, chainId: number,
+): Promise<ApproveAndCallMode> {
+  if (!needsApproval(await deps.readAllowance(account, token, spender), amount)) return 'direct'
+  return (await deps.supportsAtomicBatch(account, chainId).catch(() => false)) ? 'batch' : 'sequential'
+}
+
 export function approveCall(token: Address, spender: Address, amount: bigint, chainId: number): ContractCall {
   return { address: token, abi: erc20Abi, functionName: 'approve', args: [spender, amount], chainId }
 }
@@ -111,4 +134,38 @@ export async function approveAndCall(params: ApproveAndCallParams, deps: Approve
   if (!active()) return { kind: 'aborted' }
   deps.onApproved?.()
   return { kind: 'submitted', hash: await deps.write(call), mode: 'sequential' }
+}
+
+export type BatchWithApprovalParams = ApproveAndCallParams & {
+  // Calls that run before the approval and the action, in this order, in the same atomic batch. The
+  // action may depend on them (e.g. a stream to the Markee `before` creates), so they cannot be sent
+  // on their own: without atomic batching this path reports 'unsupported' and sends nothing.
+  before: ContractCall[]
+}
+
+export type BatchWithApprovalResult =
+  | { kind: 'submitted'; hash: Hex }
+  | { kind: 'proposed'; id: string }
+  | { kind: 'unsupported' }
+
+export type BatchWithApprovalDeps = Pick<ApproveAndCallDeps, 'readAllowance' | 'supportsAtomicBatch' | 'sendCalls' | 'waitForCalls' | 'onMode'>
+
+// One atomic wallet batch of `before`, the approval if the allowance falls short, and the action.
+// Returns 'unsupported' (nothing sent) when the wallet cannot batch atomically or refuses
+// wallet_sendCalls as unsupported, so the caller can fall back to its step-by-step flow.
+export async function batchWithApproval(params: BatchWithApprovalParams, deps: BatchWithApprovalDeps): Promise<BatchWithApprovalResult> {
+  const { account, token, spender, amount, call, before } = params
+  const atomic = await deps.supportsAtomicBatch(account, call.chainId).catch(() => false)
+  if (!atomic) return { kind: 'unsupported' }
+
+  const allowance = await deps.readAllowance(account, token, spender)
+  const calls = [...before, ...(needsApproval(allowance, amount) ? [approveCall(token, spender, amount, call.chainId)] : []), call]
+  deps.onMode?.('batch')
+  const id = await deps.sendCalls(account, call.chainId, calls)
+    .catch((e: unknown) => { if (isBatchUnsupportedError(e)) return null; throw e })
+  if (id === null) return { kind: 'unsupported' }
+  const outcome = await deps.waitForCalls(id)
+  if (outcome.status === 'success') return { kind: 'submitted', hash: outcome.transactionHash }
+  if (outcome.status === 'failure') throw new Error(BATCH_FAILED_MESSAGE)
+  return { kind: 'proposed', id }
 }

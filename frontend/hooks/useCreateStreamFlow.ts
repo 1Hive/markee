@@ -10,14 +10,21 @@ import { useAccount, usePublicClient } from 'wagmi'
 import { useApproveAndCall } from '@/hooks/useApproveAndCall'
 import { useTrackedReceipt } from '@/hooks/useTrackedReceipt'
 import { recordSubmitted, waitForStep } from '@/lib/tx/stepReceipt'
+import { isOnChainTransaction } from '@/lib/tx/onChain'
 import { isPendingTxTracked } from '@/lib/tx/pendingStore'
-import { BATCH_PROPOSED_NOTICE, type ApproveAndCallMode } from '@/lib/tx/approveAndCall'
-import { decodeEventLog, type Address, type Hex } from 'viem'
+import {
+  BATCH_PROPOSED_NOTICE, approveCall, isDefinitelyNotSubmitted, needsApproval, type ApproveAndCallMode, type ContractCall,
+} from '@/lib/tx/approveAndCall'
+import {
+  SAFE_PROPOSAL_QUEUED_MESSAGE, SAFE_PROPOSED_NOTICE, browserSafeProposalStore, checkSafeProposal, clearSafeProposal,
+  isRabbyWallet, safeMultiSendRequest, writeSafeProposal,
+} from '@/lib/tx/safeMultiSend'
+import { decodeEventLog, erc20Abi, parseAbi, type Address, type Hex } from 'viem'
 import { CANONICAL_CHAIN } from '@/lib/contracts/addresses'
 import { StreamingLeaderboardABI } from '@/lib/contracts/abis'
 import {
   STREAMING_BASE, SUPERFLUID_HOST_ABI, CFA_AGREEMENT_ID, GDA_AGREEMENT_ID,
-  CFA_FORWARDER_ABI, buildOpenStreamOps,
+  CFA_FORWARDER_ABI, buildCreateAndStreamOps, buildOpenStreamOps, supportsCreateAndStreamBatch,
 } from '@/lib/superfluid/streaming'
 import { formatTransactionError, formatReceiptError, logTransactionError } from '@/lib/transactionErrors'
 import { classifyPriorStream, clearCreated, loadCreated, planCreateStep, saveCreated, type CreatedMarkee } from '@/lib/superfluid/createResume'
@@ -27,6 +34,7 @@ const ETHX = STREAMING_BASE.ethx as Address
 const HOST = STREAMING_BASE.host as Address
 const CFA_FORWARDER = STREAMING_BASE.cfaForwarder as Address
 const ZERO_ADDRESS = '0x0000000000000000000000000000000000000000'
+const SAFE_THRESHOLD_ABI = parseAbi(['function getThreshold() view returns (uint256)'])
 
 // createMarkee sets up the pool in the same tx, but the RPC node may not reflect
 // it immediately after confirmation. Poll until non-zero before proceeding (up to ~18s).
@@ -58,17 +66,21 @@ export type CreateStreamPhase = 'idle' | 'creating' | 'approving' | 'streaming' 
 export type CreateStreamCalc = { monthlyWei: bigint; ratePerSec: bigint; buffer: bigint; prefund: bigint; value: bigint }
 
 export function useCreateStreamFlow(board: Address, isOpen: boolean) {
-  const { address } = useAccount()
+  const { address, connector } = useAccount()
   const publicClient = usePublicClient({ chainId: CANONICAL_CHAIN.id })
 
   const [phase, setPhase] = useState<CreateStreamPhase>('idle')
   // Which path approveAndCall took, so the modal only lists the steps the wallet will ask for.
   const [mode, setMode] = useState<ApproveAndCallMode | null>(null)
+  // True when createMarkee, the deposit approval and the stream went to the wallet as one batch.
+  const [combined, setCombined] = useState(false)
+  // Waiting on Rabby to turn the one-transaction purchase into a Safe proposal.
+  const [proposingToSafe, setProposingToSafe] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [notice, setNotice] = useState<string | null>(null)
   const [txHash, setTxHash] = useState<Hex | undefined>(undefined)
 
-  const { approveAndCall, writeContractAsync, isPending, reset } = useApproveAndCall()
+  const { approveAndCall, batchWithApproval, previewMode, writeContractAsync, isPending, reset } = useApproveAndCall()
   const { isLoading: isConfirming, isSuccess, isError: txReverted, error: receiptError } =
     useTrackedReceipt({ marksListings: true, hash: txHash, chainId: CANONICAL_CHAIN.id })
 
@@ -86,7 +98,7 @@ export function useCreateStreamFlow(board: Address, isOpen: boolean) {
 
   useEffect(() => {
     if (!isOpen) {
-      setPhase('idle'); setMode(null); setError(null); setNotice(null); setTxHash(undefined); createdRef.current = null; reset()
+      setPhase('idle'); setMode(null); setCombined(false); setProposingToSafe(false); setError(null); setNotice(null); setTxHash(undefined); createdRef.current = null; reset()
     }
   }, [isOpen, reset])
 
@@ -97,6 +109,17 @@ export function useCreateStreamFlow(board: Address, isOpen: boolean) {
     }
   }, [txReverted, txHash, isOpen, receiptError])
 
+  // A Safe connected through Rabby. Only Rabby honours the Safe `operation` field (safeMultiSend.ts).
+  async function isSafeViaRabby(account: Address): Promise<boolean> {
+    if (!publicClient || !connector) return false
+    const provider = await connector.getProvider().catch(() => null)
+    if (!isRabbyWallet(connector.id, provider)) return false
+    const code = await publicClient.getCode({ address: account }).catch(() => undefined)
+    if (!code || code === '0x') return false
+    return publicClient.readContract({ address: account, abi: SAFE_THRESHOLD_ABI, functionName: 'getThreshold' })
+      .then(threshold => threshold > 0n, () => false)
+  }
+
   async function activate(
     message: string,
     calc: CreateStreamCalc,
@@ -106,6 +129,7 @@ export function useCreateStreamFlow(board: Address, isOpen: boolean) {
     setError(null)
     setNotice(null)
     setMode(null)
+    setCombined(false)
     if (!address || !publicClient) return
     if (!message.trim()) { setError('Enter a message.'); return }
     const textError = textLimitError('Message', message, opts.maxLen) ?? textLimitError('Name', name, opts.maxNameLen)
@@ -122,7 +146,14 @@ export function useCreateStreamFlow(board: Address, isOpen: boolean) {
         functionName: 'getFlowrate', args: [ETHX, address, board],
       }) as bigint
       if (existingRate > 0n) {
+        clearSafeProposal(browserSafeProposalStore, CANONICAL_CHAIN.id, address, board)
         setError('You already have an active stream to this board. Stop it first from your account page, then activate your new Markee.')
+        return
+      }
+
+      // A purchase proposed to this Safe earlier cannot be tracked (see safeMultiSend.ts): warn once.
+      if (checkSafeProposal(browserSafeProposalStore, CANONICAL_CHAIN.id, address, board) === 'warn') {
+        setError(SAFE_PROPOSAL_QUEUED_MESSAGE)
         return
       }
 
@@ -159,6 +190,109 @@ export function useCreateStreamFlow(board: Address, isOpen: boolean) {
         }
       }
       const stepCtx = { account: address, board, label: 'Your stream', chainId: CANONICAL_CHAIN.id }
+
+      // ── All three in one wallet batch, when the board and the wallet both support it ──
+      // A fresh purchase only: a saved, partly-finished attempt already has its Markee and resumes below.
+      // A wallet that cannot batch atomically sends nothing here and falls through to the steps below.
+      if (!createdRef.current) {
+        const version = await publicClient.readContract({ address: board, abi: StreamingLeaderboardABI, functionName: 'VERSION' })
+          .catch(() => undefined) as string | undefined
+        if (supportsCreateAndStreamBatch(version)) {
+          const [cfaAgreement, gdaAgreement, heldDeposit] = await Promise.all([
+            publicClient.readContract({ address: HOST, abi: SUPERFLUID_HOST_ABI, functionName: 'getAgreementClass', args: [CFA_AGREEMENT_ID] }),
+            publicClient.readContract({ address: HOST, abi: SUPERFLUID_HOST_ABI, functionName: 'getAgreementClass', args: [GDA_AGREEMENT_ID] }),
+            publicClient.readContract({ address: board, abi: StreamingLeaderboardABI, functionName: 'backerDeposit', args: [address] }),
+          ])
+          const depositTopUp = calc.buffer > (heldDeposit as bigint) ? calc.buffer - (heldDeposit as bigint) : 0n
+          if (!mountedRef.current) return
+          const ops = buildCreateAndStreamOps({
+            ethx: ETHX,
+            board,
+            backer: address,
+            ratePerSec: calc.ratePerSec,
+            buffer: depositTopUp,
+            cfaAgreement: cfaAgreement as Address,
+            gdaAgreement: gdaAgreement as Address,
+            wrapValue: calc.value,
+          })
+          const createCall: ContractCall = {
+            address: board, abi: StreamingLeaderboardABI, functionName: 'createMarkee', args: [message, name], chainId: CANONICAL_CHAIN.id,
+          }
+          const streamCall: ContractCall = {
+            address: HOST, abi: SUPERFLUID_HOST_ABI, functionName: 'batchCall', args: [ops], value: calc.value, chainId: CANONICAL_CHAIN.id,
+          }
+          const batch = await batchWithApproval(
+            { account: address, token: ETHX, spender: board, amount: depositTopUp, before: [createCall], call: streamCall },
+            { onMode: m => { setMode(m); setCombined(true); setPhase('streaming') } },
+          )
+          if (batch.kind === 'proposed') {
+            if (!mountedRef.current) return
+            setPhase('idle')
+            setNotice(BATCH_PROPOSED_NOTICE)
+            return
+          }
+          if (batch.kind === 'submitted') {
+            recordSubmitted(batch.hash, stepCtx)
+            if (!mountedRef.current) return
+            setTxHash(batch.hash)
+            return
+          }
+          if (!mountedRef.current) return
+          setMode(null)
+          setCombined(false)
+
+          // Rabby cannot batch for a Safe, but it proposes a Safe transaction that delegatecalls Safe's
+          // MultiSend: the same three calls, sent by the Safe, atomically, as one proposal.
+          const safeConnector = connector
+          if (safeConnector && await isSafeViaRabby(address)) {
+            const allowance = await publicClient.readContract({ address: ETHX, abi: erc20Abi, functionName: 'allowance', args: [address, board] })
+            const calls = [
+              createCall,
+              ...(needsApproval(allowance, depositTopUp) ? [approveCall(ETHX, board, depositTopUp, CANONICAL_CHAIN.id)] : []),
+              streamCall,
+            ]
+            if (!mountedRef.current) return
+            setMode('batch'); setCombined(true); setPhase('streaming'); setProposingToSafe(true)
+            // Written before the prompt; only a definite refusal proves nothing was proposed.
+            writeSafeProposal(browserSafeProposalStore, CANONICAL_CHAIN.id, address, board, { at: Date.now(), warned: false })
+            let returned: unknown
+            try {
+              const provider = await safeConnector.getProvider() as { request: (args: { method: string; params: unknown[] }) => Promise<unknown> }
+              returned = await provider.request({ method: 'eth_sendTransaction', params: [safeMultiSendRequest(address, calls)] })
+              // A threshold-1 Safe may execute at once and return the real transaction hash: track it
+              // like any other purchase. Otherwise it is the Safe's own hash for a queued proposal.
+              if (typeof returned === 'string' && /^0x[0-9a-fA-F]{64}$/.test(returned)
+                && await isOnChainTransaction(publicClient, returned as Hex)) {
+                clearSafeProposal(browserSafeProposalStore, CANONICAL_CHAIN.id, address, board)
+                recordSubmitted(returned as Hex, stepCtx)
+                if (!mountedRef.current) return
+                setTxHash(returned as Hex)
+                return
+              }
+            } catch (e) {
+              if (isDefinitelyNotSubmitted(e)) clearSafeProposal(browserSafeProposalStore, CANONICAL_CHAIN.id, address, board)
+              throw e
+            } finally {
+              setProposingToSafe(false)
+            }
+            if (!mountedRef.current) return
+            setPhase('idle')
+            setNotice(SAFE_PROPOSED_NOTICE)
+            return
+          }
+        }
+      }
+
+      // List the approval step from the start when the wallet will ask for it, instead of adding it
+      // after the Markee is created. approveAndCall reports the path it actually takes later on.
+      {
+        const heldDeposit = await publicClient.readContract({ address: board, abi: StreamingLeaderboardABI, functionName: 'backerDeposit', args: [address] }) as bigint
+        const topUp = calc.buffer > heldDeposit ? calc.buffer - heldDeposit : 0n
+        const predicted = await previewMode(address, ETHX, board, topUp, CANONICAL_CHAIN.id).catch(() => null)
+        if (!mountedRef.current) return
+        setMode(predicted)
+      }
+
       const createStep = planCreateStep(createdRef.current, message)
       if (createdRef.current && createStep === 'update') {
         setPhase('creating')
@@ -181,7 +315,7 @@ export function useCreateStreamFlow(board: Address, isOpen: boolean) {
           address: board,
           abi: StreamingLeaderboardABI,
           functionName: 'createMarkee',
-          args: [message, ''],
+          args: [message, name],
           chainId: CANONICAL_CHAIN.id,
         })
         const createReceipt = await waitForStep(publicClient, createHash, stepCtx)
@@ -273,5 +407,5 @@ export function useCreateStreamFlow(board: Address, isOpen: boolean) {
     }
   }
 
-  return { phase, mode, error, setError, notice, txHash, isPending, isConfirming, isSuccess, activate }
+  return { phase, mode, combined, error, setError, notice, txHash, isPending: isPending || proposingToSafe, isConfirming, isSuccess, activate }
 }

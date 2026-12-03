@@ -56,6 +56,8 @@ const BOARD_VERSION_STRATEGY = new Map<string, Strategy>([
   ['1.4.0', 'fixed'],
   ['streaming-1.0.0', 'streaming'],
   ['streaming-1.1.0', 'streaming'],
+  // Beacon upgrade: creator autoconnect and empty-userData streams to the sender's new Markee.
+  ['streaming-1.2.0', 'streaming'],
 ])
 
 export function strategyForBoardVersion(version: string): Strategy | null {

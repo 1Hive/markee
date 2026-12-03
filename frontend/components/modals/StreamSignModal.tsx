@@ -38,6 +38,7 @@ import { TxProgress, InfoTip, sanitizeDecimalInput, parseEthInput, retryUntilLoa
 import { useStreamingMarkees, type StreamingMarkee } from '@/lib/contracts/useStreamingMarkees'
 import { ModeratedContent, ModeratedAuthor, FlagButton } from '@/components/moderation'
 import { useCreateStreamFlow, type CreateStreamCalc } from '@/hooks/useCreateStreamFlow'
+import { RefundConnectionNotice } from '@/components/modals/RefundConnectionNotice'
 import { useOpenStreamFlow } from '@/hooks/useOpenStreamFlow'
 import { useMoveStreamFlow } from '@/hooks/useMoveStreamFlow'
 import { useUpdateStreamRateFlow } from '@/hooks/useUpdateStreamRateFlow'
@@ -845,8 +846,11 @@ export function StreamSignModal({ isOpen, onClose, board, initialView, initialTa
 
   // "Approve Deposit" is its own step only on the two-transaction path. With an allowance that
   // already covers the deposit, or a wallet that batches approve + action atomically (Safe, smart
-  // wallets), the wallet asks for a single transaction.
-  const createSteps = [
+  // wallets), the wallet asks for a single transaction. On a board that supports it, a batching
+  // wallet also creates the message in that same transaction, leaving one step.
+  const createSteps = createFlow.combined ? [
+    { label: 'Create Message & Start Stream', done: createFlow.isSuccess, active: !createFlow.isSuccess },
+  ] : [
     { label: 'Create Markee Message', done: createFlow.phase !== 'creating' && createFlow.phase !== 'idle', active: createFlow.phase === 'creating' },
     ...(createFlow.mode === 'sequential'
       ? [{ label: 'Approve Deposit', done: createFlow.phase === 'streaming' || createFlow.isSuccess, active: createFlow.phase === 'approving' }]
@@ -887,6 +891,7 @@ export function StreamSignModal({ isOpen, onClose, board, initialView, initialTa
   const activeFlow = view === 'list' ? createFlow : view === 'fund' ? (backsOther ? moveFlow : openFlow) : rateFlow
   const txDetail = activeIsSuccess ? 'The sign will refresh in a moment.'
     : !activeFlow.isPending ? 'Usually under 2 seconds on Base.'
+    : view === 'list' && createFlow.combined ? 'One transaction creates your message and starts the stream.'
     : activeFlow.mode === 'batch' ? 'One transaction approves the deposit and sends this.'
     : 'Sign the transaction in your wallet.'
 
@@ -971,6 +976,8 @@ export function StreamSignModal({ isOpen, onClose, board, initialView, initialTa
                 </button>
               )}
 
+              {/* Re-checked after each purchase: the one-transaction path can leave refunds unconnected. */}
+              {!reviewOpen && <RefundConnectionNotice board={boardAddress} isOpen={isOpen} recheckKey={activeIsSuccess} />}
 
               {view === 'list' && (
                 <div style={{ flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column' }}>

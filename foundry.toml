@@ -12,6 +12,10 @@ via_ir = true
 # contracts/v0.1/* is pre-existing broken legacy (imports a Markee.sol/Interfaces.sol
 # that never existed in that dir); exclude so the project compiles.
 skip = ["contracts/v0.1/*", "contracts/revenue/**", "test/revenue/**", "script/revenue/**"]
+# StreamingLeaderboard sits at the EIP-170 limit even with IR. Compiling it (only it) with fewer
+# optimizer runs trades a little runtime gas for bytecode size; every other contract keeps 200.
+additional_compiler_profiles = [{ name = "streaming-size", optimizer_runs = 100 }]
+compilation_restrictions = [{ paths = "contracts/v1.3/streaming/StreamingLeaderboard.sol", max_optimizer_runs = 100 }]
 
 [rpc_endpoints]
 base = "${BASE_RPC_URL}"

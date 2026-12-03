@@ -372,12 +372,13 @@ test('SDK snapshots preserve both sale and rent and reuse cached on-chain reads'
   const rent = '0x0590b56430426A38D0fA065b839c10D542E75CCD' as const
   const saleV14 = '0xdF4769a9593CB8E40d0409dEF2645651412A8A97' as const
   const rentV11 = '0x3333333333333333333333333333333333333333' as const
+  const rentV12 = '0x4444444444444444444444444444444444444444' as const
   const factoryV14 = '0x2222222222222222222222222222222222222222' as const
   const enabledFactories = process.env.MARKEE_SDK_FACTORIES_8453
   process.env.MARKEE_SDK_FACTORIES_8453 = factoryV14
   t.after(() => enabledFactories === undefined ? delete process.env.MARKEE_SDK_FACTORIES_8453 : process.env.MARKEE_SDK_FACTORIES_8453 = enabledFactories)
   let reads = 0
-  const beaconVersions = new Set(['1.4.0', 'streaming-1.1.0'])
+  const beaconVersions = new Set(['1.4.0', 'streaming-1.1.0', 'streaming-1.2.0'])
   let version = '1.3.0'
   let council = account
   t.mock.method(client, 'getBalance', async () => 1000n)
@@ -390,7 +391,7 @@ test('SDK snapshots preserve both sale and rent and reuse cached on-chain reads'
     return results[functionName]
   })
   try {
-    for (const [board, strategy, minimum, boardVersion] of [[sale, 'sale', '1', '1.3.0'], [rent, 'rent', '2', 'streaming-1.0.0'], [saleV14, 'sale', '1', '1.4.0'], [rentV11, 'rent', '2', 'streaming-1.1.0']] as const) {
+    for (const [board, strategy, minimum, boardVersion] of [[sale, 'sale', '1', '1.3.0'], [rent, 'rent', '2', 'streaming-1.0.0'], [saleV14, 'sale', '1', '1.4.0'], [rentV11, 'rent', '2', 'streaming-1.1.0'], [rentV12, 'rent', '2', 'streaming-1.2.0']] as const) {
       version = boardVersion
       const p = { kind: 'board' as const, chainId: 8453, address: board }
       const first = await snapshot(p)

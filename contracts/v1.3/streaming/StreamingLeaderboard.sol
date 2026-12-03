@@ -47,7 +47,7 @@ import { IStreamingLeaderboard } from "../../streaming/interfaces/IStreamingLead
 contract StreamingLeaderboard is CFASuperAppBase, IPricingStrategy, IStreamingLeaderboard {
     using SuperTokenV1Library for ISuperToken;
 
-    string public constant VERSION = "streaming-1.1.0";
+    string public constant VERSION = "streaming-1.2.0";
     uint256 private constant SECONDS_IN_MONTH = 2628000;
     uint256 private constant BASIS_POINTS_DIVISOR = 10000;
     /// @dev Superfluid liquidation (buffer) period on Base: 4h. Refund/forward flow buffers ≈ rate*this.
@@ -196,6 +196,14 @@ contract StreamingLeaderboard is CFASuperAppBase, IPricingStrategy, IStreamingLe
     ///      make external calls (settle's ETH sends / RevNet pays, deposit withdrawals, the flow pokes).
     uint256 private _reentrancyLock;
 
+    // ─── Same-transaction create + stream (streaming-1.2.0, appended storage: keep last) ─────
+    // Storage slot 29 (forge inspect StreamingLeaderboard storageLayout). Every field above keeps its
+    // slot on upgrade; add new fields only below this one, never between it and _reentrancyLock.
+    /// @notice The Markee each account most recently made with createMarkee and has not yet streamed to.
+    ///         A stream opened with empty userData backs this Markee, so a wallet batch can create a
+    ///         Markee and stream to it without knowing its address in advance. Cleared when used.
+    mapping(address => address) public pendingCreatedMarkee;
+
     modifier onlyAdmin() {
         if (msg.sender != admin) revert OnlyAdmin();
         _;
@@ -280,6 +288,12 @@ contract StreamingLeaderboard is CFASuperAppBase, IPricingStrategy, IStreamingLe
     // ─── Markee creation / migration-in ───────────────────────────────────────
 
     /// @notice Creates a new Markee + its GDA refund pool. Backing happens by streaming (no payment here).
+    /// @dev Connects the creator to the new pool (GDA autoconnect; the board is the pool admin), so a
+    ///      creator who streams to its own Markee gets refunds without a connectPool op that would need
+    ///      the pool's address. tryConnectPoolFor returns false rather than reverting when the creator
+    ///      opted out of autoconnect or has no free autoconnect slot; it can then connect itself.
+    ///      This cannot move into onFlowCreated: the host decodes an agreement's return inside a
+    ///      callback as (bytes ctx), and tryConnectPoolFor returns (bool, bytes).
     function createMarkee(string calldata _message, string calldata _name)
         external
         returns (address markeeAddress)
@@ -290,6 +304,8 @@ contract StreamingLeaderboard is CFASuperAppBase, IPricingStrategy, IStreamingLe
         markeeAddress = _clone(markeeImplementation);
         Markee(markeeAddress).initialize(msg.sender, address(this), _message, _name, 0);
         _registerMarkee(markeeAddress);
+        ETHX.tryConnectPoolFor(poolOf[markeeAddress], msg.sender);
+        pendingCreatedMarkee[msg.sender] = markeeAddress;
         emit MarkeeCreated(markeeAddress, msg.sender, _message, _name);
     }
 
@@ -631,14 +647,19 @@ contract StreamingLeaderboard is CFASuperAppBase, IPricingStrategy, IStreamingLe
 
     // ─── SuperApp CFA callbacks (via CFASuperAppBase hooks) ────────────────────
 
-    /// @dev A new inbound stream. userData tags the target Markee. Reverts (safe, non-termination)
-    ///      if the Markee is unknown, the deposit is insufficient, or the rate is below the minimum.
+    /// @dev A new inbound stream. userData tags the target Markee; empty userData targets the sender's
+    ///      pendingCreatedMarkee. Every new stream clears that record, tagged or not. Reverts (safe, non-termination) if the Markee is
+    ///      unknown, the deposit is insufficient, or the rate is below the minimum.
     function onFlowCreated(ISuperToken, address sender, int96 flowRate, bytes calldata ctx)
         internal
         override
         returns (bytes memory newCtx)
     {
-        address markee = abi.decode(HOST.decodeCtx(ctx).userData, (address));
+        bytes memory userData = HOST.decodeCtx(ctx).userData;
+        address markee = userData.length == 0 ? pendingCreatedMarkee[sender] : abi.decode(userData, (address));
+        // Any new stream consumes the record, so an untagged stream later on cannot back a Markee the
+        // sender created long before (e.g. one it then backed with an explicitly tagged stream).
+        delete pendingCreatedMarkee[sender];
         if (!isMarkeeOnLeaderboard[markee]) revert UnknownMarkee();
         uint256 rate = uint256(uint96(flowRate));
         if (rate * SECONDS_IN_MONTH < minimumMonthlyRate) revert BelowMinimumRate();
