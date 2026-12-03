@@ -8,7 +8,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { NextRequest } from 'next/server'
 import { privateKeyToAccount } from 'viem/accounts'
-import { checkDraft, checkPublished, evaluateObserved, evaluateObservedBatch, softRecords, softKey, AUTO_POLICY, automaticDeps, automaticAuthDeps, contentHash, overrideKey, sharedOverrideKey, AUTO_LANGUAGES } from '../lib/moderation/automatic'
+import { checkDraft, checkPublished, evaluateObserved, evaluateObservedBatch, softRecords, softKey, AUTO_POLICY, automaticDeps, automaticAuthDeps, contentHash, overrideKey, sharedOverrideKey, AUTO_LANGUAGES, membershipCacheKey } from '../lib/moderation/automatic'
 import { approveMessage, falsePositiveMessage } from '../lib/moderation/automatic-message'
 import { POST } from '../app/api/moderation/false-positive/route'
 import { flagKey, itemKey } from '../lib/moderation/server'
@@ -614,4 +614,47 @@ test('published display reads only cache misses and still applies current flags 
   await checkPublished([id], 'standard', options)
   await checkPublished([id])
   assert.deepEqual(reads, [[id], [second], [id], [id]])
+})
+
+test('display reads reuse confirmed memberships and recheck rejected or unknown pairs', async t => {
+  enable(t); storage(t)
+  const cache = new Map<string, boolean>()
+  t.mock.method(automaticDeps, 'readMembershipCache', async (keys: string[]) => keys.map(key => cache.get(key) ?? null))
+  t.mock.method(automaticDeps, 'writeMembershipCache', async (keys: string[]) => { for (const key of keys) cache.set(key, true) })
+  const a = { markee: `0x${'a'.repeat(40)}`, board, message: 'hello', blockNumber: '1' }
+  const b = { markee: `0x${'b'.repeat(40)}`, board, message: 'hello', blockNumber: '1' }
+  const c = { markee: `0x${'c'.repeat(40)}`, board, message: 'hello', blockNumber: '1' }
+  const verdicts = new Map([[a.markee, true], [b.markee, false], [c.markee, null]])
+  const asked: string[][] = []
+  t.mock.method(automaticDeps, 'membership', async (pairs: { markee: string }[], client?: unknown, block?: bigint) => {
+    assert.equal(client, undefined); assert.equal(block, undefined)
+    asked.push(pairs.map(p => p.markee))
+    return pairs.map(p => verdicts.get(p.markee) ?? null)
+  })
+  const first = await evaluateObservedBatch([a, b, c], { board: [], site: [] })
+  assert.deepEqual(first.map(r => r.state), ['visible', 'unavailable', 'unavailable'])
+  assert.deepEqual([...cache.keys()], [membershipCacheKey(a)], 'only confirmed members are cached')
+  const second = await evaluateObservedBatch([a, b, c], { board: [], site: [] })
+  assert.deepEqual(second.map(r => r.state), ['visible', 'unavailable', 'unavailable'])
+  assert.deepEqual(asked, [[a.markee, b.markee, c.markee], [b.markee, c.markee]], 'a cached member is not read again')
+})
+
+test('display membership falls back to a chain read when the cache is unavailable', async t => {
+  enable(t); storage(t)
+  t.mock.method(automaticDeps, 'readMembershipCache', async () => { throw new Error('kv down') })
+  t.mock.method(automaticDeps, 'writeMembershipCache', async () => { throw new Error('kv down') })
+  let reads = 0
+  t.mock.method(automaticDeps, 'membership', async (pairs: unknown[]) => { reads++; return pairs.map(() => true) })
+  const result = await evaluateObservedBatch([{ markee: id, board, message: 'hello', blockNumber: '1' }], { board: [], site: [] })
+  assert.equal(reads, 1)
+  assert.equal(result[0].state, 'visible')
+})
+
+test('scan evaluation never uses the display membership cache', async t => {
+  enable(t); storage(t)
+  let cacheReads = 0
+  t.mock.method(automaticDeps, 'readMembershipCache', async (keys: string[]) => { cacheReads++; return keys.map(() => true) })
+  t.mock.method(automaticDeps, 'membership', async (pairs: unknown[]) => pairs.map(() => true))
+  await evaluateObservedBatch([{ markee: id, board, message: 'hello', blockNumber: '1' }], { board: [], site: [] }, 'standard', { client: {} as any, blockNumber: 5n })
+  assert.equal(cacheReads, 0)
 })

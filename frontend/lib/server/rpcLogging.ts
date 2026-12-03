@@ -47,3 +47,38 @@ export function installRpcLogging(target: { fetch: typeof fetch } = globalThis, 
   } as typeof fetch
   marked[INSTALLED] = true
 }
+
+export const rpcLoggingEnabled = () => process.env.LOG_RPC_CALLS === '1'
+
+export interface SnapshotRequestLog {
+  /** Placement kind and its board or community, as the snapshot cache keys it. */
+  placement: string
+  account: boolean
+  offset?: number
+  /** Request start and the served snapshot's updatedAt (ms): a load during this request is a miss. */
+  startedAt: number
+  updatedAt?: number
+  stale?: boolean
+  origin: string | null
+  referer: string | null
+  userAgent: string | null
+  client: string | null
+}
+
+function hostOnly(value: string | null): string {
+  if (!value) return '-'
+  try { return new URL(value).host || '-' } catch { return 'invalid' }
+}
+// Header values are caller-controlled: keep them to one bounded line.
+const clean = (value: string | null, max: number) => value ? value.replace(/[\s"]+/g, ' ').trim().slice(0, max) || '-' : '-'
+
+/**
+ * One line per SDK snapshot request (LOG_RPC_CALLS=1), so RPC lines under /api/sdk/v1/snapshot can be
+ * attributed to a board and an embedding site. Only hosts are logged from Origin and Referer, never
+ * paths or query strings, and the caller's IP is never logged.
+ */
+export function snapshotRequestLogLine(entry: SnapshotRequestLog): string {
+  const cache = entry.updatedAt === undefined ? 'none' : entry.updatedAt >= entry.startedAt ? 'miss' : entry.stale ? 'stale' : 'hit'
+  const age = entry.updatedAt === undefined ? '-' : `${Math.max(0, Math.round((entry.startedAt - entry.updatedAt) / 1000))}s`
+  return `[sdk:snapshot] placement=${clean(entry.placement, 120)} account=${entry.account ? 'yes' : 'no'} offset=${entry.offset ?? '-'} cache=${cache} age=${age} origin=${hostOnly(entry.origin)} referer=${hostOnly(entry.referer)} client=${clean(entry.client, 60)} ua="${clean(entry.userAgent, 160)}"`
+}
