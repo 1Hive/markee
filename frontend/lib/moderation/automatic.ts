@@ -35,6 +35,12 @@ export const automaticDeps = {
   pipeline: () => kv.pipeline(),
   flags: readAllFlagged,
   membership: trustedMembership,
+  readMembershipCache: async (keys: string[]) => kv.mget<(boolean | null)[]>(...keys),
+  writeMembershipCache: async (keys: string[]) => {
+    const pipeline = kv.pipeline()
+    for (const key of keys) pipeline.set(key, true, { ex: MEMBERSHIP_CACHE_SECONDS })
+    await pipeline.exec()
+  },
   client: getModerationClient,
   members: () => kv.smembers<string[]>(SOFT_INDEX),
   mget: (...keys: string[]) => kv.mget<(PublishedModeration | null)[]>(...keys),
@@ -64,6 +70,27 @@ export const automaticDeps = {
     const members = await automaticDeps.membership(observations, client, blockNumber)
     return observations.filter((_, i) => members[i] === true)
   },
+}
+// SDK signs poll a board's snapshot every 30-60 s, and every poll judged the shown entries, which
+// re-read their leaderboard membership from the chain even when the display snapshot came from cache.
+// A confirmed membership (a factory-created board listing the Markee) does not change, so a `true`
+// verdict is shared for a few minutes. Rejected and unknown pairs are never cached: a new Markee or a
+// failed read is checked again on the next request.
+export const MEMBERSHIP_CACHE_SECONDS = 300
+export const membershipCacheKey = (pair: { markee: string; board: string }) => `moderation:membership:v1:8453:${pair.board.toLowerCase()}:${pair.markee.toLowerCase()}`
+export async function cachedMembership(pairs: { markee: string; board: string }[]): Promise<(boolean | null)[]> {
+  if (!pairs.length) return []
+  const keys = pairs.map(membershipCacheKey)
+  const cached = await automaticDeps.readMembershipCache(keys).catch(() => keys.map(() => null))
+  const misses = pairs.map((pair, i) => ({ pair, i })).filter(({ i }) => cached[i] !== true)
+  if (!misses.length) return pairs.map(() => true)
+  const read = await automaticDeps.membership(misses.map(m => m.pair))
+  const result: (boolean | null)[] = pairs.map(() => true)
+  misses.forEach((m, j) => { result[m.i] = read[j] ?? null })
+  const confirmed = [...new Set(misses.filter((_, j) => read[j] === true).map(m => keys[m.i]))]
+  // A cache write failure only costs the next request another chain read.
+  if (confirmed.length) await automaticDeps.writeMembershipCache(confirmed).catch(() => {})
+  return result
 }
 const verdictCache = new Map<string, AutoVerdict>()
 function ruleMatches(text: string, severity: ModerationSeverity): RuleMatch[] {
@@ -126,7 +153,10 @@ export async function evaluateObservedBatch(
 ): Promise<PublishedModeration[]> {
   // Only a server-created context can reuse a scan's pinned block. The optional
   // blockNumber carried in an observation is never used as a trust context.
-  const trusted = await automaticDeps.membership(observations, context?.client, context?.blockNumber)
+  // A scan pins its own block and must read it; display reads can share recent confirmations.
+  const trusted = context
+    ? await automaticDeps.membership(observations, context.client, context.blockNumber)
+    : await cachedMembership(observations)
   if (context && trusted.some(value => value === null)) throw new Error('Moderation membership read failed; retaining checkpoints')
   const results: PublishedModeration[] = []
   const boardFlags = new Set(flags.board), siteFlags = new Set(flags.site)

@@ -26,6 +26,7 @@ import { SnapshotUnavailable } from '@/lib/sdk/snapshot-cache';
 import { platformActivate } from '@/lib/sdk/platform-activate';
 import { platformAdminStatus } from '@/lib/sdk/platform-admin';
 import { clientLabel, observeSdkClient } from '@/lib/sdk/client-observations';
+import { rpcLoggingEnabled, snapshotRequestLogLine } from '@/lib/server/rpcLogging';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -58,7 +59,18 @@ async function handle(request: NextRequest, context: { params: Promise<{ path: s
         const account = search.has('account') ? address(search.get('account')) : undefined;
         const offset = search.has('offset') ? Number(search.get('offset')) : undefined;
         if (offset !== undefined && (!Number.isSafeInteger(offset) || offset < 0 || offset > 1_000_000)) throw new SDKError('INVALID_OFFSET', 'Invalid page offset.');
+        const startedAt = Date.now();
         const data = await snapshot(p, account, offset, await severity(p, search.get('policy') ?? undefined, search.get('severity') ?? undefined, search.get('rules') ?? undefined));
+        if (rpcLoggingEnabled()) {
+          try {
+            console.log(snapshotRequestLogLine({
+              placement: `${p.kind}:${p.kind === 'board' ? p.address : p.kind === 'gardens-community' ? p.community : `${p.platformId}:${p.communityId}`}`.toLowerCase(),
+              account: !!account, offset, startedAt, updatedAt: data.freshness?.updatedAt, stale: data.freshness?.stale,
+              origin: request.headers.get('origin'), referer: request.headers.get('referer'),
+              userAgent: request.headers.get('user-agent'), client: search.get('client'),
+            }));
+          } catch { /* Diagnostics must never change the response. */ }
+        }
         await observeSdkClient(data.chainId === 8453 ? data.board : null, search.get('client'), request.headers.get('origin'));
         return cors(NextResponse.json(data), request);
       }

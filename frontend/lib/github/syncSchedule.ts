@@ -6,6 +6,14 @@ export interface SyncFileResult { repoFullName: string; filePath: string; succes
 export const RESYNC_AFTER_MS = 24 * 60 * 60_000
 export const FAILED_RETRY_MS = 6 * 60 * 60_000
 export const syncFailedKey = (board: string) => `github:sync-failed:${board.toLowerCase()}`
+/**
+ * A board whose top message has no moderation verdict yet. Its README keeps its last content until the
+ * moderation scan (every 5 minutes) judges the message, so the cron waits this long before reading the
+ * board again instead of re-reading it from the chain every run. Saving the board's links or a
+ * successful sync clears the wait.
+ */
+export const MODERATION_WAIT_MS = 30 * 60_000
+export const moderationWaitKey = (board: string) => `github:sync-moderation-wait:${board.toLowerCase()}`
 
 /**
  * Whether the GitHub sync cron should write a board's billboard this run: 'unchanged' when the last

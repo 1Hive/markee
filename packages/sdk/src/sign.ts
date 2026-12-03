@@ -12,11 +12,46 @@ export type MarkeeSignOptions = SDKOptions & PlacementInput & {
   showAction?: boolean;
   /** Open a host-controlled modal instead of the sign's built-in SDK modal. */
   onOpen?: () => void;
-  /** Refresh board and moderation state while mounted. Minimum 10 seconds; default 30 seconds. */
+  /** Refresh board and moderation state while mounted and the page is visible. Minimum 10 seconds; default 60 seconds. */
   refreshIntervalMs?: number;
 };
 
 /** Board flags apply on integrations; Markee-only site flags deliberately do not. */
+export interface SignPage { hidden(): boolean; onShow(listener: () => void): () => void }
+type Timers = { set: (callback: () => void, ms: number) => unknown; clear: (handle: unknown) => void };
+
+/**
+ * @internal The sign's refresh schedule. A timer refresh that comes due while the page is hidden is
+ * held, and runs once when the page is shown again, so a background tab makes no requests.
+ * Explicit refreshes (the returned `refresh()` handle) are not affected.
+ */
+export function signPolling(run: () => void, interval: number, page: SignPage | null,
+  timers: Timers = { set: (callback, ms) => setTimeout(callback, ms), clear: handle => clearTimeout(handle as ReturnType<typeof setTimeout>) }) {
+  let timer: unknown;
+  let due = false;
+  const unsubscribe = page?.onShow(() => { if (due) { due = false; run(); } });
+  return {
+    schedule() {
+      timers.clear(timer);
+      timer = timers.set(() => { if (page?.hidden()) { due = true; return; } run(); }, interval);
+    },
+    cancel() { timers.clear(timer); due = false; },
+    stop() { timers.clear(timer); due = false; unsubscribe?.(); },
+  };
+}
+
+function documentPage(): SignPage | null {
+  if (typeof document === 'undefined') return null;
+  return {
+    hidden: () => document.visibilityState === 'hidden',
+    onShow(listener) {
+      const handler = () => { if (document.visibilityState !== 'hidden') listener(); };
+      document.addEventListener('visibilitychange', handler);
+      return () => document.removeEventListener('visibilitychange', handler);
+    },
+  };
+}
+
 export function signContent(snapshot: Snapshot): { entry: Entry | null; visibility: 'visible' | 'flagged' | 'unavailable' } {
   const entry = snapshot.entries.find(item => item.address.toLowerCase() === snapshot.top?.toLowerCase()) ?? null;
   return { entry, visibility: !entry || entry.moderated === null ? 'unavailable' : entry.moderated ? 'flagged' : 'visible' };
@@ -90,10 +125,9 @@ export function createMarkeeSign(container: HTMLElement, options: MarkeeSignOpti
   const theme = createThemeController(host, options.theme);
   const client = new MarkeeClient(options);
   let modal: ReturnType<typeof createMarkee> | undefined;
-  const interval = Number.isFinite(options.refreshIntervalMs) ? Math.max(10_000, options.refreshIntervalMs!) : 30_000;
+  const interval = Number.isFinite(options.refreshIntervalMs) ? Math.max(10_000, options.refreshIntervalMs!) : 60_000;
   let active = true;
   let request: AbortController | undefined;
-  let timer: ReturnType<typeof setTimeout> | undefined;
   let observer: IntersectionObserver | undefined;
   const viewed = new Set<string>();
   const verifiedBoards = new Set<string>();
@@ -116,7 +150,7 @@ export function createMarkeeSign(container: HTMLElement, options: MarkeeSignOpti
   };
   const refresh = async () => {
     if (!active) return;
-    clearTimeout(timer);
+    polling.cancel();
     request?.abort();
     const current = new AbortController();
     request = current;
@@ -132,7 +166,7 @@ export function createMarkeeSign(container: HTMLElement, options: MarkeeSignOpti
     } catch {
       if (active && request === current && !current.signal.aborted) { snapshot = null; render(true); }
     } finally {
-      if (active && request === current) timer = setTimeout(() => void refresh(), interval);
+      if (active && request === current) polling.schedule();
     }
   };
   root.addEventListener('click', event => {
@@ -142,12 +176,13 @@ export function createMarkeeSign(container: HTMLElement, options: MarkeeSignOpti
       modal.open({ placement });
     }
   });
+  const polling = signPolling(() => void refresh(), interval, documentPage());
   render();
   if (options.siteUrl && placement.kind === 'board') client.registerSite(placement);
   void refresh();
   return {
     refresh,
     setTheme: theme.set,
-    destroy() { active = false; request?.abort(); clearTimeout(timer); observer?.disconnect(); modal?.close(); theme.destroy(); host.remove(); },
+    destroy() { active = false; request?.abort(); polling.stop(); observer?.disconnect(); modal?.close(); theme.destroy(); host.remove(); },
   };
 }
