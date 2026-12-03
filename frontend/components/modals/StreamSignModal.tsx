@@ -849,7 +849,7 @@ export function StreamSignModal({ isOpen, onClose, board, initialView, initialTa
   // wallets), the wallet asks for a single transaction. On a board that supports it, a batching
   // wallet also creates the message in that same transaction, leaving one step.
   const createSteps = createFlow.combined ? [
-    ...(createFlow.permissionStep ? [{ label: 'Allow Stream Creation', done: createFlow.phase !== 'authorizing', active: createFlow.phase === 'authorizing' }] : []),
+    ...(createFlow.permissionStep ? [{ label: 'Authorize Stream & Buffer', done: createFlow.phase !== 'authorizing', active: createFlow.phase === 'authorizing' }] : []),
     ...(createFlow.mode === 'sequential' ? [{ label: 'Approve Deposit', done: createFlow.phase === 'streaming' || createFlow.isSuccess, active: createFlow.phase === 'approving' }] : []),
     { label: 'Create Message & Start Stream', done: createFlow.isSuccess, active: createFlow.phase === 'streaming' && !createFlow.isSuccess },
   ] : [

@@ -138,7 +138,7 @@ async function handle(request: NextRequest, context: { params: Promise<{ path: s
       }
       if (path === 'verify') {
         if (typeof body.id !== 'string') throw new SDKError('INVALID_PREPARATION', 'A preparation ID is required.');
-        return cors(NextResponse.json(await verifyTransaction(body.id, hash(body.hash), body.mode === 'batch' ? 'batch' : 'direct')), request);
+        return cors(NextResponse.json(await verifyTransaction(body.id, hash(body.hash), body.mode === 'batch' ? 'batch' : 'direct', body.step as number | undefined)), request);
       }
       if (path === 'views') {
         const markee = address(body.address);

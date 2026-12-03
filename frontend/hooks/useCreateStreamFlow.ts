@@ -22,7 +22,7 @@ import { CANONICAL_CHAIN } from '@/lib/contracts/addresses'
 import { StreamingLeaderboardABI } from '@/lib/contracts/abis'
 import {
   STREAMING_BASE, SUPERFLUID_HOST_ABI, CFA_AGREEMENT_ID, GDA_AGREEMENT_ID,
-  CFA_FORWARDER_ABI, CFA_FLOW_OPERATOR_ABI, createStreamPermissionCall, buildOpenStreamOps, supportsCreateAndStreamBatch,
+  CFA_FORWARDER_ABI, CFA_FLOW_OPERATOR_ABI, createStreamPermissionCall, buildCreateStreamAuthorizationOps, buildOpenStreamOps, supportsCreateAndStreamBatch,
 } from '@/lib/superfluid/streaming'
 import { formatTransactionError, formatReceiptError, logTransactionError } from '@/lib/transactionErrors'
 import { classifyPriorStream, clearCreated, loadCreated, planCreateStep, saveCreated, type CreatedMarkee } from '@/lib/superfluid/createResume'
@@ -268,39 +268,29 @@ export function useCreateStreamFlow(board: Address, isOpen: boolean) {
             return
           }
 
-          // Wallets without atomic batching authorize the board first, then approve the refundable
-          // buffer if needed and call the same atomic create+stream function. A failed final call
-          // leaves no orphan Markee, wrapped ETH or new deposit behind.
+          // Host batching combines CFA permission and token approval even for a plain EOA.
+          // The second transaction creates, wraps, deposits and streams atomically.
           setCombined(true)
-          setMode(await previewMode(address, ETHX, board, depositTopUp, CANONICAL_CHAIN.id))
+          setMode('direct')
+          const [allowance, cfaAgreement] = await Promise.all([
+            publicClient.readContract({ address: ETHX, abi: erc20Abi, functionName: 'allowance', args: [address, board] }),
+            publicClient.readContract({ address: HOST, abi: SUPERFLUID_HOST_ABI, functionName: 'getAgreementClass', args: [CFA_AGREEMENT_ID] }),
+          ])
+          const approvals = buildCreateStreamAuthorizationOps({ token: ETHX, board, cfaAgreement, rate: calc.ratePerSec,
+            permissions: operator[0], flowAllowance: operator[1], approvalAmount: needsApproval(allowance, depositTopUp) ? depositTopUp : 0n })
           if (!mountedRef.current) return
-          if (permission) {
+          if (approvals.length) {
             setPermissionStep(true)
             setPhase('authorizing')
-            const hash = await writeContractAsync({
-              address: CFA_FORWARDER, abi: CFA_FLOW_OPERATOR_ABI, functionName: 'updateFlowOperatorPermissions',
-              args: permission.args as [Address, Address, number, bigint], chainId: CANONICAL_CHAIN.id,
-            })
-            const receipt = await waitForStep(publicClient, hash, { ...stepCtx, label: 'Allow stream creation' })
-            if (receipt.status !== 'success') throw new Error('The stream permission transaction reverted.')
+            const hash = await writeContractAsync({ address: HOST, abi: SUPERFLUID_HOST_ABI, functionName: 'batchCall', args: [approvals], chainId: CANONICAL_CHAIN.id })
+            const receipt = await waitForStep(publicClient, hash, { ...stepCtx, label: 'Authorize stream and buffer' })
+            if (receipt.status !== 'success') throw new Error('The stream authorization transaction reverted.')
             if (!mountedRef.current) return
           }
           setPhase('streaming')
-          const result = await approveAndCall(
-            { account: address, token: ETHX, spender: board, amount: depositTopUp, call: streamCall },
-            {
-              step: stepCtx, onMode: setMode, onApproving: () => setPhase('approving'),
-              onApproved: () => setPhase('streaming'), isActive: () => mountedRef.current,
-            },
-          )
-          if (result.kind === 'aborted') return
-          if (result.kind === 'proposed') {
-            if (!mountedRef.current) return
-            setPhase('idle'); setNotice(BATCH_PROPOSED_NOTICE)
-            return
-          }
-          recordSubmitted(result.hash, stepCtx)
-          if (mountedRef.current) setTxHash(result.hash)
+          const hash = await writeContractAsync({ address: board, abi: StreamingLeaderboardABI, functionName: 'createMarkeeAndStream', args: [message, name, calc.ratePerSec], value: calc.value, chainId: CANONICAL_CHAIN.id })
+          recordSubmitted(hash, stepCtx)
+          if (mountedRef.current) setTxHash(hash)
           return
         }
       }

@@ -300,3 +300,56 @@ test('a partially executed or unknown batch status still blocks', async t => {
   await assert.rejects(client.verifyOperation(submitted), { code: 'BATCH_UNVERIFIED' });
   assert.ok(client.pendingOperation(prep().placement, account));
 });
+
+test('combined purchase batches authorization first; unsupported wallets persist and verify only the authorization', async t => {
+  browser(t);
+  let atomic = true;
+  let batch: { calls: unknown[] } | undefined, sent: unknown;
+  const preparation = prep();
+  preparation.action = { kind: 'create-stream', message: 'Atomic', name: '', monthlyAmount: '1000' };
+  preparation.prerequisites = [{ ...preparation.transaction, data: '0xaaaa', value: '0x0' }];
+  const provider: EIP1193Provider = { async request({ method, params }) {
+    if (method === 'eth_accounts') return [account];
+    if (method === 'eth_chainId') return '0x2105';
+    if (method === 'wallet_getCapabilities') return { '0x2105': { atomic: { status: atomic ? 'supported' : 'unsupported' } } };
+    if (method === 'wallet_sendCalls') { batch = (params as [{ calls: unknown[] }])[0]; throw { code: 4200 }; }
+    if (method === 'eth_sendTransaction') { sent = (params as unknown[])[0]; return hash; }
+    throw Error(method);
+  } };
+  const events: unknown[] = [];
+  const options = { wallet: { getProvider: async () => provider }, onEvent: (event: unknown) => events.push(event), fetch: async (_url: unknown, init?: RequestInit) => {
+    assert.deepEqual(JSON.parse(String(init?.body)), { id: preparation.id, hash, step: 0 });
+    return Response.json({ status: 'confirmed', hash, explorerUrl: '', stage: 'prerequisite' });
+  } };
+  const pending = await new MarkeeClient(options).submit(preparation);
+  assert.deepEqual(batch!.calls, [...preparation.prerequisites, preparation.transaction].map(({ to, data, value }) => ({ to, data, value })));
+  assert.equal((sent as { data: string }).data, '0xaaaa');
+  assert.equal('step' in pending && pending.step, 0);
+  const resumed = new MarkeeClient(options);
+  await resumed.verifyOperation(resumed.pendingOperation(preparation.placement, account)!);
+  assert.equal(events.some(event => (event as { type: string }).type === 'confirmed'), false, 'approval is never a confirmed purchase');
+  assert.equal(resumed.pendingOperation(preparation.placement, account), undefined);
+  await assert.rejects(resumed.submit(preparation), { code: 'ALREADY_CONFIRMED' });
+});
+
+test('lost approval response retains its step through manual recovery and never resends', async t => {
+  browser(t);
+  const preparation = prep(); preparation.prerequisites = [{ ...preparation.transaction, data: '0xaaaa', value: '0x0' }];
+  let sends = 0;
+  const provider: EIP1193Provider = { async request({ method }) {
+    if (method === 'eth_accounts') return [account];
+    if (method === 'eth_chainId') return '0x2105';
+    if (method === 'eth_sendTransaction') { sends++; throw Error('response lost'); }
+    throw Error(method);
+  } };
+  const options = { wallet: { getProvider: async () => provider }, fetch: async (_url: unknown, init?: RequestInit) => {
+    assert.equal(JSON.parse(String(init?.body)).step, 0);
+    return Response.json({ status: 'confirmed', hash, explorerUrl: '', stage: 'prerequisite' });
+  } };
+  await assert.rejects(new MarkeeClient(options).send(preparation), /response lost/);
+  const resumed = new MarkeeClient(options);
+  const operation = resumed.pendingOperation(preparation.placement, account)!;
+  assert.ok('phase' in operation && operation.phase === 'submitting');
+  await resumed.recoverOperation(operation, hash);
+  assert.equal(sends, 1);
+});

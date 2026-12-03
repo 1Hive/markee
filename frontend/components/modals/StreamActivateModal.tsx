@@ -216,7 +216,7 @@ export function StreamActivateModal({
   // On a board that supports it, a batching wallet creates the message and starts the stream in one
   // transaction, so there is one step to show.
   const activationSteps = combined ? [
-    ...(permissionStep ? [{ label: 'Allow Stream Creation', done: phase !== 'authorizing', active: phase === 'authorizing' }] : []),
+    ...(permissionStep ? [{ label: 'Authorize Stream & Buffer', done: phase !== 'authorizing', active: phase === 'authorizing' }] : []),
     ...(mode === 'sequential' ? [{ label: 'Approve Deposit', done: phase === 'streaming' || done, active: phase === 'approving' }] : []),
     { label: 'Create Message & Start Stream', done, active: phase === 'streaming' && !done },
   ] : [

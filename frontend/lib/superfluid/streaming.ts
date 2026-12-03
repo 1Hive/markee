@@ -362,6 +362,26 @@ export function createStreamPermissionCall(
   }
 }
 
+const CFA_OPERATOR_AGREEMENT_ABI = parseAbi(['function updateFlowOperatorPermissions(address token,address flowOperator,uint8 permissions,int96 flowRateAllowance,bytes ctx) returns (bytes)'])
+
+/** Superfluid preserves the sender for both approvals, so a plain EOA authorizes in one transaction. */
+export function buildCreateStreamAuthorizationOps(p: {
+  token: Address; board: Address; cfaAgreement: Address; rate: bigint;
+  permissions: number; flowAllowance: bigint; approvalAmount: bigint;
+}): Operation[] {
+  const ops: Operation[] = []
+  if ((p.permissions & 1) === 0 || p.flowAllowance < p.rate) {
+    const data = encodeFunctionData({
+      abi: CFA_OPERATOR_AGREEMENT_ABI,
+      functionName: 'updateFlowOperatorPermissions',
+      args: [p.token, p.board, p.permissions | 1, p.flowAllowance > p.rate ? p.flowAllowance : p.rate, '0x'],
+    })
+    ops.push({ operationType: OP_CALL_AGREEMENT, target: p.cfaAgreement, data: encodeAbiParameters([{ type: 'bytes' }, { type: 'bytes' }], [data, '0x']) })
+  }
+  if (p.approvalAmount > 0n) ops.push({ operationType: 1, target: p.token, data: encodeAbiParameters([{ type: 'address' }, { type: 'uint256' }], [p.board, p.approvalAmount]) })
+  return ops
+}
+
 function openStreamOps(p: CreateAndStreamParams, userData: Hex, pool: Address | null): Operation[] {
   const ops: Operation[] = []
 

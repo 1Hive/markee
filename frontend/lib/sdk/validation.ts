@@ -44,6 +44,7 @@ function text(value: unknown): string {
 export function parseAction(value: unknown): Action {
   const a = object(value);
   switch (a.kind) {
+    case 'create-stream': return { kind: a.kind, message: text(a.message), name: text(a.name), monthlyAmount: wei(a.monthlyAmount).toString() };
     case 'create': return { kind: a.kind, message: text(a.message), name: text(a.name), ...(a.amount !== undefined ? { amount: wei(a.amount, true).toString() } : {}) };
     case 'fund': return { kind: a.kind, markee: address(a.markee), amount: wei(a.amount).toString() };
     case 'edit-message': return { kind: a.kind, markee: address(a.markee), message: text(a.message) };
