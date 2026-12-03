@@ -2145,16 +2145,32 @@ contract StreamingLeaderboardTest is Test {
     }
 
     /// @notice Explicit userData behaves as before and leaves the sender's pending record alone.
-    function test_explicitUserData_ignoresPendingMarkee() public {
+    function test_explicitUserData_winsAndClearsPendingMarkee() public {
         address other = _newMarkee("other", "alpha");
         address backer = _backer("explicitBacker");
         vm.prank(backer);
-        address mine = board.createMarkee("mine", "beta");
+        board.createMarkee("mine", "beta");
 
         _open(backer, other, _rate(0.02 ether));
 
         assertEq(board.backerMarkee(backer), other, "explicit userData must win");
-        assertEq(board.pendingCreatedMarkee(backer), mine, "pending record must survive an explicit stream");
+        assertEq(board.pendingCreatedMarkee(backer), address(0), "any new stream clears the pending record");
+    }
+
+    /// @notice The two-step flow (create, then a tagged stream) leaves no record behind, so a later
+    ///         untagged stream (e.g. from the Superfluid dashboard) reverts instead of backing the old Markee.
+    function test_untaggedStreamLater_cannotBackAnOldTaggedMarkee() public {
+        address backer = _backer("twoStepBacker");
+        vm.prank(backer);
+        address mine = board.createMarkee("mine", "alpha");
+        int96 r = _rate(0.02 ether);
+        _open(backer, mine, r);
+
+        vm.startPrank(backer);
+        CFA.deleteFlow(ETHX, backer, address(board), "");
+        vm.expectRevert();
+        CFA.createFlow(ETHX, backer, address(board), r, "");
+        vm.stopPrank();
     }
 
     /// @notice createMarkee connects the creator to the new refund pool, so a creator streaming to its

@@ -646,7 +646,7 @@ contract StreamingLeaderboard is CFASuperAppBase, IPricingStrategy, IStreamingLe
     // ─── SuperApp CFA callbacks (via CFASuperAppBase hooks) ────────────────────
 
     /// @dev A new inbound stream. userData tags the target Markee; empty userData targets the sender's
-    ///      pendingCreatedMarkee (consumed here). Reverts (safe, non-termination) if the Markee is
+    ///      pendingCreatedMarkee. Every new stream clears that record, tagged or not. Reverts (safe, non-termination) if the Markee is
     ///      unknown, the deposit is insufficient, or the rate is below the minimum.
     function onFlowCreated(ISuperToken, address sender, int96 flowRate, bytes calldata ctx)
         internal
@@ -654,13 +654,10 @@ contract StreamingLeaderboard is CFASuperAppBase, IPricingStrategy, IStreamingLe
         returns (bytes memory newCtx)
     {
         bytes memory userData = HOST.decodeCtx(ctx).userData;
-        address markee;
-        if (userData.length == 0) {
-            markee = pendingCreatedMarkee[sender];
-            delete pendingCreatedMarkee[sender];
-        } else {
-            markee = abi.decode(userData, (address));
-        }
+        address markee = userData.length == 0 ? pendingCreatedMarkee[sender] : abi.decode(userData, (address));
+        // Any new stream consumes the record, so an untagged stream later on cannot back a Markee the
+        // sender created long before (e.g. one it then backed with an explicitly tagged stream).
+        delete pendingCreatedMarkee[sender];
         if (!isMarkeeOnLeaderboard[markee]) revert UnknownMarkee();
         uint256 rate = uint256(uint96(flowRate));
         if (rate * SECONDS_IN_MONTH < minimumMonthlyRate) revert BelowMinimumRate();
