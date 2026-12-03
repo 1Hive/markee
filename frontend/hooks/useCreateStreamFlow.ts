@@ -10,6 +10,7 @@ import { useAccount, usePublicClient } from 'wagmi'
 import { useApproveAndCall } from '@/hooks/useApproveAndCall'
 import { useTrackedReceipt } from '@/hooks/useTrackedReceipt'
 import { recordSubmitted, waitForStep } from '@/lib/tx/stepReceipt'
+import { isOnChainTransaction } from '@/lib/tx/onChain'
 import { isPendingTxTracked } from '@/lib/tx/pendingStore'
 import {
   BATCH_PROPOSED_NOTICE, approveCall, isDefinitelyNotSubmitted, needsApproval, type ApproveAndCallMode, type ContractCall,
@@ -79,7 +80,7 @@ export function useCreateStreamFlow(board: Address, isOpen: boolean) {
   const [notice, setNotice] = useState<string | null>(null)
   const [txHash, setTxHash] = useState<Hex | undefined>(undefined)
 
-  const { approveAndCall, batchWithApproval, writeContractAsync, isPending, reset } = useApproveAndCall()
+  const { approveAndCall, batchWithApproval, previewMode, writeContractAsync, isPending, reset } = useApproveAndCall()
   const { isLoading: isConfirming, isSuccess, isError: txReverted, error: receiptError } =
     useTrackedReceipt({ marksListings: true, hash: txHash, chainId: CANONICAL_CHAIN.id })
 
@@ -253,9 +254,20 @@ export function useCreateStreamFlow(board: Address, isOpen: boolean) {
             setMode('batch'); setCombined(true); setPhase('streaming'); setProposingToSafe(true)
             // Written before the prompt; only a definite refusal proves nothing was proposed.
             writeSafeProposal(browserSafeProposalStore, CANONICAL_CHAIN.id, address, board, { at: Date.now(), warned: false })
+            let returned: unknown
             try {
               const provider = await connector!.getProvider() as { request: (args: { method: string; params: unknown[] }) => Promise<unknown> }
-              await provider.request({ method: 'eth_sendTransaction', params: [safeMultiSendRequest(address, calls)] })
+              returned = await provider.request({ method: 'eth_sendTransaction', params: [safeMultiSendRequest(address, calls)] })
+              // A threshold-1 Safe may execute at once and return the real transaction hash: track it
+              // like any other purchase. Otherwise it is the Safe's own hash for a queued proposal.
+              if (typeof returned === 'string' && /^0x[0-9a-fA-F]{64}$/.test(returned)
+                && await isOnChainTransaction(publicClient, returned as Hex)) {
+                clearSafeProposal(browserSafeProposalStore, CANONICAL_CHAIN.id, address, board)
+                recordSubmitted(returned as Hex, stepCtx)
+                if (!mountedRef.current) return
+                setTxHash(returned as Hex)
+                return
+              }
             } catch (e) {
               if (isDefinitelyNotSubmitted(e)) clearSafeProposal(browserSafeProposalStore, CANONICAL_CHAIN.id, address, board)
               throw e
@@ -268,6 +280,16 @@ export function useCreateStreamFlow(board: Address, isOpen: boolean) {
             return
           }
         }
+      }
+
+      // List the approval step from the start when the wallet will ask for it, instead of adding it
+      // after the Markee is created. approveAndCall reports the path it actually takes later on.
+      {
+        const heldDeposit = await publicClient.readContract({ address: board, abi: StreamingLeaderboardABI, functionName: 'backerDeposit', args: [address] }) as bigint
+        const topUp = calc.buffer > heldDeposit ? calc.buffer - heldDeposit : 0n
+        const predicted = await previewMode(address, ETHX, board, topUp, CANONICAL_CHAIN.id).catch(() => null)
+        if (!mountedRef.current) return
+        setMode(predicted)
       }
 
       const createStep = planCreateStep(createdRef.current, message)

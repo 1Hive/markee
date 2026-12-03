@@ -38,6 +38,7 @@ import { TxProgress, InfoTip, sanitizeDecimalInput, parseEthInput, retryUntilLoa
 import { useStreamingMarkees, type StreamingMarkee } from '@/lib/contracts/useStreamingMarkees'
 import { ModeratedContent, ModeratedAuthor, FlagButton } from '@/components/moderation'
 import { useCreateStreamFlow, type CreateStreamCalc } from '@/hooks/useCreateStreamFlow'
+import { RefundConnectionNotice } from '@/components/modals/RefundConnectionNotice'
 import { useOpenStreamFlow } from '@/hooks/useOpenStreamFlow'
 import { useMoveStreamFlow } from '@/hooks/useMoveStreamFlow'
 import { useUpdateStreamRateFlow } from '@/hooks/useUpdateStreamRateFlow'
@@ -975,6 +976,8 @@ export function StreamSignModal({ isOpen, onClose, board, initialView, initialTa
                 </button>
               )}
 
+              {/* Re-checked after each purchase: the one-transaction path can leave refunds unconnected. */}
+              {!reviewOpen && <RefundConnectionNotice board={boardAddress} isOpen={isOpen} recheckKey={activeIsSuccess} />}
 
               {view === 'list' && (
                 <div style={{ flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column' }}>

@@ -8,7 +8,7 @@ import { useSponsoredWriteContract } from '@/hooks/useSponsoredWriteContract'
 import { waitForStep, type StepContext } from '@/lib/tx/stepReceipt'
 import { CANONICAL_CHAIN } from '@/lib/contracts/addresses'
 import {
-  approveAndCall, batchWithApproval, isDefinitelyNotSubmitted, supportsAtomicBatch,
+  approveAndCall, batchWithApproval, isDefinitelyNotSubmitted, predictApproveMode, supportsAtomicBatch,
   type ApproveAndCallMode, type ApproveAndCallParams, type ApproveAndCallResult, type BatchWithApprovalParams,
   type BatchWithApprovalResult, type CallsOutcome, type ContractCall,
 } from '@/lib/tx/approveAndCall'
@@ -165,11 +165,21 @@ export function useApproveAndCall() {
     return batchWithApproval(params, { readAllowance, ...batch, onMode: opts.onMode })
   }, [prepareBatch, readAllowance])
 
+  // The path run() would take now, without the pending-batch guard or any wallet prompt.
+  const previewMode = useCallback((account: Address, token: Address, spender: Address, amount: bigint, chainId: number) => {
+    const supportsBatch = async (account: Address, chainId: number) => {
+      if (!latest.current.externalWallet || !pendingCallsStorageWritable(browserPendingCallsStore)) return false
+      return supportsAtomicBatch(await getCapabilities(config, { account, chainId }))
+    }
+    return predictApproveMode({ readAllowance, supportsAtomicBatch: supportsBatch }, account, token, spender, amount, chainId)
+  }, [config, readAllowance])
+
   const reset = useCallback(() => { resetWrite(); resetCalls() }, [resetWrite, resetCalls])
 
   return {
     approveAndCall: run,
     batchWithApproval: runBatch,
+    previewMode,
     writeContractAsync: sponsored.writeContractAsync,
     isPending: sponsored.isPending || sendingCalls,
     reset,

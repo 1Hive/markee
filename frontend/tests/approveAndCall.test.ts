@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import type { Address, Hex } from 'viem'
 import {
-  approveAndCall, batchWithApproval, isBatchUnsupportedError, needsApproval, supportsAtomicBatch, BATCH_FAILED_MESSAGE,
+  approveAndCall, batchWithApproval, isBatchUnsupportedError, needsApproval, predictApproveMode, supportsAtomicBatch, BATCH_FAILED_MESSAGE,
   type ApproveAndCallDeps, type ApproveAndCallParams, type CallsOutcome, type ContractCall,
 } from '../lib/tx/approveAndCall'
 
@@ -231,4 +231,16 @@ test('a user rejecting the batch throws, so the caller does not fall back to sep
   const h = harness({ allowance: 0n, atomic: true })
   h.deps.sendCalls = async () => { throw Object.assign(new Error('rejected'), { code: 4001 }) }
   await assert.rejects(batchWithApproval(batchParams, h.deps), /rejected/)
+})
+
+test('predictApproveMode names the path approveAndCall would take, without sending anything', async () => {
+  const A = '0x00000000000000000000000000000000000000a1' as const
+  const deps = (allowance: bigint, atomic: boolean | Error) => ({
+    readAllowance: async () => allowance,
+    supportsAtomicBatch: async () => { if (atomic instanceof Error) throw atomic; return atomic },
+  })
+  assert.equal(await predictApproveMode(deps(10n, true), A, A, A, 10n, 8453), 'direct')
+  assert.equal(await predictApproveMode(deps(0n, true), A, A, A, 10n, 8453), 'batch')
+  assert.equal(await predictApproveMode(deps(0n, false), A, A, A, 10n, 8453), 'sequential')
+  assert.equal(await predictApproveMode(deps(0n, new Error('no capabilities')), A, A, A, 10n, 8453), 'sequential')
 })

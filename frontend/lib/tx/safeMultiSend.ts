@@ -54,6 +54,10 @@ export interface SafeProposalStore {
 
 type SafeProposal = { at: number; warned: boolean }
 
+// A proposal older than this no longer warns: by then it has almost certainly been executed or
+// rejected, and an executed purchase whose stream was later stopped must not block a new one.
+export const SAFE_PROPOSAL_TTL_MS = 3 * 24 * 60 * 60 * 1000
+
 const proposalKey = (chainId: number, safe: Address, board: Address) =>
   `markee:safe-proposal:v1:${chainId}:${safe.toLowerCase()}:${board.toLowerCase()}`
 
@@ -72,11 +76,13 @@ export function clearSafeProposal(store: SafeProposalStore, chainId: number, saf
   try { store.remove(proposalKey(chainId, safe, board)) } catch { /* nothing to clear */ }
 }
 
-// 'warn' the first time a queued proposal is found (and marks it warned), 'proceed' otherwise.
-export function checkSafeProposal(store: SafeProposalStore, chainId: number, safe: Address, board: Address): 'warn' | 'proceed' {
+// 'warn' the first time a recent queued proposal is found (and marks it warned), 'proceed' otherwise.
+export function checkSafeProposal(
+  store: SafeProposalStore, chainId: number, safe: Address, board: Address, now = Date.now(),
+): 'warn' | 'proceed' {
   const prior = readSafeProposal(store, chainId, safe, board)
   if (!prior) return 'proceed'
-  if (!prior.warned) {
+  if (!prior.warned && now - prior.at < SAFE_PROPOSAL_TTL_MS) {
     writeSafeProposal(store, chainId, safe, board, { ...prior, warned: true })
     return 'warn'
   }

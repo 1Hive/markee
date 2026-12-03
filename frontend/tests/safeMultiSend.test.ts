@@ -3,7 +3,7 @@ import test from 'node:test'
 import { decodeFunctionData, encodeFunctionData, erc20Abi, hexToBigInt, parseAbi, size, slice, type Address, type Hex } from 'viem'
 import type { ContractCall } from '../lib/tx/approveAndCall'
 import {
-  SAFE_MULTI_SEND_141, checkSafeProposal, clearSafeProposal, encodeSafeMultiSend, isRabbyWallet, readSafeProposal,
+  SAFE_MULTI_SEND_141, SAFE_PROPOSAL_TTL_MS, checkSafeProposal, clearSafeProposal, encodeSafeMultiSend, isRabbyWallet, readSafeProposal,
   safeMultiSendRequest, writeSafeProposal, type SafeProposalStore,
 } from '../lib/tx/safeMultiSend'
 
@@ -67,8 +67,8 @@ test('a queued proposal warns once, then lets a new proposal through', () => {
   const store = memoryStore()
   assert.equal(checkSafeProposal(store, 8453, SAFE, BOARD), 'proceed', 'nothing queued')
   writeSafeProposal(store, 8453, SAFE, BOARD, { at: 1, warned: false })
-  assert.equal(checkSafeProposal(store, 8453, SAFE, BOARD), 'warn')
-  assert.equal(checkSafeProposal(store, 8453, SAFE, BOARD), 'proceed', 'second press proposes again')
+  assert.equal(checkSafeProposal(store, 8453, SAFE, BOARD, 2), 'warn')
+  assert.equal(checkSafeProposal(store, 8453, SAFE, BOARD, 3), 'proceed', 'second press proposes again')
   assert.equal(readSafeProposal(store, 8453, SAFE, BOARD), null, 'record cleared for the new proposal')
 })
 
@@ -81,4 +81,21 @@ test('proposal records are per chain, Safe and board, and tolerate unreadable st
   assert.equal(store.data.size, 0)
   const broken: SafeProposalStore = { get: () => '{not json', set: () => { throw new Error('quota') }, remove: () => {} }
   assert.equal(checkSafeProposal(broken, 8453, SAFE, BOARD), 'proceed')
+})
+
+test('an old proposal no longer blocks a purchase (executed or rejected long ago)', () => {
+  const store = memoryStore()
+  writeSafeProposal(store, 8453, SAFE, BOARD, { at: 1_000, warned: false })
+  assert.equal(checkSafeProposal(store, 8453, SAFE, BOARD, 1_000 + SAFE_PROPOSAL_TTL_MS), 'proceed')
+  assert.equal(readSafeProposal(store, 8453, SAFE, BOARD), null)
+})
+
+test('a returned hash counts as executed only if the chain has the transaction', async () => {
+  const { isOnChainTransaction } = await import('../lib/tx/onChain')
+  const hash = `0x${'11'.repeat(32)}` as Hex
+  let calls = 0
+  const lagging = { getTransaction: async () => { calls++; if (calls < 3) throw new Error('not found'); return {} } }
+  assert.equal(await isOnChainTransaction(lagging as never, hash, 4, 0), true, 'found after RPC lag')
+  const proposal = { getTransaction: async () => { throw new Error('TransactionNotFoundError') } }
+  assert.equal(await isOnChainTransaction(proposal as never, hash, 3, 0), false, 'a Safe proposal hash never appears')
 })

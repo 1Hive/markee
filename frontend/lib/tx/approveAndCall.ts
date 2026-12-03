@@ -88,6 +88,16 @@ export function isDefinitelyNotSubmitted(error: unknown): boolean {
   return false
 }
 
+// The path approveAndCall will take for this allowance and wallet, before anything is sent, so a
+// multi-step flow can list its steps up front instead of adding one mid-flow.
+export async function predictApproveMode(
+  deps: Pick<ApproveAndCallDeps, 'readAllowance' | 'supportsAtomicBatch'>,
+  account: Address, token: Address, spender: Address, amount: bigint, chainId: number,
+): Promise<ApproveAndCallMode> {
+  if (!needsApproval(await deps.readAllowance(account, token, spender), amount)) return 'direct'
+  return (await deps.supportsAtomicBatch(account, chainId).catch(() => false)) ? 'batch' : 'sequential'
+}
+
 export function approveCall(token: Address, spender: Address, amount: bigint, chainId: number): ContractCall {
   return { address: token, abi: erc20Abi, functionName: 'approve', args: [spender, amount], chainId }
 }
