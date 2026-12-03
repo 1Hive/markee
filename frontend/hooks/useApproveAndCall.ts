@@ -3,13 +3,14 @@
 import { useCallback, useRef } from 'react'
 import { useConfig, usePublicClient, useSendCalls } from 'wagmi'
 import { getCallsStatus, getCapabilities, waitForCallsStatus } from 'wagmi/actions'
-import { encodeFunctionData, erc20Abi, keccak256, stringToHex, type Abi } from 'viem'
+import { encodeFunctionData, erc20Abi, keccak256, stringToHex, type Abi, type Address, type Hex } from 'viem'
 import { useSponsoredWriteContract } from '@/hooks/useSponsoredWriteContract'
 import { waitForStep, type StepContext } from '@/lib/tx/stepReceipt'
 import { CANONICAL_CHAIN } from '@/lib/contracts/addresses'
 import {
-  approveAndCall, isBatchUnsupportedError, supportsAtomicBatch,
-  type ApproveAndCallMode, type ApproveAndCallParams, type ApproveAndCallResult, type CallsOutcome, type ContractCall,
+  approveAndCall, batchWithApproval, isBatchUnsupportedError, supportsAtomicBatch,
+  type ApproveAndCallMode, type ApproveAndCallParams, type ApproveAndCallResult, type BatchWithApprovalParams,
+  type BatchWithApprovalResult, type CallsOutcome, type ContractCall,
 } from '@/lib/tx/approveAndCall'
 import {
   browserPendingCallsStore, clearPendingCalls, confirmPendingCalls, guardPendingCalls, pendingCallsStorageWritable, sendRecoverableCalls, PENDING_CALLS_STORAGE_MESSAGE,
@@ -65,18 +66,10 @@ export function useApproveAndCall() {
   const writeAsync = sponsored.writeContractAsync as unknown as WriteAsync
   const resetWrite = sponsored.reset
 
-  const run = useCallback(async (
-    params: ApproveAndCallParams,
-    opts: { step: StepContext; onMode?: (mode: ApproveAndCallMode) => void; onApproving?: () => void; onApproved?: () => void; isActive?: () => boolean },
-  ): Promise<ApproveAndCallResult> => {
+  // Blocks a new payment while an earlier wallet batch from this account is unresolved, then returns
+  // the batch dependencies, which record the batch before the wallet prompt so it can be recovered.
+  const prepareBatch = useCallback(async (account: Address, chainId: number, action: Hex) => {
     if (!publicClient) throw new Error('Network client is not ready. Please try again.')
-
-    const { account, call: { chainId } } = params
-    const encoded = encodeCall(params.call)
-    const action = keccak256(stringToHex(JSON.stringify([
-      account.toLowerCase(), chainId, params.token.toLowerCase(), params.spender.toLowerCase(),
-      params.amount.toString(), encoded.to.toLowerCase(), encoded.data, encoded.value.toString(),
-    ])))
     // Storage that can't take a record holds no batch this browser could send, so only the batch path
     // needs it: the direct and two-step paths (Privy embedded wallets, existing allowances) stay open.
     // A record that can still be read is always honoured.
@@ -94,17 +87,13 @@ export function useApproveAndCall() {
       if (canRecordBatch || !(error instanceof Error) || error.message !== PENDING_CALLS_STORAGE_MESSAGE) throw error
     })
 
-    const result = await approveAndCall(params, {
-      readAllowance: (owner, token, spender) =>
-        publicClient.readContract({ address: token, abi: erc20Abi, functionName: 'allowance', args: [owner, spender] }),
-      supportsAtomicBatch: async (account, chainId) => {
+    return {
+      supportsAtomicBatch: async (account: Address, chainId: number) => {
         // Privy embedded wallets must keep the gas-sponsored path, so only a known external wallet batches.
         if (!latest.current.externalWallet || !canRecordBatch) return false
         return supportsAtomicBatch(await getCapabilities(config, { account, chainId }))
       },
-      write: writeAsync,
-      waitForReceipt: hash => waitForStep(publicClient, hash, opts.step),
-      sendCalls: async (account, chainId, calls) => {
+      sendCalls: async (account: Address, chainId: number, calls: ContractCall[]) => {
         return sendRecoverableCalls(browserPendingCallsStore, account, chainId, action, async () => {
           const { id } = await sendCallsAsync({
             account, chainId: chainId as typeof CANONICAL_CHAIN.id, calls: calls.map(encodeCall), forceAtomic: true,
@@ -112,7 +101,7 @@ export function useApproveAndCall() {
           return id
         }, isDefinitelyNotSubmitted)
       },
-      waitForCalls: async (id): Promise<CallsOutcome> => {
+      waitForCalls: async (id: string): Promise<CallsOutcome> => {
         try {
           const status = await waitForCallsStatus(config, { id, timeout: BATCH_WAIT_MS })
           const transactionHash = status.receipts?.at(-1)?.transactionHash
@@ -140,18 +129,60 @@ export function useApproveAndCall() {
           return { status: 'pending' }
         }
       },
+    }
+  }, [config, publicClient, sendCallsAsync])
+
+  const readAllowance = useCallback((owner: Address, token: Address, spender: Address) => {
+    if (!publicClient) throw new Error('Network client is not ready. Please try again.')
+    return publicClient.readContract({ address: token, abi: erc20Abi, functionName: 'allowance', args: [owner, spender] })
+  }, [publicClient])
+
+  const run = useCallback(async (
+    params: ApproveAndCallParams,
+    opts: { step: StepContext; onMode?: (mode: ApproveAndCallMode) => void; onApproving?: () => void; onApproved?: () => void; isActive?: () => boolean },
+  ): Promise<ApproveAndCallResult> => {
+    if (!publicClient) throw new Error('Network client is not ready. Please try again.')
+
+    const { account, call: { chainId } } = params
+    const encoded = encodeCall(params.call)
+    const action = keccak256(stringToHex(JSON.stringify([
+      account.toLowerCase(), chainId, params.token.toLowerCase(), params.spender.toLowerCase(),
+      params.amount.toString(), encoded.to.toLowerCase(), encoded.data, encoded.value.toString(),
+    ])))
+    const batch = await prepareBatch(account, chainId, action)
+
+    return approveAndCall(params, {
+      readAllowance,
+      ...batch,
+      write: writeAsync,
+      waitForReceipt: hash => waitForStep(publicClient, hash, opts.step),
       onMode: opts.onMode,
       onApproving: opts.onApproving,
       onApproved: opts.onApproved,
       isActive: opts.isActive,
     })
-    return result
-  }, [config, publicClient, sendCallsAsync, writeAsync])
+  }, [publicClient, prepareBatch, readAllowance, writeAsync])
+
+  // `before` + approval (if needed) + action as one atomic wallet batch, or 'unsupported' with nothing
+  // sent when the wallet cannot batch. Shares the pending-batch guard and record with `run`.
+  const runBatch = useCallback(async (
+    params: BatchWithApprovalParams,
+    opts: { onMode?: (mode: ApproveAndCallMode) => void },
+  ): Promise<BatchWithApprovalResult> => {
+    const { account, call: { chainId } } = params
+    const action = keccak256(stringToHex(JSON.stringify([
+      account.toLowerCase(), chainId, params.token.toLowerCase(), params.spender.toLowerCase(), params.amount.toString(),
+      [...params.before, params.call].map(encodeCall).map(c => [c.to.toLowerCase(), c.data, c.value.toString()]),
+    ])))
+    const batch = await prepareBatch(account, chainId, action)
+    return batchWithApproval(params, { readAllowance, ...batch, onMode: opts.onMode })
+  }, [prepareBatch, readAllowance])
 
   const reset = useCallback(() => { resetWrite(); resetCalls() }, [resetWrite, resetCalls])
 
   return {
     approveAndCall: run,
+    batchWithApproval: runBatch,
     writeContractAsync: sponsored.writeContractAsync,
     isPending: sponsored.isPending || sendingCalls,
     reset,

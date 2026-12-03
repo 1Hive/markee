@@ -14,7 +14,12 @@ import { StreamingBoardBeacon } from "../contracts/upgrade/StreamingBoardBeacon.
 ///         and anyone calls executeUpgrade() once UPGRADE_DELAY (2 days) has passed. Every streaming
 ///         board, existing and future, routes through that beacon.
 ///
+///   forge build --force && forge build --sizes | grep StreamingLeaderboard
 ///   forge script script/DeployStreamingImplementation.s.sol --rpc-url base --account <deployer> --broadcast
+///
+/// Build with --force first: foundry.toml compiles this contract with fewer optimizer runs to fit
+/// EIP-170, and Forge's cache does not always rebuild when compiler settings change, so a stale
+/// artifact can be over the size limit (the broadcast then fails with CreateContractSizeLimit).
 ///
 /// Before scheduling: verify the deployed code, that VERSION is the expected one, and that the frontend
 /// release mapping that VERSION (lib/strategy.ts) is already live; an unknown VERSION is refused by the

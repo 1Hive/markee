@@ -338,6 +338,20 @@ export interface OpenStreamParams {
 // they could be liquidated even while being refunded. It must be op 201 straight to the GDA class (a
 // 301 via GDAv1Forwarder would connect SimpleForwarder instead), and it no-ops if already connected.
 export function buildOpenStreamOps(p: OpenStreamParams): Operation[] {
+  return openStreamOps(p, encodeAbiParameters([{ type: 'address' }], [p.markee]), p.pool)
+}
+
+export type CreateAndStreamParams = Omit<OpenStreamParams, 'markee' | 'pool'>
+
+// The open-stream ops for a Markee the backer creates earlier in the same wallet batch, on a board
+// where supportsCreateAndStreamBatch holds: createFlow carries empty userData, which the board resolves
+// to the backer's just-created Markee, and there is no connectPool op, because createMarkee already
+// connected its creator to the new refund pool. Neither address is known before the batch runs.
+export function buildCreateAndStreamOps(p: CreateAndStreamParams): Operation[] {
+  return openStreamOps(p, '0x', null)
+}
+
+function openStreamOps(p: CreateAndStreamParams, userData: Hex, pool: Address | null): Operation[] {
   const ops: Operation[] = []
 
   if (p.wrapValue > 0n) {
@@ -361,7 +375,6 @@ export function buildOpenStreamOps(p: OpenStreamParams): Operation[] {
     functionName: 'createFlow',
     args: [p.ethx, p.board, p.ratePerSec, '0x'],
   })
-  const userData = encodeAbiParameters([{ type: 'address' }], [p.markee])
 
   ops.push({
     operationType: OP_CALL_AGREEMENT,
@@ -369,10 +382,12 @@ export function buildOpenStreamOps(p: OpenStreamParams): Operation[] {
     data: encodeAbiParameters([{ type: 'bytes' }, { type: 'bytes' }], [callData, userData]),
   })
 
+  if (!pool) return ops
+
   const connectData = encodeFunctionData({
     abi: GDA_CONNECT_POOL_ABI,
     functionName: 'connectPool',
-    args: [p.pool, '0x'],
+    args: [pool, '0x'],
   })
 
   ops.push({
@@ -584,3 +599,12 @@ export const SUPERFLUID_POOL_ABI = [
     outputs: [{ name: '', type: 'uint128' }],
   },
 ] as const
+
+// Board versions that back the sender's just-created Markee from an empty-userData stream and connect
+// a creator to its new refund pool, so createMarkee, the deposit approval and the stream can go out as
+// one wallet batch with every argument known in advance.
+const CREATE_AND_STREAM_BATCH_VERSIONS = new Set(['streaming-1.2.0'])
+
+export function supportsCreateAndStreamBatch(version: string | undefined): boolean {
+  return version !== undefined && CREATE_AND_STREAM_BATCH_VERSIONS.has(version)
+}

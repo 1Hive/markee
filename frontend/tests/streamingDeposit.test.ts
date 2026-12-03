@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { decodeFunctionData, parseAbi, type Address } from 'viem'
-import { bufferFor, buildOpenStreamOps, computeAutoDeposit, depositShortfall } from '../lib/superfluid/streaming'
+import { decodeAbiParameters, decodeFunctionData, parseAbi, type Address, type Hex } from 'viem'
+import { bufferFor, buildCreateAndStreamOps, buildOpenStreamOps, computeAutoDeposit, depositShortfall, supportsCreateAndStreamBatch } from '../lib/superfluid/streaming'
 
 const rate = 380_517_503n
 const a = '0x1111111111111111111111111111111111111111' as Address
@@ -48,4 +48,23 @@ test('the open batch skips depositBuffer when the board already holds enough', (
   const hasDeposit = (list: ReturnType<typeof ops>) => list.some(op => { try { return decodeFunctionData({ abi, data: op.data }).functionName === 'depositBuffer' } catch { return false } })
   assert.equal(hasDeposit(ops(bufferFor(rate))), true)
   assert.equal(hasDeposit(ops(0n)), false)
+})
+
+test('the create-and-stream batch tags no Markee and has no connectPool op', () => {
+  const base = { ethx: a, board: a, backer: a, ratePerSec: rate, buffer: bufferFor(rate), cfaAgreement: a, gdaAgreement: a, wrapValue: 1n }
+  const open = buildOpenStreamOps({ ...base, markee: a, pool: a })
+  const create = buildCreateAndStreamOps(base)
+  assert.equal(create.length, open.length - 1, 'only the connectPool op is dropped')
+  const flow = create[create.length - 1]
+  const [, userData] = decodeAbiParameters([{ type: 'bytes' }, { type: 'bytes' }], flow.data as Hex)
+  assert.equal(userData, '0x', 'empty userData selects the backer\'s just-created Markee')
+  const [, openUserData] = decodeAbiParameters([{ type: 'bytes' }, { type: 'bytes' }], open[open.length - 2].data as Hex)
+  assert.notEqual(openUserData, '0x', 'the explicit flow still tags its Markee')
+})
+
+test('only boards that resolve an untagged stream to the new Markee take the one-batch path', () => {
+  assert.equal(supportsCreateAndStreamBatch('streaming-1.2.0'), true)
+  assert.equal(supportsCreateAndStreamBatch('streaming-1.1.0'), false)
+  assert.equal(supportsCreateAndStreamBatch('streaming-1.0.0'), false)
+  assert.equal(supportsCreateAndStreamBatch(undefined), false)
 })

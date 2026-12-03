@@ -17,7 +17,7 @@ import { CANONICAL_CHAIN } from '@/lib/contracts/addresses'
 import { StreamingLeaderboardABI } from '@/lib/contracts/abis'
 import {
   STREAMING_BASE, SUPERFLUID_HOST_ABI, CFA_AGREEMENT_ID, GDA_AGREEMENT_ID,
-  CFA_FORWARDER_ABI, buildOpenStreamOps,
+  CFA_FORWARDER_ABI, buildCreateAndStreamOps, buildOpenStreamOps, supportsCreateAndStreamBatch,
 } from '@/lib/superfluid/streaming'
 import { formatTransactionError, formatReceiptError, logTransactionError } from '@/lib/transactionErrors'
 import { classifyPriorStream, clearCreated, loadCreated, planCreateStep, saveCreated, type CreatedMarkee } from '@/lib/superfluid/createResume'
@@ -64,11 +64,13 @@ export function useCreateStreamFlow(board: Address, isOpen: boolean) {
   const [phase, setPhase] = useState<CreateStreamPhase>('idle')
   // Which path approveAndCall took, so the modal only lists the steps the wallet will ask for.
   const [mode, setMode] = useState<ApproveAndCallMode | null>(null)
+  // True when createMarkee, the deposit approval and the stream went to the wallet as one batch.
+  const [combined, setCombined] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [notice, setNotice] = useState<string | null>(null)
   const [txHash, setTxHash] = useState<Hex | undefined>(undefined)
 
-  const { approveAndCall, writeContractAsync, isPending, reset } = useApproveAndCall()
+  const { approveAndCall, batchWithApproval, writeContractAsync, isPending, reset } = useApproveAndCall()
   const { isLoading: isConfirming, isSuccess, isError: txReverted, error: receiptError } =
     useTrackedReceipt({ marksListings: true, hash: txHash, chainId: CANONICAL_CHAIN.id })
 
@@ -86,7 +88,7 @@ export function useCreateStreamFlow(board: Address, isOpen: boolean) {
 
   useEffect(() => {
     if (!isOpen) {
-      setPhase('idle'); setMode(null); setError(null); setNotice(null); setTxHash(undefined); createdRef.current = null; reset()
+      setPhase('idle'); setMode(null); setCombined(false); setError(null); setNotice(null); setTxHash(undefined); createdRef.current = null; reset()
     }
   }, [isOpen, reset])
 
@@ -106,6 +108,7 @@ export function useCreateStreamFlow(board: Address, isOpen: boolean) {
     setError(null)
     setNotice(null)
     setMode(null)
+    setCombined(false)
     if (!address || !publicClient) return
     if (!message.trim()) { setError('Enter a message.'); return }
     const textError = textLimitError('Message', message, opts.maxLen) ?? textLimitError('Name', name, opts.maxNameLen)
@@ -159,6 +162,70 @@ export function useCreateStreamFlow(board: Address, isOpen: boolean) {
         }
       }
       const stepCtx = { account: address, board, label: 'Your stream', chainId: CANONICAL_CHAIN.id }
+
+      // ── All three in one wallet batch, when the board and the wallet both support it ──
+      // A fresh purchase only: a saved, partly-finished attempt already has its Markee and resumes below.
+      // A wallet that cannot batch atomically sends nothing here and falls through to the steps below.
+      if (!createdRef.current) {
+        const version = await publicClient.readContract({ address: board, abi: StreamingLeaderboardABI, functionName: 'VERSION' })
+          .catch(() => undefined) as string | undefined
+        if (supportsCreateAndStreamBatch(version)) {
+          const [cfaAgreement, gdaAgreement, heldDeposit] = await Promise.all([
+            publicClient.readContract({ address: HOST, abi: SUPERFLUID_HOST_ABI, functionName: 'getAgreementClass', args: [CFA_AGREEMENT_ID] }),
+            publicClient.readContract({ address: HOST, abi: SUPERFLUID_HOST_ABI, functionName: 'getAgreementClass', args: [GDA_AGREEMENT_ID] }),
+            publicClient.readContract({ address: board, abi: StreamingLeaderboardABI, functionName: 'backerDeposit', args: [address] }),
+          ])
+          const depositTopUp = calc.buffer > (heldDeposit as bigint) ? calc.buffer - (heldDeposit as bigint) : 0n
+          if (!mountedRef.current) return
+          const ops = buildCreateAndStreamOps({
+            ethx: ETHX,
+            board,
+            backer: address,
+            ratePerSec: calc.ratePerSec,
+            buffer: depositTopUp,
+            cfaAgreement: cfaAgreement as Address,
+            gdaAgreement: gdaAgreement as Address,
+            wrapValue: calc.value,
+          })
+          const batch = await batchWithApproval(
+            {
+              account: address, token: ETHX, spender: board, amount: depositTopUp,
+              before: [{
+                address: board,
+                abi: StreamingLeaderboardABI,
+                functionName: 'createMarkee',
+                args: [message, ''],
+                chainId: CANONICAL_CHAIN.id,
+              }],
+              call: {
+                address: HOST,
+                abi: SUPERFLUID_HOST_ABI,
+                functionName: 'batchCall',
+                args: [ops],
+                value: calc.value,
+                chainId: CANONICAL_CHAIN.id,
+              },
+            },
+            { onMode: m => { setMode(m); setCombined(true); setPhase('streaming') } },
+          )
+          if (batch.kind === 'proposed') {
+            if (!mountedRef.current) return
+            setPhase('idle')
+            setNotice(BATCH_PROPOSED_NOTICE)
+            return
+          }
+          if (batch.kind === 'submitted') {
+            recordSubmitted(batch.hash, stepCtx)
+            if (!mountedRef.current) return
+            setTxHash(batch.hash)
+            return
+          }
+          if (!mountedRef.current) return
+          setMode(null)
+          setCombined(false)
+        }
+      }
+
       const createStep = planCreateStep(createdRef.current, message)
       if (createdRef.current && createStep === 'update') {
         setPhase('creating')
@@ -273,5 +340,5 @@ export function useCreateStreamFlow(board: Address, isOpen: boolean) {
     }
   }
 
-  return { phase, mode, error, setError, notice, txHash, isPending, isConfirming, isSuccess, activate }
+  return { phase, mode, combined, error, setError, notice, txHash, isPending, isConfirming, isSuccess, activate }
 }
