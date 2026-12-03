@@ -216,7 +216,7 @@ export function useCreateStreamFlow(board: Address, isOpen: boolean) {
             wrapValue: calc.value,
           })
           const createCall: ContractCall = {
-            address: board, abi: StreamingLeaderboardABI, functionName: 'createMarkee', args: [message, ''], chainId: CANONICAL_CHAIN.id,
+            address: board, abi: StreamingLeaderboardABI, functionName: 'createMarkee', args: [message, name], chainId: CANONICAL_CHAIN.id,
           }
           const streamCall: ContractCall = {
             address: HOST, abi: SUPERFLUID_HOST_ABI, functionName: 'batchCall', args: [ops], value: calc.value, chainId: CANONICAL_CHAIN.id,
@@ -243,7 +243,8 @@ export function useCreateStreamFlow(board: Address, isOpen: boolean) {
 
           // Rabby cannot batch for a Safe, but it proposes a Safe transaction that delegatecalls Safe's
           // MultiSend: the same three calls, sent by the Safe, atomically, as one proposal.
-          if (await isSafeViaRabby(address)) {
+          const safeConnector = connector
+          if (safeConnector && await isSafeViaRabby(address)) {
             const allowance = await publicClient.readContract({ address: ETHX, abi: erc20Abi, functionName: 'allowance', args: [address, board] })
             const calls = [
               createCall,
@@ -256,7 +257,7 @@ export function useCreateStreamFlow(board: Address, isOpen: boolean) {
             writeSafeProposal(browserSafeProposalStore, CANONICAL_CHAIN.id, address, board, { at: Date.now(), warned: false })
             let returned: unknown
             try {
-              const provider = await connector!.getProvider() as { request: (args: { method: string; params: unknown[] }) => Promise<unknown> }
+              const provider = await safeConnector.getProvider() as { request: (args: { method: string; params: unknown[] }) => Promise<unknown> }
               returned = await provider.request({ method: 'eth_sendTransaction', params: [safeMultiSendRequest(address, calls)] })
               // A threshold-1 Safe may execute at once and return the real transaction hash: track it
               // like any other purchase. Otherwise it is the Safe's own hash for a queued proposal.
@@ -314,7 +315,7 @@ export function useCreateStreamFlow(board: Address, isOpen: boolean) {
           address: board,
           abi: StreamingLeaderboardABI,
           functionName: 'createMarkee',
-          args: [message, ''],
+          args: [message, name],
           chainId: CANONICAL_CHAIN.id,
         })
         const createReceipt = await waitForStep(publicClient, createHash, stepCtx)

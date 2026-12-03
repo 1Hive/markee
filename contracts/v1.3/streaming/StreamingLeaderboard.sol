@@ -197,6 +197,8 @@ contract StreamingLeaderboard is CFASuperAppBase, IPricingStrategy, IStreamingLe
     uint256 private _reentrancyLock;
 
     // ─── Same-transaction create + stream (streaming-1.2.0, appended storage: keep last) ─────
+    // Storage slot 29 (forge inspect StreamingLeaderboard storageLayout). Every field above keeps its
+    // slot on upgrade; add new fields only below this one, never between it and _reentrancyLock.
     /// @notice The Markee each account most recently made with createMarkee and has not yet streamed to.
     ///         A stream opened with empty userData backs this Markee, so a wallet batch can create a
     ///         Markee and stream to it without knowing its address in advance. Cleared when used.

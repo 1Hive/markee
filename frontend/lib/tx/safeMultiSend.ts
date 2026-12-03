@@ -25,6 +25,9 @@ export function encodeSafeMultiSend(calls: ContractCall[]): Hex {
 
 // The eth_sendTransaction params Rabby turns into one Safe proposal that delegatecalls MultiSend.
 // `operation` is not standard: Rabby reads it for Safe accounts (v0.94.17+, RabbyHub/Rabby#4286).
+// The outer value is 0: a delegatecall cannot carry ETH, so each inner call's value is paid from the
+// Safe's own balance as MultiSend runs. The Safe must therefore hold that ETH when the proposal is
+// executed; if it does not, the whole transaction reverts and nothing is created or sent.
 export function safeMultiSendRequest(safe: Address, calls: ContractCall[]) {
   return {
     from: safe,
