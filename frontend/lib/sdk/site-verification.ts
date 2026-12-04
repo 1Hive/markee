@@ -73,15 +73,15 @@ export async function verifySite(p: Placement, value: unknown, origin: string | 
   // Browsers always send Origin on this cross-origin POST, so the SDK is unaffected. A request without
   // one is a script, and it must not attach a site the board never ran.
   if (!origin || origin !== url.origin) throw new SDKError('SITE_ORIGIN_MISMATCH', 'The site must match the requesting app origin.', 403);
-  return attachSite(board, url, origin, context);
+  return attachSite(board, url, { via: 'sdk', origin, ...context });
 }
 // Markee's own UI calls this from markee.xyz, so there is no site origin to match. The caller must
 // have proven the board admin (Privy session or signature) before calling.
 export async function verifySiteForBoardAdmin(p: Placement, value: unknown) {
   const { board, url } = verifiableSite(p, value);
-  return attachSite(board, url, null, {});
+  return attachSite(board, url, { via: 'board-admin' });
 }
-async function attachSite(p: BoardPlacement, url: URL, origin: string | null, context: SiteRequestContext) {
+async function attachSite(p: BoardPlacement, url: URL, audit: { via: 'sdk' | 'board-admin'; origin?: string } & SiteRequestContext) {
   const { board, legacyBoard } = await boardContext(p.chainId, p.address);
   let html: string;
   try { html = await fetchSiteHtml(url); } catch (e) { if (e instanceof SDKError) throw e; throw new SDKError('SITE_UNREACHABLE', 'Could not read this public site.', 422); }
@@ -92,6 +92,6 @@ async function attachSite(p: BoardPlacement, url: URL, origin: string | null, co
   // The KV client parses a JSON reply itself; the '+' marking a new attachment keeps it a string.
   const added = typeof result === 'string' && result.startsWith('+');
   const verifiedUrls = (added ? JSON.parse((result as string).slice(1)) : typeof result === 'string' ? JSON.parse(result) : result) as string[];
-  if (added) console.info('[sdk:sites/verify] attached', JSON.stringify({ board: board.toLowerCase(), url: url.href, origin, userAgent: context.userAgent?.slice(0, 300) ?? null, country: context.country ?? null }));
+  if (added) console.info('[sdk:sites/verify] attached', JSON.stringify({ board: board.toLowerCase(), url: url.href, via: audit.via, origin: audit.origin ?? null, userAgent: audit.userAgent?.slice(0, 300) ?? null, country: audit.country ?? null }));
   return { verified: true, url: url.href, verifiedUrls };
 }
