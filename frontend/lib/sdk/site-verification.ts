@@ -61,13 +61,27 @@ const MERGE = `local raw=redis.call('GET',KEYS[1]) or (KEYS[2] and redis.call('G
 // Who attached a site, for tracing abuse later. Only new attachments log: the SDK re-registers its
 // site on every page load.
 export interface SiteRequestContext { userAgent?: string | null; country?: string | null }
-export async function verifySite(p: Placement, value: unknown, origin: string | null, context: SiteRequestContext = {}) {
+type BoardPlacement = Extract<Placement, { kind: 'board' }>;
+function verifiableSite(p: Placement, value: unknown): { board: BoardPlacement; url: URL } {
   if (p.kind !== 'board' || p.chainId !== 8453) throw new SDKError('UNSUPPORTED_SITE', 'Website verification currently supports Base boards.');
   const url = siteUrl(value);
   if (sharedContentHost(url.hostname)) throw new SDKError('INVALID_SITE', 'Anyone can publish pages on this host, so it cannot be a verified site.');
+  return { board: p, url };
+}
+export async function verifySite(p: Placement, value: unknown, origin: string | null, context: SiteRequestContext = {}) {
+  const { board, url } = verifiableSite(p, value);
   // Browsers always send Origin on this cross-origin POST, so the SDK is unaffected. A request without
   // one is a script, and it must not attach a site the board never ran.
   if (!origin || origin !== url.origin) throw new SDKError('SITE_ORIGIN_MISMATCH', 'The site must match the requesting app origin.', 403);
+  return attachSite(board, url, origin, context);
+}
+// Markee's own UI calls this from markee.xyz, so there is no site origin to match. The caller must
+// have proven the board admin (Privy session or signature) before calling.
+export async function verifySiteForBoardAdmin(p: Placement, value: unknown) {
+  const { board, url } = verifiableSite(p, value);
+  return attachSite(board, url, null, {});
+}
+async function attachSite(p: BoardPlacement, url: URL, origin: string | null, context: SiteRequestContext) {
   const { board, legacyBoard } = await boardContext(p.chainId, p.address);
   let html: string;
   try { html = await fetchSiteHtml(url); } catch (e) { if (e instanceof SDKError) throw e; throw new SDKError('SITE_UNREACHABLE', 'Could not read this public site.', 422); }
