@@ -61,7 +61,7 @@ import { MarkeeModal, MarkeeSign } from '@markee_team/sdk/react';
 />
 ```
 
-`MarkeeSign` shows the current winner and opens the modal by default. Pass `onOpen` to control a separate modal, or `showAction={false}` for a display-only sign. In plain JavaScript, use `createMarkeeSign(container, { placement })`; it returns `refresh()`, `setTheme()`, and `destroy()`. See the [ConnectKit adapter example](https://github.com/1Hive/markee/tree/main/examples/connectkit) for wallet reuse.
+`MarkeeSign` shows the current winner and opens the modal by default. Pass `onOpen` to control a separate modal, or `showAction={false}` for a display-only sign. In plain JavaScript, use `createMarkeeSign(container, { placement })`; it returns `refresh()`, `setTheme()`, and `destroy()`. The sign refreshes every 60 seconds while the page is visible (`refreshIntervalMs`, minimum 10 seconds); it skips timed refreshes in a hidden tab and catches up once when the tab is shown. Since beta.19 the default is 60 seconds (was 30), matching how long Markee's API shares a board's snapshot. See the [ConnectKit adapter example](https://github.com/1Hive/markee/tree/main/examples/connectkit) for wallet reuse.
 
 ## Match your app's theme
 
@@ -163,3 +163,11 @@ HTML when needed. Treat only confirmed events as verified payments.
 Commit the lockfile, run the app's build and typecheck, and report what was
 verified. Do not sign or send a transaction in automated checks.
 ```
+
+### Create and stream
+
+Upgraded For Rent boards advertise `snapshot.features?.createAndStream === true`. The modal then creates your message and starts its stream together. Existing streams and older boards retain the existing flow.
+
+For a custom UI, prepare `{ kind: 'create-stream', message, name, monthlyAmount }` (monthly amount in wei), then call `client.submit(review)`. Supported atomic wallets combine authorization and purchase in one transaction. Plain EOAs use up to two: one Superfluid transaction for the required CFA permission and ETHx buffer approval, then `createMarkeeAndStream`. Native ETH is wrapped inside that final call.
+
+If verification returns `stage: 'prerequisite'`, only the authorization confirmed. Prepare the same action again to refresh allowances, amounts and expiry before submitting the purchase. The modal handles this automatically and requests a new review. Approval confirmation does not emit the payment `confirmed` event. Keep any pending operation and verify it before preparing again; never resubmit an ambiguous wallet request. Missing feature flags disable this path. Legacy `create` and `stream` actions are unchanged.

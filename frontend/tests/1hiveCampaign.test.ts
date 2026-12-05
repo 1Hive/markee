@@ -13,6 +13,7 @@ import {
   type CampaignListingRow,
   type CampaignTopSpan,
 } from '../lib/campaigns/1hive'
+import { readHistoricalBoardViews, viewsKey } from '../lib/views/boards'
 
 const BOARD = '0xAAAA000000000000000000000000000000000001'
 const OLD = '0xbbbb000000000000000000000000000000000002'
@@ -122,4 +123,28 @@ test('site label prefers the verified site, then the verified repo, then the nam
   assert.equal(siteLabel({ address: BOARD, verifiedUrls: ['example.org/blog'] }), 'example.org/blog')
   assert.equal(siteLabel({ address: BOARD, linkedFiles: [{ verified: false, repoFullName: 'x/y' }, { verified: true, repoFullName: 'acme/repo' }] }), 'github.com/acme/repo')
   assert.equal(siteLabel({ address: BOARD, leaderboardName: 'My Project' }), 'My Project')
+})
+
+test('historical view totals include former winners once and current views use only the current message', async () => {
+  const allTime = new Map([
+    [viewsKey(BOARD), 12], [viewsKey(SEED), 30], [viewsKey(PAID), 48], [viewsKey(OLD), 3],
+  ])
+  const requested: string[][] = []
+  const histories = new Map([
+    [BOARD.toLowerCase(), [...saleSpans, { markee: SEED.toUpperCase(), from: 300, to: 400 }]],
+  ])
+  const totals = await readHistoricalBoardViews([
+    { address: BOARD, topMarkeeAddress: PAID },
+    { address: OLD },
+    { address: '0x10', topMarkeeAddress: '0x11' },
+  ], histories, async keys => {
+    requested.push(keys)
+    return keys.map(key => allTime.get(key) ?? null)
+  })
+
+  assert.deepEqual(totals.get(BOARD.toLowerCase()), { total: 90, currentMessage: 48 })
+  assert.deepEqual(totals.get(OLD), { total: 3, currentMessage: null })
+  assert.deepEqual(totals.get('0x10'), { total: 0, currentMessage: 0 })
+  assert.equal(requested.length, 1)
+  assert.equal(requested[0].filter(key => key === viewsKey(SEED)).length, 1)
 })

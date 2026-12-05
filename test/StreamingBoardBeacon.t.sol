@@ -68,13 +68,14 @@ contract StreamingLeaderboardViaBeaconTest is StreamingLeaderboardTest {
     }
 
     function _pausableSelectors() internal pure returns (bytes4[] memory s) {
-        s = new bytes4[](6);
+        s = new bytes4[](7);
         s[0] = StreamingLeaderboard.createMarkee.selector;
         s[1] = StreamingLeaderboard.depositBuffer.selector;
         s[2] = StreamingLeaderboard.claimTop.selector;
         s[3] = StreamingLeaderboard.settle.selector;
         s[4] = ISuperApp.afterAgreementCreated.selector;
         s[5] = ISuperApp.afterAgreementUpdated.selector;
+        s[6] = StreamingLeaderboard.createMarkeeAndStream.selector;
     }
 
     function _paused(bytes4 selector) internal view returns (bytes memory) {
@@ -255,6 +256,8 @@ contract StreamingLeaderboardViaBeaconTest is StreamingLeaderboardTest {
 
         vm.expectRevert(_paused(StreamingLeaderboard.createMarkee.selector));
         board.createMarkee("x", "y");
+        vm.expectRevert(_paused(StreamingLeaderboard.createMarkeeAndStream.selector));
+        board.createMarkeeAndStream("x", "y", rate);
 
         address late = _backer("late-backer");
         vm.startPrank(late);

@@ -11,18 +11,19 @@ export function recoveryStorage(): Storage | undefined {
   } catch { throw new Error(RECOVERY_STORAGE); }
 }
 
-export type WalletRecovery =
-  | { version: 2; phase: 'submitting'; mode: 'direct' | 'batch'; preparation: PreparedAction; at: number }
-  | { version: 2; phase: 'direct-submitted'; mode: 'direct'; preparation: PreparedAction; hash: `0x${string}`; at: number }
-  | { version: 2; phase: 'receipt-submitted'; mode: 'direct' | 'batch'; preparation: PreparedAction; hash: `0x${string}`; at: number }
-  | { version: 2; phase: 'confirmed'; mode: 'direct' | 'batch'; preparation: PreparedAction; hash: `0x${string}`; at: number }
-  | { version: 2; phase: 'batch-submitted'; mode: 'batch'; preparation: PreparedAction; batchId: string; at: number };
+export type WalletRecovery = (
+  | { version: 2 | 3; phase: 'submitting'; mode: 'direct' | 'batch'; preparation: PreparedAction; at: number }
+  | { version: 2 | 3; phase: 'direct-submitted'; mode: 'direct'; preparation: PreparedAction; hash: `0x${string}`; at: number }
+  | { version: 2 | 3; phase: 'receipt-submitted'; mode: 'direct' | 'batch'; preparation: PreparedAction; hash: `0x${string}`; at: number }
+  | { version: 2 | 3; phase: 'confirmed'; mode: 'direct' | 'batch'; preparation: PreparedAction; hash: `0x${string}`; at: number }
+  | { version: 2 | 3; phase: 'batch-submitted'; mode: 'batch'; preparation: PreparedAction; batchId: string; at: number }) & { /** Signed prerequisite index, absent for the payment. */ step?: number };
 
 function valid(record: unknown): record is WalletRecovery {
   if (!record || typeof record !== 'object') return false;
   const r = record as Record<string, unknown>;
   const preparation = r.preparation as Partial<PreparedAction> | undefined;
-  return r.version === 2 && typeof r.at === 'number' && Number.isFinite(r.at)
+  return (r.step === undefined || r.version === 3 && Number.isInteger(r.step) && Number(r.step) >= 0 && !!preparation?.prerequisites?.[Number(r.step)] && r.mode === 'direct')
+    && (r.version === 2 || r.version === 3) && typeof r.at === 'number' && Number.isFinite(r.at)
     && !!preparation && typeof preparation.id === 'string'
     && typeof preparation.transaction?.from === 'string' && !!preparation.placement
     && (r.phase === 'submitting' && (r.mode === 'direct' || r.mode === 'batch')

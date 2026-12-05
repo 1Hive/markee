@@ -9,7 +9,8 @@
  * resync also restores blocks someone edited by hand. A board whose sync fails for a lasting
  * reason (missing delimiters, revoked GitHub access, missing file) is skipped, before any chain read,
  * until FAILED_RETRY_MS passes or its links change, so a broken link costs one attempt every few
- * hours instead of every run. Temporary failures (GitHub 5xx, conflicts, rate limits) retry on the next run. A
+ * hours instead of every run. A top message still waiting for its moderation verdict is read again after
+ * MODERATION_WAIT_MS rather than every run. Temporary failures (GitHub 5xx, conflicts, rate limits) retry on the next run. A
  * board counts as synced only when every one of its files is; each file's last outcome is saved
  * (github:file-sync:{board}) and shown per embed in the Manage drawer.
  */
@@ -18,8 +19,8 @@ import { NextRequest, NextResponse } from 'next/server'
 import { kv } from '@vercel/kv'
 import { currentBoardsForLegacy, getLinkedFiles } from '@/lib/github/linkedFiles'
 import { mapSettled } from '@/lib/concurrency'
-import { billboardSignature, readBillboardState, syncMarkeeFile } from '@/lib/github/markeeSync'
-import { FAILED_RETRY_MS, boardSyncResult, inBackoff, syncDecision, syncFailedKey, type SyncFileResult, type SyncRecord } from '@/lib/github/syncSchedule'
+import { ModerationUnavailableError, billboardSignature, readBillboardState, syncMarkeeFile } from '@/lib/github/markeeSync'
+import { FAILED_RETRY_MS, MODERATION_WAIT_MS, boardSyncResult, inBackoff, moderationWaitKey, syncDecision, syncFailedKey, type SyncFileResult, type SyncRecord } from '@/lib/github/syncSchedule'
 
 export const dynamic = 'force-dynamic'
 export const maxDuration = 300
@@ -29,7 +30,7 @@ const syncedKey = (board: string) => `github:synced:${board}`
 const LOCK_KEY = 'github:sync:lock'
 const SYNC_CONCURRENCY = 4
 
-type BoardOutcome = 'skipped' | 'synced' | 'unchanged' | 'failed' | 'backoff'
+type BoardOutcome = 'skipped' | 'synced' | 'unchanged' | 'failed' | 'backoff' | 'moderation'
 
 function authorized(req: NextRequest): boolean {
   const secret = process.env.CRON_SECRET
@@ -60,7 +61,9 @@ async function syncBoard(board: string): Promise<BoardOutcome> {
     return 'skipped'
   }
   try {
-    if (inBackoff(await kv.get<SyncRecord>(syncFailedKey(board)))) return 'backoff'
+    const [failure, waiting] = await Promise.all([kv.get<SyncRecord>(syncFailedKey(board)), kv.get(moderationWaitKey(board))])
+    if (inBackoff(failure)) return 'backoff'
+    if (waiting) return 'moderation'
     const [state, previous] = await Promise.all([
       readBillboardState(board as `0x${string}`),
       kv.get<SyncRecord>(syncedKey(board)),
@@ -87,6 +90,11 @@ async function syncBoard(board: string): Promise<BoardOutcome> {
     }
     return 'failed'
   } catch (err) {
+    if (err instanceof ModerationUnavailableError) {
+      console.warn(`[cron/github-sync] ${board} top message has no moderation verdict yet; waiting ${MODERATION_WAIT_MS / 60_000} min before reading it again`)
+      await kv.set(moderationWaitKey(board), Date.now(), { ex: Math.ceil(MODERATION_WAIT_MS / 1000) }).catch(() => {})
+      return 'moderation'
+    }
     console.error(`[cron/github-sync] ${board}`, err)
     return 'failed'
   }
@@ -98,7 +106,7 @@ export async function GET(req: NextRequest) {
   try {
     const boards = await linkedBoards()
     const outcomes = await mapSettled(boards, SYNC_CONCURRENCY, syncBoard)
-    const summary = { boards: 0, synced: 0, unchanged: 0, failed: 0, backoff: 0 }
+    const summary = { boards: 0, synced: 0, unchanged: 0, failed: 0, backoff: 0, moderation: 0 }
     outcomes.forEach((result, i) => {
       if (result.status === 'rejected') console.error(`[cron/github-sync] ${boards[i]}`, result.reason)
       const outcome = result.status === 'fulfilled' ? result.value : 'failed'

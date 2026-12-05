@@ -8,7 +8,7 @@ import { isHex, type Hex } from 'viem';
 import { createHash } from 'node:crypto';
 import { executeAdmin, operationStatus } from '@/lib/sdk/operations';
 import { snapshot, resolvePlacement } from '@/lib/sdk/snapshot';
-import { prepare, verifyTransaction } from '@/lib/sdk/transactions';
+import { prepare, verifyEnvelope, verifyTransaction } from '@/lib/sdk/transactions';
 import { address, object, parseAction, placement, SDKError } from '@/lib/sdk/validation';
 import { readLimitedJsonBody, RequestBodyTooLargeError } from '@/lib/sdk/gardens/body';
 import { cors, rateLimit } from '@/lib/sdk/http';
@@ -25,7 +25,8 @@ import { verifySite } from '@/lib/sdk/site-verification';
 import { SnapshotUnavailable } from '@/lib/sdk/snapshot-cache';
 import { platformActivate } from '@/lib/sdk/platform-activate';
 import { platformAdminStatus } from '@/lib/sdk/platform-admin';
-import { observeSdkClient } from '@/lib/sdk/client-observations';
+import { clientLabel, observeSdkClient } from '@/lib/sdk/client-observations';
+import { rpcLoggingEnabled, snapshotRequestLogLine } from '@/lib/server/rpcLogging';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -58,7 +59,18 @@ async function handle(request: NextRequest, context: { params: Promise<{ path: s
         const account = search.has('account') ? address(search.get('account')) : undefined;
         const offset = search.has('offset') ? Number(search.get('offset')) : undefined;
         if (offset !== undefined && (!Number.isSafeInteger(offset) || offset < 0 || offset > 1_000_000)) throw new SDKError('INVALID_OFFSET', 'Invalid page offset.');
+        const startedAt = Date.now();
         const data = await snapshot(p, account, offset, await severity(p, search.get('policy') ?? undefined, search.get('severity') ?? undefined, search.get('rules') ?? undefined));
+        if (rpcLoggingEnabled()) {
+          try {
+            console.log(snapshotRequestLogLine({
+              placement: `${p.kind}:${p.kind === 'board' ? p.address : p.kind === 'gardens-community' ? p.community : `${p.platformId}:${p.communityId}`}`.toLowerCase(),
+              account: !!account, offset, startedAt, updatedAt: data.freshness?.updatedAt, stale: data.freshness?.stale,
+              origin: request.headers.get('origin'), referer: request.headers.get('referer'),
+              userAgent: request.headers.get('user-agent'), client: search.get('client'),
+            }));
+          } catch { /* Diagnostics must never change the response. */ }
+        }
         await observeSdkClient(data.chainId === 8453 ? data.board : null, search.get('client'), request.headers.get('origin'));
         return cors(NextResponse.json(data), request);
       }
@@ -112,10 +124,21 @@ async function handle(request: NextRequest, context: { params: Promise<{ path: s
         return cors(NextResponse.json(await checkoutRequest(path.slice(9), body)), request);
       }
       if (path === 'sites/verify') return cors(NextResponse.json(await verifySite(placement(body.placement), body.siteUrl, request.headers.get('origin'), { userAgent: request.headers.get('user-agent'), country: request.headers.get('x-vercel-ip-country') })), request);
-      if (path === 'prepare') { const p = placement(body.placement); return cors(NextResponse.json(await prepare(p, address(body.account), parseAction(body.action), await severity(p, body.policy, body.severity, body.rules))), request); }
+      if (path === 'prepare') {
+        const p = placement(body.placement);
+        const prepared = await prepare(p, address(body.account), parseAction(body.action), await severity(p, body.policy, body.severity, body.rules));
+        const marker = search.get('client');
+        if (prepared.transaction.chainId === 8453 && clientLabel(marker) !== 'unattributed') {
+          try {
+            const { board } = verifyEnvelope(prepared.id);
+            await observeSdkClient(board, marker, request.headers.get('origin'));
+          } catch { /* Diagnostics must never block payment preparation. */ }
+        }
+        return cors(NextResponse.json(prepared), request);
+      }
       if (path === 'verify') {
         if (typeof body.id !== 'string') throw new SDKError('INVALID_PREPARATION', 'A preparation ID is required.');
-        return cors(NextResponse.json(await verifyTransaction(body.id, hash(body.hash), body.mode === 'batch' ? 'batch' : 'direct')), request);
+        return cors(NextResponse.json(await verifyTransaction(body.id, hash(body.hash), body.mode === 'batch' ? 'batch' : 'direct', body.step as number | undefined)), request);
       }
       if (path === 'views') {
         const markee = address(body.address);

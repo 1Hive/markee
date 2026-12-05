@@ -22,6 +22,8 @@ import { Leaderboard } from "../contracts/v1.3/Leaderboard.sol";
 
 // Minimal external interfaces for driving Superfluid from test EOAs.
 interface ICFAForwarder {
+    function updateFlowOperatorPermissions(ISuperToken token, address operator, uint8 permissions, int96 allowance) external returns (bool);
+    function getFlowOperatorPermissions(ISuperToken token, address sender, address operator) external view returns (uint8, int96);
     function createFlow(ISuperToken token, address sender, address receiver, int96 flowrate, bytes memory userData)
         external returns (bool);
     function updateFlow(ISuperToken token, address sender, address receiver, int96 flowrate, bytes memory userData)
@@ -33,6 +35,11 @@ interface ICFAForwarder {
 
 interface IGDAForwarder {
     function connectPool(ISuperfluidPool pool, bytes memory userData) external returns (bool);
+    function isMemberConnected(ISuperfluidPool pool, address member) external view returns (bool);
+}
+
+interface IGDAConnectPermission {
+    function setConnectPermission(bool allow) external;
 }
 
 interface IGov {
@@ -2070,6 +2077,260 @@ contract StreamingLeaderboardTest is Test {
             assertEq(IERC20(address(ETHX)).balanceOf(who[i]) - balBefore, deposit, "deposit not refundable");
         }
     }
+
+    // ─── streaming-1.2.0: create + stream in one wallet batch, refund-pool autoconnect ───────────
+
+    address internal constant SL_GDA_AGREEMENT = 0xfE6c87BE05feDB2059d2EC41bA0A09826C9FD7aa;
+
+    function _connected(address markee, address who) internal view returns (bool) {
+        return GDA.isMemberConnected(board.poolOf(markee), who);
+    }
+
+    function _ethxIncludingStreamDeposit(address account) internal view returns (int256) {
+        (int256 available, uint256 deposit, uint256 owed,) = ETHX.realtimeBalanceOfNow(account);
+        return available + int256(deposit) - int256(owed);
+    }
+
+    function test_createMarkeeAndStream_wrapsAllValue_andKeepsCallerAsOwnerAndSender() public {
+        address backer = makeAddr("nativeBacker");
+        int96 r = _rate(0.02 ether);
+        uint256 buffer = uint256(uint96(r)) * BUFFER_PERIOD;
+        uint256 value = 1 ether;
+        vm.deal(backer, value);
+        vm.startPrank(backer);
+        IERC20(address(ETHX)).approve(address(board), buffer);
+        CFA.updateFlowOperatorPermissions(ETHX, address(board), 1, r);
+        address m = board.createMarkeeAndStream{value: value}("mine", "alpha", r);
+        vm.stopPrank();
+
+        assertEq(IMarkee(m).owner(), backer);
+        assertEq(board.backerMarkee(backer), m);
+        assertEq(CFA.getFlowrate(ETHX, backer, address(board)), r);
+        assertEq(board.backerDeposit(backer), buffer);
+        assertEq(_ethxIncludingStreamDeposit(backer), int256(value - buffer));
+        assertEq(backer.balance, 0);
+        assertEq(address(board).balance, 0);
+        assertEq(board.poolOf(m).admin(), address(board));
+        assertTrue(_connected(m, backer));
+        (, int96 remaining) = CFA.getFlowOperatorPermissions(ETHX, backer, address(board));
+        assertEq(remaining, 0, "the exact flow-rate allowance must be consumed");
+        _notJailed();
+    }
+
+    function test_createMarkeeAndStream_zeroValue_reusesExistingETHxAndDeposit() public {
+        address backer = _backer("heldDepositBacker");
+        int96 r = _rate(0.02 ether);
+        uint256 buffer = uint256(uint96(r)) * BUFFER_PERIOD;
+        vm.startPrank(backer);
+        board.depositBuffer(backer, buffer * 2);
+        IERC20(address(ETHX)).approve(address(board), 0);
+        CFA.updateFlowOperatorPermissions(ETHX, address(board), 1, r);
+        int256 before = _ethxIncludingStreamDeposit(backer);
+        address m = board.createMarkeeAndStream("mine", "alpha", r);
+        vm.stopPrank();
+        assertEq(board.backerMarkee(backer), m);
+        assertEq(board.backerDeposit(backer), buffer * 2);
+        assertEq(_ethxIncludingStreamDeposit(backer), before, "must not pull another buffer");
+        _notJailed();
+    }
+
+    function test_createMarkeeAndStream_pullsOnlyDepositShortfall() public {
+        address backer = _backer("partialDepositBacker");
+        int96 r = _rate(0.02 ether);
+        uint256 buffer = uint256(uint96(r)) * BUFFER_PERIOD;
+        vm.startPrank(backer);
+        board.depositBuffer(backer, buffer / 2);
+        IERC20(address(ETHX)).approve(address(board), buffer - buffer / 2);
+        CFA.updateFlowOperatorPermissions(ETHX, address(board), 1, r);
+        int256 before = _ethxIncludingStreamDeposit(backer);
+        board.createMarkeeAndStream("mine", "alpha", r);
+        vm.stopPrank();
+        assertEq(board.backerDeposit(backer), buffer);
+        assertEq(before - _ethxIncludingStreamDeposit(backer), int256(buffer - buffer / 2));
+    }
+
+    function test_createMarkeeAndStream_tokenApprovalAloneCannotOpenStream_andRollsBackAll() public {
+        address backer = makeAddr("noFlowPermission");
+        vm.deal(backer, 1 ether);
+        uint256 count = board.markeeCount();
+        int96 r = _rate(0.02 ether);
+        vm.startPrank(backer);
+        IERC20(address(ETHX)).approve(address(board), type(uint256).max);
+        vm.expectRevert();
+        board.createMarkeeAndStream{value: 1 ether}("mine", "alpha", r);
+        vm.stopPrank();
+        assertEq(board.markeeCount(), count, "failed stream must not leave an orphan Markee");
+        assertEq(backer.balance, 1 ether, "failed stream must refund msg.value");
+        assertEq(IERC20(address(ETHX)).balanceOf(backer), 0);
+        assertEq(board.backerDeposit(backer), 0);
+        _notJailed();
+    }
+
+    function test_createMarkeeAndStream_insufficientOperatorAllowance_rollsBack() public {
+        address backer = _backer("lowFlowAllowance");
+        int96 r = _rate(0.02 ether);
+        vm.startPrank(backer);
+        CFA.updateFlowOperatorPermissions(ETHX, address(board), 1, r - 1);
+        uint256 count = board.markeeCount();
+        vm.expectRevert();
+        board.createMarkeeAndStream("mine", "alpha", r);
+        vm.stopPrank();
+        assertEq(board.markeeCount(), count);
+        assertEq(board.backerDeposit(backer), 0);
+    }
+
+    function test_createMarkeeAndStream_missingTokenApproval_rollsBack() public {
+        address backer = _backer("noTokenApproval");
+        int96 r = _rate(0.02 ether);
+        vm.startPrank(backer);
+        IERC20(address(ETHX)).approve(address(board), 0);
+        CFA.updateFlowOperatorPermissions(ETHX, address(board), 1, r);
+        uint256 count = board.markeeCount();
+        vm.expectRevert();
+        board.createMarkeeAndStream("mine", "alpha", r);
+        vm.stopPrank();
+        assertEq(board.markeeCount(), count);
+    }
+
+    function test_createMarkeeAndStream_cannotSpendAnotherBackersPermissions() public {
+        address victim = _backer("permittedVictim");
+        int96 r = _rate(0.02 ether);
+        vm.prank(victim);
+        CFA.updateFlowOperatorPermissions(ETHX, address(board), 1, r);
+        uint256 balance = IERC20(address(ETHX)).balanceOf(victim);
+        vm.prank(makeAddr("attacker"));
+        vm.expectRevert();
+        board.createMarkeeAndStream("mine", "alpha", r);
+        assertEq(IERC20(address(ETHX)).balanceOf(victim), balance);
+        assertEq(CFA.getFlowrate(ETHX, victim, address(board)), 0);
+    }
+
+    function test_createMarkeeAndStream_existingStream_rollsBackNewMarkee() public {
+        address backer = _backer("existingStream");
+        int96 r = _rate(0.02 ether);
+        vm.startPrank(backer);
+        CFA.updateFlowOperatorPermissions(ETHX, address(board), 1, r * 2);
+        address m = board.createMarkeeAndStream("first", "alpha", r);
+        uint256 count = board.markeeCount();
+        vm.expectRevert();
+        board.createMarkeeAndStream("duplicate", "beta", r);
+        vm.stopPrank();
+        assertEq(board.markeeCount(), count);
+        assertEq(board.backerMarkee(backer), m);
+        assertEq(CFA.getFlowrate(ETHX, backer, address(board)), r);
+    }
+
+    function test_createMarkeeAndStream_nonPositiveRate_reverts() public {
+        vm.expectRevert(StreamingLeaderboard.BelowMinimumRate.selector);
+        board.createMarkeeAndStream("mine", "alpha", 0);
+        vm.expectRevert(StreamingLeaderboard.BelowMinimumRate.selector);
+        board.createMarkeeAndStream("mine", "alpha", -1);
+    }
+
+    function test_emptyUserData_stillRevertsAfterStandaloneCreate() public {
+        address backer = _backer("untaggedBacker");
+        int96 r = _rate(0.02 ether);
+        vm.startPrank(backer);
+        board.createMarkee("mine", "alpha");
+        board.depositBuffer(backer, uint256(uint96(r)) * BUFFER_PERIOD);
+        vm.expectRevert();
+        CFA.createFlow(ETHX, backer, address(board), r, "");
+        vm.stopPrank();
+        assertEq(CFA.getFlowrate(ETHX, backer, address(board)), 0);
+    }
+
+    /// @notice createMarkee connects the creator to the new refund pool, so a creator streaming to its
+    ///         own Markee needs no connectPool op (and no pool address) in its transaction.
+    function test_createMarkee_autoConnectsCreatorToRefundPool() public {
+        address creator = makeAddr("autoConnectCreator");
+        vm.prank(creator);
+        address m = board.createMarkee("mine", "alpha");
+        assertTrue(_connected(m, creator), "creator not auto-connected to the refund pool");
+    }
+
+    /// @notice A creator who opted out of autoconnect can still create; it just is not connected.
+    function test_createMarkee_autoConnect_respectsOptOut() public {
+        address creator = makeAddr("optOutCreator");
+        vm.startPrank(creator);
+        IGDAConnectPermission(SL_GDA_AGREEMENT).setConnectPermission(false);
+        address m = board.createMarkee("mine", "alpha");
+        vm.stopPrank();
+
+        assertTrue(board.isMarkeeOnLeaderboard(m), "createMarkee must still succeed");
+        assertFalse(_connected(m, creator), "opted-out creator must not be connected");
+    }
+
+    /// @notice With every autoconnect slot taken, createMarkee still succeeds unconnected, a stream to
+    ///         it still opens, and the creator can connect itself afterwards.
+    function test_createMarkee_autoConnect_noFreeSlot_stillWorks() public {
+        address backer = _backer("fullSlotsBacker");
+        vm.startPrank(backer);
+        for (uint256 i = 0; i < 4; i++) {
+            board.createMarkee(string.concat("filler", vm.toString(i)), "f");
+        }
+        address m = board.createMarkee("target", "alpha");
+        assertFalse(_connected(m, backer), "no autoconnect slot should be left");
+
+        int96 r = _rate(0.02 ether);
+        board.depositBuffer(backer, uint256(uint96(r)) * BUFFER_PERIOD);
+        CFA.createFlow(ETHX, backer, address(board), r, abi.encode(m));
+        assertEq(board.backerMarkee(backer), m, "stream must open without a free slot");
+
+        GDA.connectPool(board.poolOf(m), "");
+        vm.stopPrank();
+        assertTrue(_connected(m, backer), "creator can still connect itself");
+        _notJailed();
+    }
+
+    /// @notice Backing someone else's Markee does not connect the backer: that flow keeps its explicit
+    ///         connectPool op, since the pool address is known there.
+    function test_streamToOthersMarkee_doesNotAutoConnect() public {
+        address m = _newMarkee("theirs", "alpha");
+        address backer = _backer("otherBacker");
+        int96 r = _rate(0.02 ether);
+        vm.startPrank(backer);
+        board.depositBuffer(backer, uint256(uint96(r)) * BUFFER_PERIOD);
+        CFA.createFlow(ETHX, backer, address(board), r, abi.encode(m));
+        vm.stopPrank();
+        assertFalse(_connected(m, backer), "only creators are auto-connected");
+    }
+
+    /// @notice A wallet batch approves the deposit, grants bounded CFA creation permission, then
+    ///         calls createMarkeeAndStream. No Markee or refund-pool address is needed in advance.
+    function test_smartAccountBatch_createsAndStreamsInOneTransaction() public {
+        BatchAccount account = new BatchAccount();
+        int96 r = _rate(0.05 ether);
+        uint256 buffer = uint256(uint96(r)) * BUFFER_PERIOD;
+        uint256 wrapAmount = 1 ether + buffer;
+        vm.deal(address(account), wrapAmount);
+
+        BatchAccount.Call[] memory calls = _createAndStreamCalls(board, r, buffer, wrapAmount, "batched");
+        account.execute(calls);
+
+        address m = board.backerMarkee(address(account));
+        assertTrue(board.isMarkeeOnLeaderboard(m), "markee not created");
+        assertEq(IMarkee(m).owner(), address(account), "account must own its markee");
+        assertEq(board.aggregateRate(m), uint256(uint96(r)), "stream not opened to the new markee");
+        assertEq(board.backerDeposit(address(account)), buffer, "deposit not credited");
+        assertTrue(_connected(m, address(account)), "account not connected to its refund pool");
+        assertEq(board.topMarkee(), m, "first backed markee should be #1");
+        _notJailed();
+    }
+
+    function _createAndStreamCalls(
+        StreamingLeaderboard bd,
+        int96 r,
+        uint256 buffer,
+        uint256 wrapAmount,
+        string memory message
+    ) internal view returns (BatchAccount.Call[] memory calls) {
+        calls = new BatchAccount.Call[](3);
+        calls[0] = BatchAccount.Call(address(ETHX), 0, abi.encodeCall(IERC20.approve, (address(bd), buffer)));
+        calls[1] = BatchAccount.Call(address(CFA), 0,
+            abi.encodeCall(ICFAForwarder.updateFlowOperatorPermissions, (ETHX, address(bd), 1, r)));
+        calls[2] = BatchAccount.Call(address(bd), wrapAmount,
+            abi.encodeCall(StreamingLeaderboard.createMarkeeAndStream, (message, "", r)));
+    }
 }
 
 /// @dev Repoints a Markee back to a board it was migrated away from (only the current strategy may).
@@ -2141,4 +2402,27 @@ contract BadBacker {
     receive() external payable {
         revert("BadBacker rejects ETH");
     }
+}
+
+/// @dev A minimal smart account: runs its calls in order and reverts them all if one fails, like a
+///      Safe executing an EIP-5792 batch through MultiSendCallOnly.
+contract BatchAccount {
+    struct Call {
+        address to;
+        uint256 value;
+        bytes data;
+    }
+
+    function execute(Call[] calldata calls) external {
+        for (uint256 i = 0; i < calls.length; i++) {
+            (bool ok, bytes memory ret) = calls[i].to.call{value: calls[i].value}(calls[i].data);
+            if (!ok) {
+                assembly {
+                    revert(add(ret, 0x20), mload(ret))
+                }
+            }
+        }
+    }
+
+    receive() external payable {}
 }

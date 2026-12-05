@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { decodeFunctionData, parseAbi, type Address } from 'viem'
-import { bufferFor, buildOpenStreamOps, computeAutoDeposit, depositShortfall } from '../lib/superfluid/streaming'
+import { decodeFunctionData, encodeFunctionData, parseAbi, type Address } from 'viem'
+import { StreamingLeaderboardABI } from '../lib/contracts/abis'
+import { bufferFor, CFA_FLOW_OPERATOR_ABI, createStreamPermissionCall, buildOpenStreamOps, computeAutoDeposit, depositShortfall, supportsCreateAndStreamBatch } from '../lib/superfluid/streaming'
 
 const rate = 380_517_503n
 const a = '0x1111111111111111111111111111111111111111' as Address
@@ -48,4 +49,32 @@ test('the open batch skips depositBuffer when the board already holds enough', (
   const hasDeposit = (list: ReturnType<typeof ops>) => list.some(op => { try { return decodeFunctionData({ abi, data: op.data }).functionName === 'depositBuffer' } catch { return false } })
   assert.equal(hasDeposit(ops(bufferFor(rate))), true)
   assert.equal(hasDeposit(ops(0n)), false)
+})
+
+test('create-and-stream permission is create-only and bounded to the requested rate', () => {
+  const call = createStreamPermissionCall(a, a, rate, 0, 0n, 8453)!
+  assert.equal(call.functionName, 'updateFlowOperatorPermissions')
+  const data = encodeFunctionData({ abi: CFA_FLOW_OPERATOR_ABI, functionName: 'updateFlowOperatorPermissions', args: call.args as [Address, Address, number, bigint] })
+  assert.deepEqual(decodeFunctionData({ abi: CFA_FLOW_OPERATOR_ABI, data }).args, [a, a, 1, rate])
+})
+
+test('sufficient CFA permission is reused and existing rights are preserved', () => {
+  assert.equal(createStreamPermissionCall(a, a, rate, 1, rate, 8453), null)
+  assert.equal(createStreamPermissionCall(a, a, rate, 7, rate * 2n, 8453), null)
+  assert.deepEqual(createStreamPermissionCall(a, a, rate, 2, rate * 2n, 8453)!.args, [a, a, 3, rate * 2n])
+  assert.deepEqual(createStreamPermissionCall(a, a, rate, 1, rate - 1n, 8453)!.args, [a, a, 1, rate])
+})
+
+test('the new entry point carries message, name and rate without a pending Markee', () => {
+  const data = encodeFunctionData({ abi: StreamingLeaderboardABI, functionName: 'createMarkeeAndStream', args: ['a message', 'a name', rate] })
+  const decoded = decodeFunctionData({ abi: StreamingLeaderboardABI, data })
+  assert.equal(decoded.functionName, 'createMarkeeAndStream')
+  assert.deepEqual(decoded.args, ['a message', 'a name', rate])
+})
+
+test('only boards with createMarkeeAndStream use the new purchase path', () => {
+  assert.equal(supportsCreateAndStreamBatch('streaming-1.2.0'), true)
+  assert.equal(supportsCreateAndStreamBatch('streaming-1.1.0'), false)
+  assert.equal(supportsCreateAndStreamBatch('streaming-1.0.0'), false)
+  assert.equal(supportsCreateAndStreamBatch(undefined), false)
 })

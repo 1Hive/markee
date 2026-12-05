@@ -1,7 +1,8 @@
 /**
  * Board KV migration: copies address-keyed KV state from each migrated legacy board and Markee to its
- * successor (see lib/migration/boardKv.ts). Safe to repeat, so it runs every few minutes and picks up
- * boards as their migrations finish.
+ * successor (see lib/migration/boardKv.ts). Safe to repeat. It ran every 5 minutes while the v1.3 to
+ * v1.4 migrations finished (done 2026-11-19); it is no longer scheduled in vercel.json, since the legacy
+ * factories are frozen and no migration can finish now. Call it by hand if a board is found uncopied.
  *
  *   GET /api/cron/board-kv-migration
  *   Authorization: Bearer <CRON_SECRET>

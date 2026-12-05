@@ -1,0 +1,76 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { decodeAbiParameters, decodeFunctionData, parseAbi, zeroAddress } from 'viem';
+import { getEnvPublicClient } from '../lib/sdk/chains';
+import { migrationDeps, clearMigrationMemoryForTests } from '../lib/sdk/migration';
+import { prepare, verifyEnvelope, verifyTransaction } from '../lib/sdk/transactions';
+import { boardABI } from '../lib/sdk/abi';
+import { superfluidHostABI } from '../lib/sdk/gardens/streaming';
+import { parseAction } from '../lib/sdk/validation';
+
+const account = '0x1111111111111111111111111111111111111111' as const;
+const board = '0x2222222222222222222222222222222222222222' as const;
+const host = '0x3333333333333333333333333333333333333333' as const;
+const ethx = '0x46fd5cfB4c12D87acD3a13e92BAa53240C661D93' as const;
+const placement = { kind: 'board', chainId: 8453, address: board } as const;
+const action = { kind: 'create-stream', message: 'Atomic rental', name: 'Test', monthlyAmount: '1000000000000000' } as const;
+
+test('combined creation binds one Superfluid authorization and the purchase, simulates them in order, and preserves existing rights', async t => {
+  const client = getEnvPublicClient(8453);
+  clearMigrationMemoryForTests();
+  t.mock.method(migrationDeps, 'boardSuccessor', async () => null);
+  process.env.MARKEE_SDK_FACTORIES_8453 = host;
+  t.after(() => { delete process.env.MARKEE_SDK_FACTORIES_8453; clearMigrationMemoryForTests(); });
+  let version = 'streaming-1.2.0', permissions = 2, flowAllowance = 0n, allowance = 0n, active = false, simulationFails = false;
+  t.mock.method(client, 'getBlockNumber', async () => 10n);
+  t.mock.method(client, 'getBalance', async () => 10n ** 18n);
+  t.mock.method(client, 'getGasPrice', async () => 1n);
+  t.mock.method(client, 'estimateGas', async () => 300000n);
+  t.mock.method(client, 'readContract', async ({ functionName }: { functionName: string }) => {
+    const reads: Record<string, unknown> = { VERSION: version, factory: host, isFactoryLeaderboard: true, leaderboardName: 'Rental', minimumMonthlyRate: 1n,
+      maxMessageLength: 160n, maxNameLength: 32n, revNetEnabled: false, markeeCount: 0n, getTopMarkees: [[], []], beneficiaryAddress: host, topMarkee: zeroAddress,
+      ETHX: ethx, HOST: host, getAgreementClass: host, getFlow: [0n, active ? 1n : 0n, 0n, 0n], backerDeposit: 0n, backerMarkee: zeroAddress, pendingSettlement: 0n,
+      getNetFlow: 0n, realtimeBalanceOfNow: [10n ** 17n, 0n, 0n, 0n], allowance, getFlowOperatorPermissions: [permissions, flowAllowance], percentToBeneficiary: 6200n };
+    if (!(functionName in reads)) throw Error(`unexpected ${functionName}`);
+    return reads[functionName];
+  });
+  let simulated: { calls: { to: string; data: `0x${string}`; value: bigint }[] } | undefined;
+  t.mock.method(client, 'simulateCalls', async (args: typeof simulated) => {
+    simulated = args;
+    return { results: args!.calls.map(() => ({ status: simulationFails ? 'failure' : 'success', gasUsed: 100000n })) };
+  });
+  assert.deepEqual(parseAction(action), action);
+  const prepared = await prepare(placement, account, action);
+  assert.equal(prepared.prerequisites?.length, 1);
+  assert.equal(simulated?.calls.length, 2);
+  const auth = decodeFunctionData({ abi: superfluidHostABI, data: prepared.prerequisites![0].data });
+  assert.equal(auth.functionName, 'batchCall');
+  if (auth.functionName !== 'batchCall') throw Error('unexpected call');
+  const ops = auth.args![0];
+  assert.deepEqual(ops.map(op => op.operationType), [201, 1]);
+  const [permission] = decodeAbiParameters([{ type: 'bytes' }, { type: 'bytes' }], ops[0].data);
+  const decoded = decodeFunctionData({ abi: parseAbi(['function updateFlowOperatorPermissions(address,address,uint8,int96,bytes) returns (bytes)']), data: permission });
+  assert.equal(decoded.args![2], 3, 'keep UPDATE and add CREATE, never silently revoke rights');
+  const purchase = decodeFunctionData({ abi: boardABI, data: prepared.transaction.data });
+  assert.equal(purchase.functionName, 'createMarkeeAndStream');
+  assert.equal(verifyEnvelope(prepared.id).prerequisites?.[0].data, prepared.prerequisites![0].data);
+  // A prerequisite can never be verified as a purchase, nor can arbitrary step indices select calldata.
+  const hash = `0x${'a'.repeat(64)}` as const;
+  t.mock.method(client, 'getTransaction', async () => ({ from: account, to: host, input: prepared.prerequisites![0].data, value: 0n }));
+  t.mock.method(client, 'getTransactionReceipt', async () => ({ status: 'success', blockNumber: 8n, logs: [] }));
+  assert.equal((await verifyTransaction(prepared.id, hash, 'direct', 0)).stage, 'prerequisite');
+  await assert.rejects(verifyTransaction(prepared.id, hash), { code: 'TRANSACTION_MISMATCH' });
+  for (const step of [-1, 1, 0.5, NaN]) await assert.rejects(verifyTransaction(prepared.id, hash, 'direct', step), { code: 'INVALID_STEP' });
+  await assert.rejects(verifyTransaction(prepared.id, hash, 'batch', 0), { code: 'INVALID_STEP' });
+  simulationFails = true;
+  await assert.rejects(prepare(placement, account, action), { code: 'SIMULATION_FAILED' });
+  simulationFails = false; permissions = 7; flowAllowance = 10n ** 15n; allowance = 10n ** 18n;
+  assert.equal((await prepare(placement, account, action)).prerequisites, undefined);
+  active = true;
+  await assert.rejects(prepare(placement, account, action), { code: 'ACTIVE_STREAM' });
+  active = false; version = 'streaming-1.1.0';
+  await assert.rejects(prepare(placement, account, action), { code: 'UNSUPPORTED_ACTION' });
+  const legacy = await prepare(placement, account, { kind: 'create', message: 'Old create', name: '' });
+  assert.equal(decodeFunctionData({ abi: boardABI, data: legacy.transaction.data }).functionName, 'createMarkee');
+  assert.equal(legacy.transaction.value, '0x0');
+});

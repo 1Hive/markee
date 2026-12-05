@@ -11,7 +11,7 @@ import { useAccount, usePublicClient, useReadContract } from 'wagmi'
 import { useApproveAndCall } from '@/hooks/useApproveAndCall'
 import { useTrackedReceipt } from '@/hooks/useTrackedReceipt'
 import { recordSubmitted } from '@/lib/tx/stepReceipt'
-import { BATCH_PROPOSED_NOTICE } from '@/lib/tx/approveAndCall'
+import { BATCH_PROPOSED_NOTICE, type ApproveAndCallMode } from '@/lib/tx/approveAndCall'
 import { type Address, type Hex } from 'viem'
 import { CANONICAL_CHAIN } from '@/lib/contracts/addresses'
 import { StreamingLeaderboardABI } from '@/lib/contracts/abis'
@@ -34,6 +34,8 @@ export function useMoveStreamFlow(board: Address, markeeAddress: Address | undef
 
   const [approving, setApproving] = useState(false)
   const [submitting, setSubmitting] = useState(false)
+  // Which path approveAndCall took, so the modal only lists the steps the wallet will ask for.
+  const [mode, setMode] = useState<ApproveAndCallMode | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [notice, setNotice] = useState<string | null>(null)
   const [txHash, setTxHash] = useState<Hex | undefined>(undefined)
@@ -67,7 +69,7 @@ export function useMoveStreamFlow(board: Address, markeeAddress: Address | undef
 
   useEffect(() => {
     if (!isOpen) {
-      setError(null); setNotice(null); setApproving(false); setSubmitting(false); setTxHash(undefined); reset()
+      setError(null); setNotice(null); setApproving(false); setSubmitting(false); setMode(null); setTxHash(undefined); reset()
     }
   }, [isOpen, reset])
 
@@ -90,6 +92,7 @@ export function useMoveStreamFlow(board: Address, markeeAddress: Address | undef
 
     try {
       setSubmitting(true)
+      setMode(null)
 
       const held = deposit ?? 0n
       const depositTopUp = calc.buffer > held ? calc.buffer - held : 0n
@@ -127,7 +130,7 @@ export function useMoveStreamFlow(board: Address, markeeAddress: Address | undef
             chainId: CANONICAL_CHAIN.id,
           },
         },
-        { step, onApproving: () => setApproving(true), onApproved: () => setApproving(false), isActive: () => openRef.current },
+        { step, onMode: setMode, onApproving: () => setApproving(true), onApproved: () => setApproving(false), isActive: () => openRef.current },
       )
       if (result.kind === 'aborted') return
       if (result.kind === 'submitted') recordSubmitted(result.hash, step)
@@ -147,5 +150,5 @@ export function useMoveStreamFlow(board: Address, markeeAddress: Address | undef
     }
   }
 
-  return { approving, submitting, isPending, isConfirming, isSuccess, error, setError, notice, txHash, readsReady, deposit, moveStream }
+  return { approving, submitting, mode, isPending, isConfirming, isSuccess, error, setError, notice, txHash, readsReady, deposit, moveStream }
 }

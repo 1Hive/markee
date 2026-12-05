@@ -3,12 +3,14 @@ import {
   encodeFunctionData,
   formatEther,
   keccak256,
+  parseAbi,
   toBytes,
   type Address,
   type Hex,
 } from 'viem'
 
 import { SECONDS_IN_MONTH } from '@/lib/strategy'
+import type { ContractCall } from '@/lib/tx/approveAndCall'
 
 // Mirrors StreamingLeaderboard.sol constants. SECONDS_IN_MONTH lives in lib/strategy (the shared
 // ranking module) and is re-exported here so streaming callers keep their import path.
@@ -338,6 +340,49 @@ export interface OpenStreamParams {
 // they could be liquidated even while being refunded. It must be op 201 straight to the GDA class (a
 // 301 via GDAv1Forwarder would connect SimpleForwarder instead), and it no-ops if already connected.
 export function buildOpenStreamOps(p: OpenStreamParams): Operation[] {
+  return openStreamOps(p, encodeAbiParameters([{ type: 'address' }], [p.markee]), p.pool)
+}
+
+export type CreateAndStreamParams = Omit<OpenStreamParams, 'markee' | 'pool'>
+
+export const CFA_FLOW_OPERATOR_ABI = parseAbi([
+  'function getFlowOperatorPermissions(address token, address sender, address flowOperator) view returns (uint8 permissions, int96 flowrateAllowance)',
+  'function updateFlowOperatorPermissions(address token, address flowOperator, uint8 permissions, int96 flowrateAllowance) returns (bool)',
+])
+
+// ERC20 approval only covers the refundable buffer. The board also needs CFA CREATE permission to
+// open the caller's stream. Preserve existing rights and request only the missing creation allowance.
+export function createStreamPermissionCall(
+  token: Address, board: Address, rate: bigint, permissions: number, allowance: bigint, chainId: number,
+): ContractCall | null {
+  if ((permissions & 1) !== 0 && allowance >= rate) return null
+  return {
+    address: STREAMING_BASE.cfaForwarder, abi: CFA_FLOW_OPERATOR_ABI, functionName: 'updateFlowOperatorPermissions',
+    args: [token, board, permissions | 1, allowance > rate ? allowance : rate], chainId,
+  }
+}
+
+const CFA_OPERATOR_AGREEMENT_ABI = parseAbi(['function updateFlowOperatorPermissions(address token,address flowOperator,uint8 permissions,int96 flowRateAllowance,bytes ctx) returns (bytes)'])
+
+/** Superfluid preserves the sender for both approvals, so a plain EOA authorizes in one transaction. */
+export function buildCreateStreamAuthorizationOps(p: {
+  token: Address; board: Address; cfaAgreement: Address; rate: bigint;
+  permissions: number; flowAllowance: bigint; approvalAmount: bigint;
+}): Operation[] {
+  const ops: Operation[] = []
+  if ((p.permissions & 1) === 0 || p.flowAllowance < p.rate) {
+    const data = encodeFunctionData({
+      abi: CFA_OPERATOR_AGREEMENT_ABI,
+      functionName: 'updateFlowOperatorPermissions',
+      args: [p.token, p.board, p.permissions | 1, p.flowAllowance > p.rate ? p.flowAllowance : p.rate, '0x'],
+    })
+    ops.push({ operationType: OP_CALL_AGREEMENT, target: p.cfaAgreement, data: encodeAbiParameters([{ type: 'bytes' }, { type: 'bytes' }], [data, '0x']) })
+  }
+  if (p.approvalAmount > 0n) ops.push({ operationType: 1, target: p.token, data: encodeAbiParameters([{ type: 'address' }, { type: 'uint256' }], [p.board, p.approvalAmount]) })
+  return ops
+}
+
+function openStreamOps(p: CreateAndStreamParams, userData: Hex, pool: Address | null): Operation[] {
   const ops: Operation[] = []
 
   if (p.wrapValue > 0n) {
@@ -361,7 +406,6 @@ export function buildOpenStreamOps(p: OpenStreamParams): Operation[] {
     functionName: 'createFlow',
     args: [p.ethx, p.board, p.ratePerSec, '0x'],
   })
-  const userData = encodeAbiParameters([{ type: 'address' }], [p.markee])
 
   ops.push({
     operationType: OP_CALL_AGREEMENT,
@@ -369,10 +413,12 @@ export function buildOpenStreamOps(p: OpenStreamParams): Operation[] {
     data: encodeAbiParameters([{ type: 'bytes' }, { type: 'bytes' }], [callData, userData]),
   })
 
+  if (!pool) return ops
+
   const connectData = encodeFunctionData({
     abi: GDA_CONNECT_POOL_ABI,
     functionName: 'connectPool',
-    args: [p.pool, '0x'],
+    args: [pool, '0x'],
   })
 
   ops.push({
@@ -584,3 +630,9 @@ export const SUPERFLUID_POOL_ABI = [
     outputs: [{ name: '', type: 'uint128' }],
   },
 ] as const
+
+// createMarkeeAndStream replaces the create + untagged stream batch before 1.2.0 is deployed.
+const CREATE_AND_STREAM_BATCH_VERSIONS = new Set(['streaming-1.2.0'])
+export function supportsCreateAndStreamBatch(version: string | undefined): boolean {
+  return version !== undefined && CREATE_AND_STREAM_BATCH_VERSIONS.has(version)
+}

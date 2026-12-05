@@ -246,7 +246,7 @@ export class MarkeeModal {
     }, 400);
   }
   private async prepare(action: Action, accepted = false) {
-    if (!accepted && (action.kind === 'create' || action.kind === 'edit-message')) {
+    if (!accepted && (action.kind === 'create' || action.kind === 'create-stream' || action.kind === 'edit-message')) {
       const result = await this.checkMessage(action.message);
       this.checkedMessage = action.message; this.messageCheck = result;
       if (result.enabled && result.state !== 'pass') { this.pendingMessage = { action, card: false }; return; }
@@ -275,12 +275,23 @@ export class MarkeeModal {
       if (result && result.status !== 'pending' && (result.status === 'confirmed' || !('mode' in pending) || pending.mode === 'direct' || pending.phase === 'batch-submitted')) {
         this.pending = undefined; this.result = result; this.error = '';
         await this.reload();
+        if (result.stage === 'prerequisite' && result.status === 'confirmed') {
+          this.result = undefined;
+          await this.prepare(pending.preparation.action, true);
+          this.render(); return;
+        }
         if (this.queuedNameEdit && (this.queuedNameEdit.afterHash === result.hash || this.queuedNameEdit.afterReviewId === pending.preparation.id)) {
           const next = this.queuedNameEdit;
           this.queuedNameEdit = undefined;
           if (result.status === 'confirmed' && this.account?.toLowerCase() === next.account.toLowerCase()) {
             await this.prepare({ kind: 'edit-name', markee: next.markee, name: next.name });
           }
+        }
+        if (result.status === 'confirmed' && pending.preparation.action.kind === 'create-stream'
+          && this.account?.toLowerCase() === pending.preparation.transaction.from.toLowerCase()) {
+          const backed = result.createdMarkee ?? this.snapshot?.wallet?.backedMarkee;
+          const entry = this.snapshot?.entries.find(entry => entry.address.toLowerCase() === backed?.toLowerCase());
+          if (entry) { this.drafts.delete('create'); this.form = { kind: 'stream', entry }; }
         }
         if (result.createdMarkee && this.snapshot?.strategy === 'rent') {
           const entry = this.snapshot.entries.find(entry => entry.address.toLowerCase() === result.createdMarkee!.toLowerCase());
@@ -358,7 +369,7 @@ export class MarkeeModal {
     if (cmd === 'edit-message-warning') { this.pendingMessage = undefined; this.render(); this.root.querySelector<HTMLTextAreaElement>('[name="message"]')?.focus(); return; }
     if (cmd === 'retry-message' && this.pendingMessage) {
       const pending = this.pendingMessage;
-      if (pending.action.kind === 'create' || pending.action.kind === 'edit-message') { const message = pending.action.message; void this.task(async () => { this.messageCheck = await this.checkMessage(message); }); }
+      if (pending.action.kind === 'create' || pending.action.kind === 'create-stream' || pending.action.kind === 'edit-message') { const message = pending.action.message; void this.task(async () => { this.messageCheck = await this.checkMessage(message); }); }
       return;
     }
     if (cmd === 'continue-message' && this.pendingMessage) {
@@ -376,9 +387,9 @@ export class MarkeeModal {
       let action: Action;
       try {
         const amount = parseEth(String(fields.get('amount') || ''));
-        action = this.form?.kind === 'fund' ? { kind: 'fund', markee: this.form.entry.address, amount } : { kind: 'create', message: String(fields.get('message') || ''), name: String(fields.get('name') || ''), amount };
+        action = this.form?.kind === 'fund' ? { kind: 'fund', markee: this.form.entry.address, amount } : this.creationAction(String(fields.get('message') || ''), String(fields.get('name') || ''), String(fields.get('amount') || ''));
       } catch (error) { this.error = (error as Error).message; this.render(); return; }
-      if (action.kind === 'create' && this.approvedMessage !== action.message) {
+      if ((action.kind === 'create' || action.kind === 'create-stream') && this.approvedMessage !== action.message) {
         if (this.checkedMessage !== action.message || !this.messageCheck) {
           const candidate = action;
           void this.task(async () => { this.messageCheck = await this.checkMessage(candidate.message); this.checkedMessage = candidate.message; this.pendingMessage = { action: candidate, card: true }; });
@@ -437,9 +448,14 @@ export class MarkeeModal {
         void this.poll();
       } else if (cmd === 'recover' && this.pending && 'phase' in this.pending) {
         const input = this.root.querySelector<HTMLInputElement>('[name="recovery-hash"]');
+        const action = this.pending.preparation.action;
         const result = await this.client.recoverOperation(this.pending, (input?.value.trim() ?? '') as `0x${string}`);
         this.pending = this.account ? this.client.pendingOperation(this.options.placement, this.account) : undefined;
-        if (result?.status === 'confirmed') { this.result = result; await this.reload(); }
+        if (result?.status === 'confirmed') {
+          this.result = result.stage === 'prerequisite' ? undefined : result;
+          await this.reload();
+          if (result.stage === 'prerequisite') await this.prepare(action, true);
+        }
         else if (result?.status === 'reverted') this.error = 'The wallet batch reverted. Check its activity before trying again.';
         this.render();
       } else if (cmd === 'check') await this.poll();
@@ -477,6 +493,11 @@ export class MarkeeModal {
   private submitWithoutWallet() {
     this.root.querySelector<HTMLButtonElement>('[data-cmd="card"]:not(:disabled), [data-cmd="connect-review"]')?.click();
   }
+  private creationAction(message: string, name: string, amount: string): Action {
+    if (this.snapshot?.strategy === 'rent' && this.snapshot.features?.createAndStream === true && BigInt(this.snapshot.wallet?.flowRate ?? '0') === 0n)
+      return { kind: 'create-stream', message, name, monthlyAmount: parseEth(amount) };
+    return { kind: 'create', message, name, ...(this.snapshot?.strategy === 'sale' ? { amount: parseEth(amount, true) } : {}) };
+  }
   private onSubmit = (event: Event) => {
     event.preventDefault(); if (this.busy) return;
     if (!this.account) { this.submitWithoutWallet(); return; }
@@ -487,7 +508,7 @@ export class MarkeeModal {
     void this.task(async () => {
       if (form.dataset.form === 'create') {
         if (this.snapshot?.strategy === 'rent') parseEth(value('amount'));
-        await this.prepare({ kind: 'create', message: value('message'), name: value('name'), ...(this.snapshot?.strategy === 'sale' ? { amount: parseEth(value('amount'), true) } : {}) });
+        await this.prepare(this.creationAction(value('message'), value('name'), value('amount')));
       }
       else if (form.dataset.form === 'balance') await this.prepare({ kind: this.balanceMode, amount: parseEth(value('amount')) });
       else if (this.form) {
@@ -537,37 +558,37 @@ export class MarkeeModal {
     const editingMessage = action.kind === 'edit-message';
     const editingName = action.kind === 'edit-name';
     const selected = 'markee' in action ? this.snapshot?.entries.find(entry => entry.address.toLowerCase() === action.markee.toLowerCase()) : undefined;
-    const reviewEntry = action.kind === 'create' || action.kind === 'edit-message' ? undefined : this.form ? this.form.entry : selected;
+    const reviewEntry = action.kind === 'create' || action.kind === 'create-stream' || action.kind === 'edit-message' ? undefined : this.form ? this.form.entry : selected;
     // The user's own new text is shown as is; an existing entry goes through entryMessageHtml so a
     // pending moderation check shows the loading bars and a hidden message stays hidden.
-    const messageHtml = action.kind === 'create' || action.kind === 'edit-message' ? `<p class="message">${e(action.message)}</p>`
+    const messageHtml = action.kind === 'create' || action.kind === 'create-stream' || action.kind === 'edit-message' ? `<p class="message">${e(action.message)}</p>`
       : reviewEntry ? this.entryMessageHtml(reviewEntry) : '';
     const value = BigInt(review.transaction.value);
-    const paying = action.kind === 'stream' ? `${exact(action.monthlyAmount)} ETHx/mo`
+    const paying = (action.kind === 'stream' || action.kind === 'create-stream') ? `${exact(action.monthlyAmount)} ETHx/mo`
       : action.kind === 'fund' || action.kind === 'create' && value > 0n ? `${formatEth(value.toString())} ETH` : null;
     const payment = paying !== null;
     const rows = payment ? [
       ['Paying', paying],
-      ...(action.kind === 'stream' && value > 0n ? [['Depositing now', `${formatEth(value.toString())} ETH`]] : []),
+      ...((action.kind === 'stream' || action.kind === 'create-stream') && value > 0n ? [['Depositing now', `${formatEth(value.toString())} ETH`]] : []),
       ['Estimated network fee', `${formatEth(review.review.estimatedGasCost)} ETH`],
-      ["You'll earn", review.review.estimatedTokens !== undefined ? `${formatEth(review.review.estimatedTokens, 4)} ${action.kind === 'stream' ? 'MARKEE/month (estimated)' : 'MARKEE (estimated)'}` : this.snapshot?.revnetEnabled ? action.kind === 'stream' ? 'MARKEE while winning' : 'MARKEE to your wallet' : 'No MARKEE on this board'],
+      ["You'll earn", review.review.estimatedTokens !== undefined ? `${formatEth(review.review.estimatedTokens, 4)} ${(action.kind === 'stream' || action.kind === 'create-stream') ? 'MARKEE/month (estimated)' : 'MARKEE (estimated)'}` : this.snapshot?.revnetEnabled ? (action.kind === 'stream' || action.kind === 'create-stream') ? 'MARKEE while winning' : 'MARKEE to your wallet' : 'No MARKEE on this board'],
     ] : [
       ['Action', review.review.title],
       ['Estimated network fee', `${formatEth(review.review.estimatedGasCost)} ETH`],
     ];
     const context = review.review.lines.filter(line => !/^(Message: |Name: |Native ETH sent: |Network: |Recipient: )/.test(line));
     const summary = rows.map(([label, amount]) => `<div class="review-row"><span>${e(label)}</span><strong>${e(amount)}</strong></div>`).join('');
-    const calloutTitle = action.kind === 'stream' ? 'Your bid streams until you stop it'
+    const calloutTitle = (action.kind === 'stream' || action.kind === 'create-stream') ? 'Your bid streams until you stop it'
       : action.kind === 'fund' ? 'Funding keeps the current message owner'
       : action.kind === 'create' && payment ? 'Your payment gives you this Markee message'
       : 'Review this wallet action';
-    const calloutText = action.kind === 'stream' ? 'Anyone can overtake your message. The refund pool offsets rent while you are not winning; you can stop the stream at any time.' : review.review.reward;
+    const calloutText = (action.kind === 'stream' || action.kind === 'create-stream') ? 'Anyone can overtake your message. The refund pool offsets rent while you are not winning; you can stop the stream at any time.' : review.review.reward;
     const explorer = review.transaction.chainId === 8453 ? 'https://basescan.org' : review.transaction.chainId === 11155111 ? 'https://sepolia.etherscan.io' : null;
     const addressRow = (label: string, address?: string | null) => `<div class="review-row"><span>${e(label)}</span>${address ? explorer ? `<a class="review-address mono" href="${explorer}/address/${e(address)}" target="_blank" rel="noopener noreferrer" title="${e(address)}" aria-label="${e(label)}: ${e(address)} (opens in new tab)">${e(shortAddress(address))}<svg aria-hidden="true" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 3h7v7M21 3 10 14M10 3H3v18h18v-7"/></svg></a>` : `<strong class="mono">${e(shortAddress(address))}</strong>` : '<strong>Unavailable</strong>'}</div>`;
     const routing = review.review.paymentRouting;
-    const splitDescription = action.kind === 'stream' ? 'winning rent' : 'payment';
+    const splitDescription = (action.kind === 'stream' || action.kind === 'create-stream') ? 'winning rent' : 'payment';
     const paymentDetails = payment ? `${routing?.beneficiary ? `${addressRow(`Markee beneficiary${routing.beneficiaryBps === undefined ? '' : ` · ${routing.beneficiaryBps / 100}% of ${splitDescription}`}`, routing.beneficiary)}<p class="meta">Set by this board’s owner to receive its share of payments.</p>` : ''}${routing?.revnetTerminal ? `${addressRow(`RevNet terminal${routing.revnetBps === undefined ? '' : ` · ${routing.revnetBps / 100}% of ${splitDescription}`}`, routing.revnetTerminal)}<p class="meta">This share funds the Markee Cooperative token issuance contract.</p>` : ''}${review.review.streamDetails ? `<div class="review-row"><span>Precise stream rate</span><strong>${e(exact(review.review.streamDetails.effectiveMonthlyWei))} ETHx/mo</strong></div><div class="review-row"><span>Refundable buffer added</span><strong>${e(formatEth(review.review.streamDetails.bufferTopUpWei))} ETHx</strong></div>` : ''}` : '';
-    return `<div class="payment-review">${review.review.moderation?.enabled && review.review.moderation.state !== 'pass' ? `<p class="moderation-warning moderation-warning-inline" role="alert">${e(review.review.moderation.reason || 'Moderation check unavailable')} Your published message may be hidden.</p>` : ''}${messageHtml ? `<section class="review-message" aria-label="${editingMessage ? 'New Message' : 'Markee message'}">${messageHtml}</section>` : ''}${editingName ? `<div class="review-row"><span>New display name</span><strong>${e(action.name || 'None')}</strong></div>` : ''}<section class="review-summary" aria-label="${payment ? 'Payment summary' : 'Action summary'}">${summary}</section>${editingMessage ? '<p class="meta review-note">This update changes the message everyone sees once confirmed.</p>' : editingName ? '<p class="meta review-note">This update changes the display name once confirmed.</p>' : `<section class="review-callout"><strong>${e(calloutTitle)}</strong><p>${e(calloutText)}</p></section>`}${payment && this.snapshot?.strategy === 'rent' ? '<p class="meta review-note">Unspent rent is refunded while your message is not the winner. You can stop streaming at any time. Shortcuts use the loaded ranking; positions can change.</p>' : ''}<details class="review-details"><summary>Transaction details</summary><div class="review-row"><span>Network</span><strong>${e(this.snapshot?.chainId === 8453 ? 'Base' : this.snapshot?.chainId === 11155111 ? 'Sepolia testnet' : String(review.transaction.chainId))}</strong></div>${paymentDetails}${addressRow('Leaderboard contract', this.snapshot?.board)}${editingMessage ? `<div class="review-row"><span>New Message</span><strong>${e(action.message)}</strong></div>` : ''}${editingName ? `<div class="review-row"><span>New display name</span><strong>${e(action.name || 'None')}</strong></div>` : ''}${payment ? `${context.map(line => `<p>${e(line)}</p>`).join('')}` : ''}<p>This review expires in 5 minutes. Your wallet shows the final network fee.</p></details></div>`;
+    return `<div class="payment-review">${review.review.moderation?.enabled && review.review.moderation.state !== 'pass' ? `<p class="moderation-warning moderation-warning-inline" role="alert">${e(review.review.moderation.reason || 'Moderation check unavailable')} Your published message may be hidden.</p>` : ''}${messageHtml ? `<section class="review-message" aria-label="${editingMessage ? 'New Message' : 'Markee message'}">${messageHtml}</section>` : ''}${editingName ? `<div class="review-row"><span>New display name</span><strong>${e(action.name || 'None')}</strong></div>` : ''}<section class="review-summary" aria-label="${payment ? 'Payment summary' : 'Action summary'}">${summary}</section>${editingMessage ? '<p class="meta review-note">This update changes the message everyone sees once confirmed.</p>' : editingName ? '<p class="meta review-note">This update changes the display name once confirmed.</p>' : `<section class="review-callout"><strong>${e(calloutTitle)}</strong><p>${e(calloutText)}</p></section>`}${payment && this.snapshot?.strategy === 'rent' ? '<p class="meta review-note">Unspent rent is refunded while your message is not the winner. You can stop streaming at any time. Shortcuts use the loaded ranking; positions can change.</p>' : ''}${review.prerequisites?.length ? '<p class="meta review-note">Your wallet combines authorization and purchase when supported. Otherwise authorize first, then review again to start your stream.</p>' : ''}<details class="review-details"><summary>Transaction details</summary><div class="review-row"><span>Network</span><strong>${e(this.snapshot?.chainId === 8453 ? 'Base' : this.snapshot?.chainId === 11155111 ? 'Sepolia testnet' : String(review.transaction.chainId))}</strong></div>${paymentDetails}${addressRow('Leaderboard contract', this.snapshot?.board)}${editingMessage ? `<div class="review-row"><span>New Message</span><strong>${e(action.message)}</strong></div>` : ''}${editingName ? `<div class="review-row"><span>New display name</span><strong>${e(action.name || 'None')}</strong></div>` : ''}${payment ? `${context.map(line => `<p>${e(line)}</p>`).join('')}` : ''}<p>This review expires in 5 minutes. Your wallet shows the final network fee.</p></details></div>`;
   }
   private authorizationHtml() {
     const auth = this.authorization!, message = auth.value.typedData.message;

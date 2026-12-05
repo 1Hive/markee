@@ -20,6 +20,7 @@ import { CANONICAL_CHAIN_ID } from '@/lib/contracts/addresses'
 import { StrategyBadge } from '@/components/StrategyBadge'
 import { MarkeeWatermark } from '@/components/board-detail/shared'
 import { LiveDot } from '@/components/ui/LiveDot'
+import { RevenueBreakdown, readRevenueSplit, type RevenueSplit, priceSplit } from '@/components/ui/RevenueBreakdown'
 import { Campaign1HiveBanner } from '@/components/campaigns/Campaign1HiveBanner'
 
 const MONO = "var(--font-jetbrains-mono), 'JetBrains Mono', monospace"
@@ -128,12 +129,13 @@ function useNarrow() {
 }
 
 // ── Stat cell ─────────────────────────────────────────────────────────────────
-function StatCell({ n, label, color, dot }: { n: string; label: string; color: string; dot: string }) {
+function StatCell({ n, label, color, dot, breakdown }: { n: string; label: string; color: string; dot: string; breakdown?: RevenueSplit | null }) {
+  const num = <span className="metric-num" style={{ fontSize: 34, fontWeight: 800, color, letterSpacing: -1, lineHeight: 1, fontVariantNumeric: 'tabular-nums' }}>{n}</span>
   return (
     <div className="metric-cell">
       <span className="metric-head" style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
         <span className="metric-dot" style={{ width: 9, height: 9, borderRadius: 99, background: dot, boxShadow: `0 0 12px ${dot}`, flexShrink: 0 }} />
-        <span className="metric-num" style={{ fontSize: 34, fontWeight: 800, color, letterSpacing: -1, lineHeight: 1, fontVariantNumeric: 'tabular-nums' }}>{n}</span>
+        {breakdown ? <RevenueBreakdown split={breakdown}>{num}</RevenueBreakdown> : num}
       </span>
       <span className="metric-label" style={{ fontSize: 13, color: '#8A8FBF', marginLeft: 17 }}>{label}</span>
     </div>
@@ -153,7 +155,8 @@ function SkeletonStatCell() {
   )
 }
 
-function MetricsRow({ stats, loaded }: { stats: { markees: number; messages: number; usd: number | null; views: number }; loaded: boolean }) {
+
+function MetricsRow({ stats, loaded }: { stats: { markees: number; messages: number; usd: number | null; views: number; revenue: RevenueSplit | null }; loaded: boolean }) {
   const ref = useRef<HTMLDivElement>(null)
   const [started, setStarted] = useState(false)
   useEffect(() => {
@@ -184,7 +187,7 @@ function MetricsRow({ stats, loaded }: { stats: { markees: number; messages: num
         <>
           <StatCell n={f(markees)} label="active Markees" color="#F897FE" dot="#F897FE" />
           <StatCell n={f(messages)} label="messages bought" color="#EDEEFF" dot="#EDEEFF" />
-          <StatCell n={stats.usd === null ? '—' : `$${f(usd)}`} label="total funds raised" color="#1DB227" dot="#1DB227" />
+          <StatCell n={stats.usd === null ? '—' : `$${f(usd)}`} label="total funds raised" color="#1DB227" dot="#1DB227" breakdown={stats.revenue} />
           <StatCell n={f(views)} label="views" color="#7B6AF4" dot="#7B6AF4" />
         </>
       ) : (
@@ -270,7 +273,7 @@ export default function Home() {
   // server-side, so all four metrics appear together (no $0 while the price loads).
   const [listingEthPrice, setListingEthPrice] = useState<number | null>(null)
   const ethPrice = listingEthPrice ?? clientEthPrice
-  const [ecoTotals, setEcoTotals] = useState({ domains: 0, markees: 0, messages: 0, totalEth: 0, serverUsd: null as number | null, views: 0 })
+  const [ecoTotals, setEcoTotals] = useState({ domains: 0, markees: 0, messages: 0, totalEth: 0, serverUsd: null as number | null, views: 0, revenue: null as RevenueSplit | null })
   const [ecoStatsLoaded, setEcoStatsLoaded] = useState(false)
   const [top5Eco, setTop5Eco] = useState<any[]>([])
   const [top5EcoLoading, setTop5EcoLoading] = useState(true)
@@ -304,14 +307,18 @@ export default function Home() {
           totalEth: parseFloat(data.totalPlatformFunds ?? '0'),
           serverUsd: typeof data.totalPlatformFundsUsd === 'number' ? data.totalPlatformFundsUsd : null,
           views: totalViews,
+          revenue: readRevenueSplit(data.revenue),
         })
         setEcoStatsLoaded(true)
       })
       .catch(() => {})
   }, [])
+  // Revenue (Revnet inflow + beneficiary payouts) when the API has it, else the older sign-payment total.
+  const revenue = priceSplit(ecoTotals.revenue, ethPrice)
   const ecoStats = {
     ...ecoTotals,
-    usd: ecoTotals.serverUsd ?? (ethPrice ? Math.round(ecoTotals.totalEth * ethPrice) : null),
+    revenue,
+    usd: revenue ? revenue.totalUsd : ecoTotals.serverUsd ?? (ethPrice ? Math.round(ecoTotals.totalEth * ethPrice) : null),
   }
 
   // Track views for hero reader signs

@@ -413,3 +413,40 @@ test('connecting from Review Payment keeps the form instead of opening the walle
     else assert.equal(form?.entry, own, 'a plain connect opens the wallet\'s own Markee');
   }
 });
+
+test('combined rental creation is gated on the advertised feature and no existing stream', () => {
+  const modal = Object.create(MarkeeModal.prototype);
+  Object.assign(modal, { snapshot: { strategy: 'rent', wallet: { flowRate: '0' } } });
+  assert.equal(modal.creationAction('New', '', '0.001').kind, 'create');
+  modal.snapshot.features = { createAndStream: true };
+  assert.deepEqual(modal.creationAction('New', '', '0.001'), { kind: 'create-stream', message: 'New', name: '', monthlyAmount: '1000000000000000' });
+  modal.snapshot.wallet.flowRate = '1';
+  assert.equal(modal.creationAction('New', '', '0.001').kind, 'create');
+});
+
+test('approval confirmation prepares the combined purchase again without showing purchase success', async () => {
+  const modal = Object.create(MarkeeModal.prototype);
+  const action = { kind: 'create-stream', message: 'Atomic', name: '', monthlyAmount: '1000' };
+  const prepared: unknown[] = [];
+  Object.assign(modal, { pending: { preparation: { action }, hash: '0xabc', step: 0 }, closed: false,
+    client: { verifyOperation: async () => ({ status: 'confirmed', hash: '0xabc', stage: 'prerequisite' }) },
+    reload: async () => {}, prepare: async (value: unknown) => prepared.push(value), render: () => {} });
+  await modal.poll();
+  assert.deepEqual(prepared, [action]);
+  assert.equal(modal.result, undefined);
+  assert.equal(modal.pending, undefined);
+});
+
+test('confirmed combined batches select the backed message even without an attributed creation event', async () => {
+  const modal = Object.create(MarkeeModal.prototype);
+  const entry = { address: '0x2222222222222222222222222222222222222222', message: 'Atomic rental' };
+  Object.assign(modal, {
+    pending: { preparation: { transaction: { from: address }, action: { kind: 'create-stream' } }, hash: '0xabc' },
+    account: address, closed: false, drafts: new Map([['create', { message: 'Atomic rental' }]]),
+    snapshot: { strategy: 'rent', entries: [entry], wallet: { backedMarkee: entry.address } },
+    client: { verifyOperation: async () => ({ status: 'confirmed', hash: '0xabc' }) }, reload: async () => {}, render() {},
+  });
+  await modal.poll();
+  assert.deepEqual(modal.form, { kind: 'stream', entry });
+  assert.equal(modal.drafts.has('create'), false);
+});

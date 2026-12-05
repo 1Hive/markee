@@ -16,6 +16,7 @@ import { usePrivy, useFundWallet } from '@privy-io/react-auth'
 import { useSponsoredWriteContract } from '@/hooks/useSponsoredWriteContract'
 import { useTrackedReceipt } from '@/hooks/useTrackedReceipt'
 import { formatEther, erc20Abi, type Address, type Hex } from 'viem'
+import type { ApproveAndCallMode } from '@/lib/tx/approveAndCall'
 import { Eye, Pencil } from 'lucide-react'
 import { useActiveWallet } from '@/hooks/useActiveWallet'
 import { CANONICAL_CHAIN, CANONICAL_CHAIN_ID } from '@/lib/contracts/addresses'
@@ -37,6 +38,7 @@ import { TxProgress, InfoTip, sanitizeDecimalInput, parseEthInput, retryUntilLoa
 import { useStreamingMarkees, type StreamingMarkee } from '@/lib/contracts/useStreamingMarkees'
 import { ModeratedContent, ModeratedAuthor, FlagButton } from '@/components/moderation'
 import { useCreateStreamFlow, type CreateStreamCalc } from '@/hooks/useCreateStreamFlow'
+import { RefundConnectionNotice } from '@/components/modals/RefundConnectionNotice'
 import { useOpenStreamFlow } from '@/hooks/useOpenStreamFlow'
 import { useMoveStreamFlow } from '@/hooks/useMoveStreamFlow'
 import { useUpdateStreamRateFlow } from '@/hooks/useUpdateStreamRateFlow'
@@ -842,19 +844,31 @@ export function StreamSignModal({ isOpen, onClose, board, initialView, initialTa
 
   const stepLabel = view === 'fund' ? 'FUND MESSAGE' : view === 'manage' ? 'MANAGE YOUR STREAM' : 'CHANGE THE MARKEE SIGN'
 
-  const createSteps = [
+  // "Approve Deposit" is its own step only on the two-transaction path. With an allowance that
+  // already covers the deposit, or a wallet that batches approve + action atomically (Safe, smart
+  // wallets), the wallet asks for a single transaction. On a board that supports it, a batching
+  // wallet also creates the message in that same transaction, leaving one step.
+  const createSteps = createFlow.combined ? [
+    ...(createFlow.permissionStep ? [{ label: 'Authorize Stream & Buffer', done: createFlow.phase !== 'authorizing', active: createFlow.phase === 'authorizing' }] : []),
+    ...(createFlow.mode === 'sequential' ? [{ label: 'Approve Deposit', done: createFlow.phase === 'streaming' || createFlow.isSuccess, active: createFlow.phase === 'approving' }] : []),
+    { label: 'Create Message & Start Stream', done: createFlow.isSuccess, active: createFlow.phase === 'streaming' && !createFlow.isSuccess },
+  ] : [
     { label: 'Create Markee Message', done: createFlow.phase !== 'creating' && createFlow.phase !== 'idle', active: createFlow.phase === 'creating' },
-    { label: 'Approve Deposit', done: createFlow.phase === 'streaming' || createFlow.isSuccess, active: createFlow.phase === 'approving' },
+    ...(createFlow.mode === 'sequential'
+      ? [{ label: 'Approve Deposit', done: createFlow.phase === 'streaming' || createFlow.isSuccess, active: createFlow.phase === 'approving' }]
+      : []),
     { label: calc.value > DISPLAY_DUST_WEI ? 'Deposit ETH & Start Stream' : 'Start Stream', done: createFlow.isSuccess, active: createFlow.phase === 'streaming' },
   ]
 
-  // Same 2-step shape as createSteps' last two steps, just without "Create Markee Message" (the
-  // message already exists) -- openFlow/moveFlow expose approving/submitting flags instead of a
-  // phase enum, so the step boundary is "no longer approving" rather than a named phase.
-  const fundFlowSteps = (flow: { approving: boolean; submitting: boolean; isSuccess: boolean }, actionLabel: string) => [
-    { label: 'Approve Deposit', done: (flow.submitting && !flow.approving) || flow.isSuccess, active: flow.approving },
-    { label: actionLabel, done: flow.isSuccess, active: flow.submitting && !flow.approving && !flow.isSuccess },
-  ]
+  // Same shape as createSteps' last two steps, just without "Create Markee Message" (the message
+  // already exists) -- openFlow/moveFlow expose approving/submitting flags instead of a phase enum,
+  // so the step boundary is "no longer approving" rather than a named phase. A single-transaction
+  // path has nothing to list.
+  const fundFlowSteps = (flow: { approving: boolean; submitting: boolean; isSuccess: boolean; mode: ApproveAndCallMode | null }, actionLabel: string) =>
+    flow.mode !== 'sequential' ? undefined : [
+      { label: 'Approve Deposit', done: (flow.submitting && !flow.approving) || flow.isSuccess, active: flow.approving },
+      { label: actionLabel, done: flow.isSuccess, active: flow.submitting && !flow.approving && !flow.isSuccess },
+    ]
   const fundStreamLabel = (fundTotalValue > DISPLAY_DUST_WEI ? 'Deposit ETH & ' : '') + (backsOther ? 'Move Stream' : 'Start Stream')
   const fundSteps = view === 'fund' ? fundFlowSteps(backsOther ? moveFlow : openFlow, fundStreamLabel) : undefined
   const manageSteps = view === 'manage' ? fundFlowSteps(rateFlow, 'Update Stream') : undefined
@@ -862,6 +876,7 @@ export function StreamSignModal({ isOpen, onClose, board, initialView, initialTa
   const txHeadline = view === 'list'
     ? (createFlow.isSuccess ? 'Success! Your message is live'
       : createFlow.phase === 'creating' ? (createFlow.isPending ? 'Waiting for wallet…' : 'Creating your message…')
+      : createFlow.phase === 'authorizing' ? (createFlow.isPending ? 'Waiting for wallet…' : 'Allowing stream creation…')
       : createFlow.phase === 'approving' ? (createFlow.isPending ? 'Waiting for wallet…' : 'Approving the deposit…')
       : createFlow.isPending ? 'Waiting for wallet…' : 'Starting your stream…')
     : view === 'fund'
@@ -875,6 +890,15 @@ export function StreamSignModal({ isOpen, onClose, board, initialView, initialTa
       : (rateFlow.isSuccess ? 'Success! Your rate is updated'
         : rateFlow.approving ? (rateFlow.isPending ? 'Waiting for wallet…' : 'Approving the deposit…')
         : rateFlow.isPending ? 'Waiting for wallet…' : 'Confirming on Base')
+
+  const activeFlow = view === 'list' ? createFlow : view === 'fund' ? (backsOther ? moveFlow : openFlow) : rateFlow
+  const txDetail = activeIsSuccess ? 'The sign will refresh in a moment.'
+    : !activeFlow.isPending ? 'Usually under 2 seconds on Base.'
+    : view === 'list' && createFlow.phase === 'authorizing' ? 'Allow this board to create your stream at the requested rate.'
+    : view === 'list' && createFlow.phase === 'approving' ? 'Approve the refundable stream deposit.'
+    : view === 'list' && createFlow.combined ? 'One transaction creates your message and starts the stream.'
+    : activeFlow.mode === 'batch' ? 'One transaction approves the deposit and sends this.'
+    : 'Sign the transaction in your wallet.'
 
   return (
     <>
@@ -918,7 +942,7 @@ export function StreamSignModal({ isOpen, onClose, board, initialView, initialTa
           <TxProgress
             isSuccess={activeIsSuccess}
             headline={txHeadline}
-            detail={activeIsSuccess ? 'The sign will refresh in a moment.' : 'Usually under 2 seconds on Base.'}
+            detail={txDetail}
             steps={view === 'list' ? createSteps : view === 'fund' ? fundSteps : manageSteps}
           />
 
@@ -957,6 +981,8 @@ export function StreamSignModal({ isOpen, onClose, board, initialView, initialTa
                 </button>
               )}
 
+              {/* Re-checked after each purchase: the one-transaction path can leave refunds unconnected. */}
+              {!reviewOpen && <RefundConnectionNotice board={boardAddress} isOpen={isOpen} recheckKey={activeIsSuccess} />}
 
               {view === 'list' && (
                 <div style={{ flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column' }}>

@@ -135,7 +135,7 @@ export function isEligibleBoard(
  * means being outbid never takes views away from the sign. A sign's views are the sum of these
  * addresses' all-time counters (views:total:{address}).
  */
-export function viewAddresses(row: CampaignListingRow, spans: CampaignTopSpan[] | undefined): string[] {
+export function viewAddresses(row: Pick<CampaignListingRow, 'address' | 'topMarkeeAddress'>, spans: readonly CampaignTopSpan[] | undefined): string[] {
   return [...new Set([lower(row.address), lower(row.topMarkeeAddress), ...(spans ?? []).map(s => lower(s.markee))].filter(Boolean))]
 }
 

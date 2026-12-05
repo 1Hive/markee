@@ -14,6 +14,7 @@ import {
   InfoTip, ModalField, ModalShell, TxProgress, RatePriceCard,
   PaymentReviewCard, PaymentReviewFooter, FundingNeededNotice, formatFundingNeeded,
 } from '@/components/modals/StreamUI'
+import { RefundConnectionNotice } from '@/components/modals/RefundConnectionNotice'
 import { estimateLeaderboardPurchaseMarkeeTokens } from '@/lib/tokenPhases'
 import { DEFAULT_MAX_MESSAGE_BYTES, DEFAULT_MAX_NAME_BYTES, textLimitError, truncateUtf8, utf8Length } from '@/lib/leaderboard/textBytes'
 import { formatUsd } from '@/lib/utils'
@@ -101,7 +102,7 @@ export function StreamActivateModal({
   const [depositManagerOpen, setDepositManagerOpen] = useState(false)
   const [reviewOpen, setReviewOpen] = useState(false)
 
-  const { phase, error, setError, notice, isPending, isConfirming, isSuccess, activate } = useCreateStreamFlow(board, isOpen)
+  const { phase, mode, combined, permissionStep, error, setError, notice, isPending, isConfirming, isSuccess, activate } = useCreateStreamFlow(board, isOpen)
 
   const { data: balanceData, refetch: refetchBalance } = useBalance({ address: activeAddress as Address | undefined, chainId: CANONICAL_CHAIN.id })
   const { fundWallet } = useFundWallet({ onUserExited: () => refetchBalance() })
@@ -212,9 +213,17 @@ export function StreamActivateModal({
   const txActive = phase !== 'idle'
   const done = phase === 'done' || isSuccess
 
-  const activationSteps = [
+  // On a board that supports it, a batching wallet creates the message and starts the stream in one
+  // transaction, so there is one step to show.
+  const activationSteps = combined ? [
+    ...(permissionStep ? [{ label: 'Authorize Stream & Buffer', done: phase !== 'authorizing', active: phase === 'authorizing' }] : []),
+    ...(mode === 'sequential' ? [{ label: 'Approve Deposit', done: phase === 'streaming' || done, active: phase === 'approving' }] : []),
+    { label: 'Create Message & Start Stream', done, active: phase === 'streaming' && !done },
+  ] : [
     { label: 'Create Markee Message', done: phase !== 'creating' && phase !== 'idle', active: phase === 'creating' },
-    { label: 'Approve Deposit', done: phase === 'streaming' || done, active: phase === 'approving' },
+    // Its own step only on the two-transaction path; a covering allowance or an atomic batch
+    // (Safe, smart wallets) is one wallet prompt.
+    ...(mode === 'sequential' ? [{ label: 'Approve Deposit', done: phase === 'streaming' || done, active: phase === 'approving' }] : []),
     { label: calc.value > DISPLAY_DUST_WEI ? 'Deposit ETH & Start Stream' : 'Start Stream', done: done, active: phase === 'streaming' },
   ]
 
@@ -224,6 +233,8 @@ export function StreamActivateModal({
        'Success! Your message is created')
     : phase === 'creating'
       ? (isPending ? 'Confirm in your wallet' : 'Creating your Markee…')
+      : phase === 'authorizing'
+        ? (isPending ? 'Confirm permission in wallet' : 'Allowing stream creation…')
       : phase === 'approving'
         ? (isPending ? 'Confirm approval in wallet' : 'Approving the deposit…')
         : isPending
@@ -238,10 +249,14 @@ export function StreamActivateModal({
          : 'Your stream is active on the leaderboard.')
     : phase === 'creating'
       ? (isPending ? 'This transaction is free — it registers your message on-chain.' : 'Usually under 2 seconds on Base.')
+      : phase === 'authorizing'
+        ? 'Allow this board to create your stream at the requested rate.'
       : phase === 'approving'
         ? 'A quick approval so the stream can pull the deposit.'
+        : isPending && combined
+          ? 'One transaction creates your message and starts the stream.'
         : isPending
-          ? 'Last step — sign to open your stream.'
+          ? (mode === 'batch' ? 'Last step — one transaction approves the deposit and opens your stream.' : 'Last step — sign to open your stream.')
           : 'Usually under 2 seconds on Base.'
 
   const streamPaymentPending = phase === 'idle' && !isPending && !isConfirming && pendingStreams.length > 0
@@ -306,7 +321,11 @@ export function StreamActivateModal({
     <>
     <ModalShell stepLabel={txActive ? txHeadline.replace(/[🎉✓]/g, '').trim().toUpperCase() : title} onClose={onClose} footer={footer}>
       {txActive ? (
-        <TxProgress isSuccess={done} headline={txHeadline} detail={txDetail} steps={activationSteps} />
+        <>
+          <TxProgress isSuccess={done} headline={txHeadline} detail={txDetail} steps={activationSteps} />
+          {/* After the purchase confirms: refunds may not have connected on the one-transaction path. */}
+          {done && <div style={{ padding: '0 22px' }}><RefundConnectionNotice board={board} isOpen={isOpen} recheckKey={done} /></div>}
+        </>
       ) : !hasActiveWalletConnection ? (
         <div style={{ padding: '48px 22px', textAlign: 'center', flex: 1 }}>
           <p style={{ color: TEXT2, marginBottom: 22, fontSize: 15 }}>Connect your wallet to continue.</p>
