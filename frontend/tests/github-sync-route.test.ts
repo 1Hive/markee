@@ -45,7 +45,8 @@ function fakes(t: TestContext, options: { rpcDown?: boolean } = {}) {
   t.mock.method(globalThis, 'fetch', async (input: unknown, init?: RequestInit) => {
     const url = String(input)
     const body = JSON.parse(String(init?.body))
-    if (url.startsWith('https://rpc.test')) {
+    const origin = new URL(url).origin
+    if (origin === 'https://rpc.test') {
       rpcRequests++
       if (options.rpcDown) return new Response('upstream down', { status: 502 })
       const calls = Array.isArray(body) ? body : [body]
@@ -62,7 +63,7 @@ function fakes(t: TestContext, options: { rpcDown?: boolean } = {}) {
       })
       return Response.json(Array.isArray(body) ? results : results[0])
     }
-    if (new URL(url).origin !== 'https://kv.test') throw new Error(`Unexpected fetch ${url}`)
+    if (origin !== 'https://kv.test') throw new Error(`Unexpected fetch ${url}`)
     const run = ([cmd, ...args]: string[]): unknown => {
       switch (cmd.toUpperCase()) {
         case 'SET': {
