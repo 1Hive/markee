@@ -5,7 +5,7 @@
 //   good for 5 minutes.
 import { NextRequest, NextResponse } from 'next/server';
 import { base } from 'viem/chains';
-import { verifySite } from '@/lib/sdk/site-verification';
+import { verifySiteForBoardAdmin } from '@/lib/sdk/site-verification';
 import { address, object, SDKError } from '@/lib/sdk/validation';
 import { rateLimit } from '@/lib/sdk/http';
 import { readLimitedJsonBody } from '@/lib/sdk/gardens/body';
@@ -23,7 +23,7 @@ export async function POST(req: NextRequest) {
     const url = body.url;
     const denial = await boardAdminDenial(req, board, body, timestamp => siteVerifyMessage(base.id, board, url, timestamp), 'verify sites for it');
     if (denial) return NextResponse.json({ verified: false, error: denial.error, ...(denial.code && { code: denial.code }) }, { status: denial.status });
-    const result = await verifySite({ kind: 'board', chainId: base.id, address: board }, url, null);
+    const result = await verifySiteForBoardAdmin({ kind: 'board', chainId: base.id, address: board }, url);
     return NextResponse.json({ ...result, ...(!result.verified && { error: result.message }) });
   } catch (error) {
     return NextResponse.json({ error: error instanceof SDKError ? error.message : 'Site verification unavailable.' }, { status: error instanceof SDKError ? error.status : 503 });
