@@ -560,14 +560,17 @@ test('stream confirmation keeps the review height across pending and second revi
   assert.match(root.innerHTML, /class="panel stream-payment" style="height:586px"/);
 });
 
-test('Safe recovery presents only the Safe queue link in its body', () => {
+test('Safe recovery keeps the queue link visible and opens hash verification on demand', () => {
   const modal = Object.create(MarkeeModal.prototype);
-  modal.pending = { phase: 'submitting', safeProposal: true };
+  modal.pending = { phase: 'submitting', safeProposal: true, preparation: { id: 'safe-review' } };
   assert.equal(modal.title(), 'Waiting for Safe execution');
   const html = modal.safeExecutionHtml(address);
   assert.match(html, /https:\/\/app\.safe\.global\/transactions\/queue\?safe=base:0x1111111111111111111111111111111111111111/);
   assert.match(html, /Open Safe queue/);
-  assert.doesNotMatch(html, /<h2>|<input|<button|<form/);
+  assert.match(html, /aria-expanded="false"/);
+  assert.doesNotMatch(html, /<h2>|<input|<form/);
+  modal.expandedWalletRecovery = 'safe-review';
+  assert.match(modal.safeExecutionHtml(address, '0x1234'), /name="recovery-hash" value="0x1234"/);
 });
 
 test('manual verification reads the transaction hash before the busy render replaces the input', async () => {

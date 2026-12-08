@@ -395,13 +395,15 @@ export class MarkeeModal {
   private async recoverPending(hash: string) {
     const pending = this.pending;
     if (!pending || !('phase' in pending)) return;
-    const result = await this.client.recoverOperation(pending, hash.trim() as `0x${string}`);
+    const result = await this.client.recoverOperation(pending, hash.trim() as `0x${string}`, false);
     this.pending = this.account ? this.client.pendingOperation(this.options.placement, this.account) : undefined;
     if (result?.status === 'confirmed') {
       if (result.stage === 'prerequisite') await this.continueAfterApproval(pending.preparation, result);
       else { this.result = result; await this.reload(undefined, !pending.safeProposal); }
     } else if (result?.status === 'reverted') {
       this.error = 'The wallet batch reverted. Check its activity before trying again.';
+    } else if (result?.status === 'pending') {
+      this.error = 'This transaction is still waiting for confirmation.';
     }
   }
   private async applyAdmin(op: AdminOperation) {
@@ -921,7 +923,7 @@ export class MarkeeModal {
     const paymentFooter = this.review || this.preparingStream || this.pending?.preparation.action.kind === 'create-stream';
     return `<footer${paymentFooter ? ' class="review-footer"' : alignPaymentActions ? ' class="payment-choice-footer"' : ''}>${paymentFooter ? '' : `<div class="footer-meta"><span>Powered by Markee${appUrl ? ` · ${link(appUrl, 'View in App')}` : ''}</span>${this.account && s?.community && s.board && this.tab !== 'community' && !this.authorization && !this.pending ? btn('tab:community', 'Community accumulated revenue', 'text-button') : ''}</div>`}<div class="footer-actions">${actions}</div></footer>`;
   }
-  private safeExecutionHtml(safe: Address) {
+  private safeExecutionHtml(safe: Address, hash = '') {
     const queueUrl = `https://app.safe.global/transactions/queue?safe=base:${safe}`;
     if (this.restartingSafe && this.pending?.preparation.id === this.restartingSafe) {
       return `<section class="safe-execution">
@@ -931,6 +933,7 @@ export class MarkeeModal {
     }
     return `<section class="safe-execution">
       <div>${link(queueUrl, 'Open Safe queue')}</div>
+      ${this.walletRecoveryForm(hash)}
     </section>`;
   }
   private inlineWalletRecovery() {
@@ -939,10 +942,14 @@ export class MarkeeModal {
       && (pending.phase === 'submitting' || pending.phase === 'receipt-submitted');
   }
   private walletRecoveryHtml(hash: string) {
-    const expanded = !!this.pending && this.expandedWalletRecovery === this.pending.preparation.id;
     return `<section class="note">
       <p class="meta">Check your wallet before trying again.</p>
-      ${btn('wallet-recovery', 'Verify a transaction hash', 'text-button', `aria-expanded="${expanded}"`)}
+      ${this.walletRecoveryForm(hash)}
+    </section>`;
+  }
+  private walletRecoveryForm(hash: string) {
+    const expanded = !!this.pending && this.expandedWalletRecovery === this.pending.preparation.id;
+    return `${btn('wallet-recovery', 'Verify a transaction hash', 'text-button', `aria-expanded="${expanded}"`)}
       ${expanded ? `<form class="safe-execution-form" data-form="wallet-recovery">
         ${this.error ? `<div class="error" role="alert">${e(this.error)}</div>` : ''}
         <label for="wallet-execution-hash">Transaction hash</label>
@@ -950,8 +957,7 @@ export class MarkeeModal {
           <input id="wallet-execution-hash" name="recovery-hash" value="${e(hash)}" placeholder="0x…" autocomplete="off" spellcheck="false" required />
           <button type="submit" class="btn primary">Verify</button>
         </div>
-      </form>` : ''}
-    </section>`;
+      </form>` : ''}`;
   }
   private render() {
     if (this.closed) return;
@@ -964,6 +970,8 @@ export class MarkeeModal {
     const shouldFocus = !document.activeElement || document.activeElement === document.body || document.activeElement === this.host;
     const s = this.snapshot;
     const inlineRecovery = this.inlineWalletRecovery();
+    const safePending = this.pending && 'phase' in this.pending && this.pending.safeProposal ? this.pending : undefined;
+    const recoveryHash = this.root.querySelector<HTMLInputElement>('#wallet-execution-hash')?.value ?? '';
     let body = '';
     if (this.pendingMessage) body = this.messageWarningHtml();
     else if (this.wallets) body = `<h2>Choose your wallet</h2><div class="wallets">${this.wallets.map((w, i) => btn(`wallet:${i}`, e(w.name))).join('')}</div>`;
@@ -971,7 +979,7 @@ export class MarkeeModal {
     else if (this.authorization) body = this.authorizationHtml();
     else if (this.preparingStream) body = '<h2>Streaming approval confirmed</h2><p>Preparing the transaction to create your Markee and start streaming.</p>';
     else if (!s) body = this.error ? btn('refresh', 'Retry', 'primary') : '<div class="loading" role="status" aria-live="polite"><span class="spinner"></span>Loading Markee…</div>';
-    else if (this.pending && 'phase' in this.pending && this.pending.safeProposal) body = this.safeExecutionHtml(this.pending.preparation.transaction.from);
+    else if (safePending) body = this.safeExecutionHtml(safePending.preparation.transaction.from, recoveryHash);
     else if (this.pending && this.pending.step !== undefined) body = `<h2>Waiting for streaming approval</h2><p>After it confirms, return here to review and confirm creation of your Markee and stream.</p>${'hash' in this.pending ? `<p class="meta mono">${e(this.pending.hash)}</p>` : `<input name="recovery-hash" aria-label="Approval transaction hash" placeholder="0x…" />${btn('recover', 'Verify approval', 'primary')}`}`;
     else if (this.pending && !inlineRecovery) body = 'phase' in this.pending && this.pending.phase === 'batch-submitted'
         ? `<h2>Waiting for wallet batch</h2><p>The batch was submitted to your wallet. A Safe may need other signers before it executes.</p><p class="meta mono">${e(this.pending.batchId)}</p><p class="note">Do not send a second payment while this batch is pending.</p>`
@@ -981,18 +989,17 @@ export class MarkeeModal {
     else if (this.tab === 'wallet') body = this.walletHtml();
     else body = `${this.form?.kind === 'edit' ? '' : this.entriesHtml()}${this.formHtml()}${!this.account && this.hostedEligible() ? `<p class="note">${!this.checkoutChecked ? 'Checking Markee checkout availability…' : !this.cardAvailable ? 'Pay in Markee is temporarily unavailable. Please try again later.' : 'Sign in and pay on Markee. Your payment wallet and rewards are managed there.'}</p>` : ''}`;
     if (inlineRecovery && s) {
-      body = this.walletRecoveryHtml(this.root.querySelector<HTMLInputElement>('#wallet-execution-hash')?.value ?? '') + body;
+      body = this.walletRecoveryHtml(recoveryHash) + body;
     }
     const result = this.result ? `<div class="${this.result.status === 'reverted' || this.result.settlement === 'deferred' ? 'error' : 'success'}">${this.result.status === 'reverted' ? 'Transaction reverted. No action was completed.' : this.result.settlement === 'deferred' ? 'The transaction confirmed, but reward settlement was deferred. Your claim remains available.' : `Transaction confirmed.${this.result.tokensReceived && BigInt(this.result.tokensReceived) > 0n ? ` ${formatEth(this.result.tokensReceived, 2)} MARKEE delivered to your wallet.` : ''}`} ${link(this.result.explorerUrl, 'View receipt')}</div>` : '';
     const streamPayment = this.preparingStream || this.review?.action.kind === 'create-stream'
-      || (!inlineRecovery && this.pending?.preparation.action.kind === 'create-stream'
-        && !('phase' in this.pending && this.pending.safeProposal));
+      || (!inlineRecovery && !safePending && this.pending?.preparation.action.kind === 'create-stream');
     // Keep the original review height through confirmation and the next review.
     // Restored payments have no previous review to measure.
     if (!streamPayment) this.streamPanelHeight = undefined;
     else if (!this.review) this.streamPanelHeight ??= 640;
     const streamHeight = this.streamPanelHeight ? ` style="height:${this.streamPanelHeight}px"` : '';
-    this.root.innerHTML = `<style>${styles}</style><div class="overlay"><section class="panel${streamPayment ? ' stream-payment' : ''}"${streamHeight} role="dialog" aria-modal="true" aria-labelledby="markee-title"><header><div class="grow"><h1 id="markee-title">${e(this.title())}</h1></div><button class="close" data-cmd="close" aria-label="Close Markee">×</button></header><main class="content" aria-busy="${this.busy || this.preparingStream || (!s && !this.error)}"><div role="status" aria-live="polite">${this.preparingStream ? '<p class="meta"><span class="spinner"></span>Refreshing payment details…</p>' : this.busy ? `<p class="meta"><span class="spinner"></span>${e(this.busyMessage)}</p>` : ''}${this.error && !(inlineRecovery && s) ? `<div class="error">${e(this.error)}</div>` : ''}${result}</div>${s?.warnings.map(w => `<div class="note">${e(w)}</div>`).join('') || ''}${body}</main>${this.footerHtml()}</section></div>`;
+    this.root.innerHTML = `<style>${styles}</style><div class="overlay"><section class="panel${streamPayment ? ' stream-payment' : ''}"${streamHeight} role="dialog" aria-modal="true" aria-labelledby="markee-title"><header><div class="grow"><h1 id="markee-title">${e(this.title())}</h1></div><button class="close" data-cmd="close" aria-label="Close Markee">×</button></header><main class="content" aria-busy="${this.busy || this.preparingStream || (!s && !this.error)}"><div role="status" aria-live="polite">${this.preparingStream ? '<p class="meta"><span class="spinner"></span>Refreshing payment details…</p>' : this.busy ? `<p class="meta"><span class="spinner"></span>${e(this.busyMessage)}</p>` : ''}${this.error && !((inlineRecovery || safePending) && s) ? `<div class="error">${e(this.error)}</div>` : ''}${result}</div>${s?.warnings.map(w => `<div class="note">${e(w)}</div>`).join('') || ''}${body}</main>${this.footerHtml()}</section></div>`;
     if (streamPayment && this.streamPanelHeight === undefined) {
       this.streamPanelHeight = this.root.querySelector('.panel')?.getBoundingClientRect().height || undefined;
     }

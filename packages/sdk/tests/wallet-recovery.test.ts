@@ -463,6 +463,10 @@ test('a preauthorized Safe sends a direct proposal and can start over during ver
   assert.equal(next.preparation.id, 'new-review');
   assert.equal(sends, 2);
   assert.ok('phase' in next && next.safeProposal);
+  const manual = client.recoverOperation(next, hash, false);
+  finishVerification(Response.json({ status: 'pending', hash }));
+  assert.equal((await manual)?.status, 'pending');
+  assert.deepEqual(client.pendingOperation(preparation.placement, account), next, 'checking an unconfirmed hash leaves the saved proposal unchanged');
   const automatic = client.verifySafeProposal(next);
   finishVerification(Response.json({ result: { status: 'confirmed', hash } }));
   assert.equal((await automatic)?.hash, hash);

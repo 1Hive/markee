@@ -392,11 +392,26 @@ export class MarkeeClient {
   }
 
   /** Attach a hash found in wallet activity to an ambiguous submission, then verify it on Markee's API. */
-  async recoverOperation(operation: WalletRecovery, hash: Hex): Promise<TransactionResult | null> {
+  async recoverOperation(operation: WalletRecovery, hash: Hex, rememberHash = true): Promise<TransactionResult | null> {
     if (!isHash(hash)) throw new MarkeeError('Enter an on-chain transaction hash.', 'INVALID_HASH');
     const found = this.recovery.all().find(({ record }) => record.preparation.id === operation.preparation.id);
     if (!found || found.record.phase !== 'submitting' && found.record.phase !== 'receipt-submitted') throw new MarkeeError('This request already has a wallet identifier. Check that transaction instead.', 'NO_RECOVERY');
     const record: WalletRecovery = { version: operation.preparation.prerequisites?.length ? 3 : 2, phase: 'receipt-submitted', ...(operation.safeProposal ? { safeProposal: true } : {}), ...(operation.step !== undefined ? { step: operation.step } : {}), mode: operation.mode, preparation: operation.preparation, hash, at: Date.now() };
+    if (!rememberHash) {
+      const result = await this.recoveryClient(found.origin).request<TransactionResult>('verify', {
+        id: operation.preparation.id, hash, ...(operation.step !== undefined ? { step: operation.step } : {}), ...(operation.mode === 'batch' ? { mode: 'batch' } : {}),
+      });
+      const stillPending = this.recovery.all().some(({ record }) => record.preparation.id === operation.preparation.id && (record.phase === 'submitting' || record.phase === 'receipt-submitted'));
+      if (!stillPending) return null;
+      if (result.status === 'confirmed') {
+        this.recovery.set({ version: 2, phase: 'confirmed', mode: operation.mode, preparation: operation.preparation, hash: result.hash, at: Date.now() }, found.origin);
+        this.safeSearchBefore.delete(operation.preparation.id);
+        if (result.stage !== 'prerequisite') this.options.onEvent?.({ type: 'confirmed', hash: result.hash });
+      } else if (result.status === 'reverted' && operation.mode === 'direct') {
+        this.recovery.clear(operation.preparation, found.origin);
+      }
+      return result;
+    }
     this.recovery.set(record, found.origin);
     return this.verifyOperation(record);
   }
