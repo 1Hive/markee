@@ -7,7 +7,7 @@ import { useMarkeeWallet } from './wallet';
 import { givethProjectIdentifier, resolveGivethProjectSlug } from './giveth';
 
 const sale = import.meta.env.VITE_SALE_BOARD || '0x80783947c9561EFa9BA484D44BBd5AAa03028242';
-const apiUrl = import.meta.env.VITE_MARKEE_API_URL || undefined;
+const apiUrl = import.meta.env.VITE_MARKEE_API_URL || 'https://staging.markee.xyz/api/sdk/v1';
 const showCommunityDemo = import.meta.env.VITE_SHOW_COMMUNITY_DEMO === 'true' || import.meta.env.VITE_SHOW_LEGACY_COMMUNITY_DEMO === 'true';
 const placementModes = showCommunityDemo ? (['sale', 'rent', 'community'] as const) : (['sale', 'rent'] as const);
 const publishedSite = import.meta.env.VITE_PUBLIC_SITE_URL || 'https://markee-sdk-connectkit-example.vercel.app';
