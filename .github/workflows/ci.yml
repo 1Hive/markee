@@ -118,8 +118,8 @@ jobs:
       # account.spec.ts runs in Fork E2E against this commit's own build (playwright.fork.config.ts).
       # A deployed staging URL would test whatever was last deployed there, not this change.
 
-  # The published SDK package. Source tests only: they don't replace the published-artifact
-  # compatibility matrix AGENTS.md asks for (alpha.22 baseline vs. the changed API).
+  # The published SDK package, from source. Published releases are checked against the changed API
+  # in Fork E2E ("SDK fork tests and published SDK compatibility").
   sdk:
     name: SDK
     runs-on: ubuntu-latest
@@ -251,10 +251,17 @@ jobs:
         if: steps.rpc.outputs.available == 'true' && (github.event_name != 'pull_request' || steps.changes.outputs.app == 'true')
         run: npm run test:e2e:fork
 
+      # Published SDK releases sites may still run (AGENTS.md compatibility policy): the alpha.22
+      # baseline, the versions pinned in examples/, and npm's latest.
+      - name: Download published SDK versions
+        if: ${{ !cancelled() && steps.rpc.outputs.available == 'true' }}
+        run: node ../.github/scripts/fetch-published-sdks.mjs "$RUNNER_TEMP/published-sdk"
+
       # The SDK API and client against real contracts on a Base fork: the one-transaction For Rent
       # purchase from an EOA (two transactions) and from an atomic EIP-5792 batch wallet, sale and rental
-      # lifecycles, and community authorization. Pinned after the streaming-1.2.0 beacon upgrade.
-      - name: SDK fork tests
+      # lifecycles, and community authorization. Pinned after the streaming-1.2.0 beacon upgrade. Each
+      # published version above then buys, resumes and streams through this commit's API.
+      - name: SDK fork tests and published SDK compatibility
         if: ${{ !cancelled() && steps.rpc.outputs.available == 'true' }}
         env:
           SDK_FORK_BLOCK: '67811949'
