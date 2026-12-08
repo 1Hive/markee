@@ -580,7 +580,7 @@ export class MarkeeModal {
     const summary = rows.map(([label, amount]) => `<div class="review-row"><span>${e(label)}</span><strong>${e(amount)}</strong></div>`).join('');
     const calloutTitle = (action.kind === 'stream' || action.kind === 'create-stream') ? 'Your bid streams until you stop it'
       : action.kind === 'fund' ? 'Funding keeps the current message owner'
-      : action.kind === 'create' && payment ? 'Your payment gives you this Markee message'
+      : action.kind === 'create' && payment ? review.review.title
       : 'Review this wallet action';
     const calloutText = (action.kind === 'stream' || action.kind === 'create-stream') ? 'Anyone can overtake your message. The refund pool offsets rent while you are not winning; you can stop the stream at any time.' : review.review.reward;
     const explorer = review.transaction.chainId === 8453 ? 'https://basescan.org' : review.transaction.chainId === 11155111 ? 'https://sepolia.etherscan.io' : null;

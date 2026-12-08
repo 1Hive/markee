@@ -173,6 +173,16 @@ test('payment review follows the compact Gardens summary without hiding transact
   assert.match(modal.footerHtml(), />Confirm payment<\/button>/);
 });
 
+test('new message payment review uses the API title and explanation', () => {
+  const modal = view(address) as { review: unknown; reviewHtml(): string };
+  modal.review = {
+    action: { kind: 'create', message: 'Test', name: '', amount: '2000000000000000' },
+    transaction: { from: address, to: address, chainId: 8453, value: '0x71afd498d0000' },
+    review: { title: 'Create a new Markee message', lines: [], estimatedGasCost: '1', reward: 'The paying wallet owns the new message.' },
+  };
+  assert.match(modal.reviewHtml(), /<strong>Create a new Markee message<\/strong><p>The paying wallet owns the new message\.<\/p>/);
+});
+
 test('rental payment review shows monthly rate and immediate ETH deposit', () => {
   const modal = view(address) as { review: unknown; snapshot: { strategy: string; revnetEnabled: boolean }; reviewHtml(): string };
   modal.snapshot.strategy = 'rent';

@@ -106,7 +106,7 @@ export async function prepare(p: Placement, account: Address, requested: Action,
     const strategy = await read<Address>(c.client, action.markee, messageABI, 'pricingStrategy');
     if (strategy.toLowerCase() !== c.board.toLowerCase()) throw new SDKError('MIGRATED_MARKEE', 'This message has moved to another strategy.', 409);
   }
-  const saleReward = c.revnetEnabled ? 'MARKEE from this payment is delivered by the contract to your connected wallet. The receipt reports the actual amount.' : 'RevNet is disabled on this board; this payment does not issue MARKEE.';
+  const saleReward = c.revnetEnabled ? 'Any MARKEE issued goes to the paying wallet. The transaction receipt shows the final amount.' : 'This board does not issue MARKEE.';
   if (action.kind === 'create-stream') {
     if (c.strategy !== 'rent' || c.version !== 'streaming-1.2.0') throw new SDKError('UNSUPPORTED_ACTION', 'This board does not support atomic creation and streaming.', 422);
     assertTextLength(action.message, c.maxMessageBytes); assertTextLength(action.name, c.maxNameBytes);
@@ -143,9 +143,11 @@ export async function prepare(p: Placement, account: Address, requested: Action,
     value = c.strategy === 'sale' ? wei(action.amount ?? '0', true) : 0n;
     if (c.strategy === 'sale' && value < c.minimum) throw new SDKError('BELOW_MINIMUM', `Minimum payment is ${formatEther(c.minimum)} ETH.`);
     data = encodeFunctionData({ abi: boardABI, functionName: 'createMarkee', args: [action.message, action.name] });
-    title = c.strategy === 'sale' ? 'Create and fund your Markee' : 'Create your rental message';
+    title = c.strategy === 'sale' ? 'Create a new Markee message' : 'Create your rental message';
     lines.push(`Message: ${action.message}`, `Name: ${action.name}`, 'Your connected wallet owns the new message.');
-    reward = c.strategy === 'sale' ? saleReward : 'Creation does not start a stream or issue MARKEE. Select a monthly rate after confirmation.';
+    reward = c.strategy === 'sale'
+      ? `The paying wallet owns the new message. The sign displays it while it leads the leaderboard. ${saleReward}`
+      : 'Creation does not start a stream or issue MARKEE. Select a monthly rate after confirmation.';
   } else if (action.kind === 'fund') {
     if (c.strategy !== 'sale') throw new SDKError('WRONG_STRATEGY', 'Use a stream to back a rental message.');
     value = wei(action.amount);
