@@ -1406,7 +1406,7 @@ export function StreamSignModal({ isOpen, onClose, board, initialView, initialTa
                         disabled={cancelBusy || busy}
                         style={{ background: 'transparent', color: '#FF8E8E', border: '1px solid rgba(255,142,142,0.4)', borderRadius: 7, padding: '6px 12px', fontFamily: MONO, fontWeight: 700, fontSize: 11.5, cursor: 'pointer', opacity: cancelBusy || busy ? 0.5 : 1 }}
                       >
-                        {cancelBusy ? 'Cancelling…' : manageStatus === 'active' ? 'Cancel Stream' : 'Cancel Bid'}
+                        {manageStatus === 'active' ? (cancelBusy ? 'Stopping…' : 'Stop stream') : (cancelBusy ? 'Cancelling…' : 'Cancel Bid')}
                       </button>
                     ))
                   : <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
