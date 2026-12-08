@@ -47,6 +47,10 @@ function samePlatformPlacement(a: Placement | undefined, b: Placement): boolean 
   return a.platformId === b.platformId && a.chainId === b.chainId && id(a) === id(b);
 }
 
+// Rabby Safe proposals with approvals go through Safe MultiSend as a delegatecall. Rabby's preview
+// simulates that batch as a plain call, which MultiSend rejects by design, so it reports a failure.
+const RABBY_MULTISEND_PREVIEW_NOTE = 'Rabby\'s preview may say "Simulation failed: MultiSend should only be called via delegatecall". That is expected: Rabby previews this batch as a plain call, and your Safe runs it as a delegatecall, as Safe batches always do. You can sign it.';
+
 export class MarkeeModal {
   private host: HTMLDivElement;
   private root: ShadowRoot;
@@ -645,6 +649,7 @@ export class MarkeeModal {
           <li>Confirm the proposal in your wallet.</li>
           <li>Sign and execute it in Safe to create your Markee and start streaming.</li>
         </ol>
+        ${review.prerequisites?.length ? `<p>${e(RABBY_MULTISEND_PREVIEW_NOTE)}</p>` : ''}
         ${review.prerequisites?.length ? `<p>${link('https://help.safe.global/articles/6643739210-how-to-connect-a-safe-to-a-dapp-using-walletconnect', 'Pair with Safe Wallet')} to review the approvals and stream together.</p>` : ''}
       </section>` };
     }
