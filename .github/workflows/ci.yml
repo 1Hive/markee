@@ -115,19 +115,8 @@ jobs:
           npm run test:numbers
           npm run test:beneficiary
 
-      - name: Check e2e target
-        id: e2e
-        run: echo "url=${{ secrets.STAGING_URL }}" >> "$GITHUB_OUTPUT"
-
-      - name: Install Playwright browsers
-        if: steps.e2e.outputs.url != ''
-        run: npx playwright install chromium --with-deps
-
-      - name: E2E tests
-        if: steps.e2e.outputs.url != ''
-        run: npm run test:e2e
-        env:
-          BASE_URL: ${{ secrets.STAGING_URL }}
+      # account.spec.ts runs in Fork E2E against this commit's own build (playwright.fork.config.ts).
+      # A deployed staging URL would test whatever was last deployed there, not this change.
 
   # The published SDK package. Source tests only: they don't replace the published-artifact
   # compatibility matrix AGENTS.md asks for (alpha.22 baseline vs. the changed API).

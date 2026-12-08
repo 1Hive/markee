@@ -4,7 +4,7 @@ name: Contracts
 # limit. The revenue suite has its own workflow (revenue-contracts.yml).
 on:
   pull_request:
-    branches: [main]
+    branches: [main, dev]
     paths:
       - 'contracts/**'
       - 'test/**'
