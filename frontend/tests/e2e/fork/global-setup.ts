@@ -89,8 +89,9 @@ export async function deployBoardBeacons() {
 // after its delay. Writing storage avoids warping time, which the other specs depend on. Storage slots
 // are from `forge inspect StreamingBoardBeacon storageLayout`: implementation 0, isPausable 10.
 export async function installStreamingUpgrade() {
-  const { beacon, implementation, code, pausable } = JSON.parse(readFileSync(STREAMING_UPGRADE, 'utf8')) as {
+  const { beacon, implementation, code, pausable, factory } = JSON.parse(readFileSync(STREAMING_UPGRADE, 'utf8')) as {
     beacon: string; implementation: string; code: string; pausable: string[]
+    factory: { address: string; admin: string; leaderboardImplementation: string; markeeImplementation: string }
   }
   await rpc('anvil_setCode', [implementation, code])
   await rpc('anvil_setStorageAt', [beacon, pad('0x0'), pad(implementation as `0x${string}`)])
@@ -100,6 +101,22 @@ export async function installStreamingUpgrade() {
   }
   const routed = await rpc<string>('eth_call', [{ to: beacon, data: encodeFunctionData({ abi: parseAbi(['function implementation() view returns (address)']), functionName: 'implementation' }) }, 'latest'])
   if (`0x${routed.slice(-40)}`.toLowerCase() !== implementation.toLowerCase()) throw new Error('Streaming beacon upgrade did not take on the fork')
+
+  // New boards from the streaming factory clone the beacon forwarder, as the Coop set in production
+  // after the deployment (setImplementations); without it they clone the legacy v1.3 implementation.
+  await rpc('anvil_impersonateAccount', [factory.admin])
+  await rpc('anvil_setBalance', [factory.admin, `0x${parseEther('1').toString(16)}`])
+  const hash = await rpc<string>('eth_sendTransaction', [{ from: factory.admin, to: factory.address, gas: '0x7a120', data: encodeFunctionData({
+    abi: parseAbi(['function setImplementations(address,address)']), functionName: 'setImplementations',
+    args: [factory.leaderboardImplementation as `0x${string}`, factory.markeeImplementation as `0x${string}`],
+  }) }])
+  await rpc('anvil_stopImpersonatingAccount', [factory.admin])
+  let receipt: { status: string } | null = null
+  for (let attempt = 0; !receipt && attempt < 60; attempt++) {
+    receipt = await rpc('eth_getTransactionReceipt', [hash])
+    if (!receipt) await new Promise(resolve => setTimeout(resolve, 500))
+  }
+  if (receipt?.status !== '0x1') throw new Error('Pointing the streaming factory at the beacon failed on the fork')
 }
 
 // The first request to each route compiles it (next dev) and makes Anvil fetch the factories' log
