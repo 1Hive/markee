@@ -44,6 +44,11 @@ jobs:
       - name: Typecheck
         run: npm run typecheck
 
+      # Errors fail the job; warnings (unused code, `any`, unescaped quotes, <img>) are reported only.
+      # Vercel's preview build is the build check: no `next build` here.
+      - name: Lint
+        run: npm run lint
+
       - name: Embed prompt matches the reference modals
         run: npm run test:embed-prompt
 
@@ -111,25 +116,15 @@ jobs:
       - name: Amounts, numbers and beneficiaries
         run: |
           npm run test:eth-amount
+          npm run test:amount-input
           npm run test:numbers
           npm run test:beneficiary
 
-      - name: Check e2e target
-        id: e2e
-        run: echo "url=${{ secrets.STAGING_URL }}" >> "$GITHUB_OUTPUT"
+      # account.spec.ts runs in Fork E2E against this commit's own build (playwright.fork.config.ts).
+      # A deployed staging URL would test whatever was last deployed there, not this change.
 
-      - name: Install Playwright browsers
-        if: steps.e2e.outputs.url != ''
-        run: npx playwright install chromium --with-deps
-
-      - name: E2E tests
-        if: steps.e2e.outputs.url != ''
-        run: npm run test:e2e
-        env:
-          BASE_URL: ${{ secrets.STAGING_URL }}
-
-  # The published SDK package. Source tests only: they don't replace the published-artifact
-  # compatibility matrix AGENTS.md asks for (alpha.22 baseline vs. the changed API).
+  # The published SDK package, from source. Published releases are checked against the changed API
+  # in Fork E2E ("SDK fork tests and published SDK compatibility").
   sdk:
     name: SDK
     runs-on: ubuntu-latest
@@ -184,8 +179,9 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
-      # Every run spends calls on the E2E Alchemy project, so PRs that don't touch the app (SDK
-      # package, docs, examples, contracts) skip it. Pushes to main always run.
+      # Every run spends calls on the E2E Alchemy project, so PRs that touch neither the app nor the
+      # SDK package (docs, examples, contracts) skip it, and SDK-only PRs run just the SDK fork tests.
+      # Pushes to main always run everything.
       - name: Check changed paths
         id: changes
         if: github.event_name == 'pull_request'
@@ -195,13 +191,15 @@ jobs:
             app:
               - 'frontend/**'
               - '.github/workflows/ci.yml'
+            sdk:
+              - 'packages/sdk/**'
 
       # Secrets aren't passed to pull requests from forks; skip rather than fail there.
       - name: Check fork RPC
         id: rpc
         run: |
-          if [ "${{ github.event_name }}" = "pull_request" ] && [ "${{ steps.changes.outputs.app }}" != "true" ]; then
-            echo "::notice::No frontend changes; skipping fork E2E."
+          if [ "${{ github.event_name }}" = "pull_request" ] && [ "${{ steps.changes.outputs.app }}" != "true" ] && [ "${{ steps.changes.outputs.sdk }}" != "true" ]; then
+            echo "::notice::No frontend or SDK changes; skipping fork E2E."
           elif [ -n "$E2E_FORK_RPC_URL" ]; then
             chain=$(curl -s -X POST -H 'Content-Type: application/json' \
               --data '{"jsonrpc":"2.0","id":1,"method":"eth_chainId","params":[]}' "$E2E_FORK_RPC_URL" \
@@ -246,7 +244,7 @@ jobs:
           restore-keys: anvil-v1.5.0-v3-base-${{ env.E2E_FORK_BLOCK }}-
 
       - name: Install Playwright browsers
-        if: steps.rpc.outputs.available == 'true'
+        if: steps.rpc.outputs.available == 'true' && (github.event_name != 'pull_request' || steps.changes.outputs.app == 'true')
         run: npx playwright install chromium --with-deps
 
       - name: Verify fork cache lifecycle without external RPC
@@ -254,8 +252,34 @@ jobs:
         run: node --test tests/fork-cache.test.mjs
 
       - name: Fork E2E tests
-        if: steps.rpc.outputs.available == 'true'
+        id: fork-e2e
+        if: steps.rpc.outputs.available == 'true' && (github.event_name != 'pull_request' || steps.changes.outputs.app == 'true')
         run: npm run test:e2e:fork
+
+      # Published SDK releases sites may still run (AGENTS.md compatibility policy): the alpha.22
+      # baseline, the versions pinned in examples/, and npm's latest.
+      - name: Download published SDK versions
+        if: ${{ !cancelled() && steps.rpc.outputs.available == 'true' }}
+        run: node ../.github/scripts/fetch-published-sdks.mjs "$RUNNER_TEMP/published-sdk"
+
+      # The SDK API and client against real contracts on a Base fork: the one-transaction For Rent
+      # purchase from an EOA (two transactions) and from an atomic EIP-5792 batch wallet, sale and rental
+      # lifecycles, and community authorization. Pinned after the streaming-1.2.0 beacon upgrade. Each
+      # published version above then buys, resumes and streams through this commit's API.
+      - name: SDK fork tests and published SDK compatibility
+        if: ${{ !cancelled() && steps.rpc.outputs.available == 'true' }}
+        env:
+          SDK_FORK_BLOCK: '67811949'
+        run: |
+          anvil --fork-url "$E2E_FORK_RPC_URL" --fork-block-number "$SDK_FORK_BLOCK" --chain-id 8453 --port 8547 --silent &
+          anvil_pid=$!
+          trap 'kill -INT "$anvil_pid" 2>/dev/null; wait "$anvil_pid" 2>/dev/null || true' EXIT
+          for _ in $(seq 1 60); do
+            curl -sf -X POST -H 'Content-Type: application/json' \
+              --data '{"jsonrpc":"2.0","id":1,"method":"web3_clientVersion","params":[]}' http://127.0.0.1:8547 >/dev/null && break
+            sleep 1
+          done
+          MARKEE_SDK_FORK_RPC=http://127.0.0.1:8547 npm run test:sdk:fork
 
       # Save warmed state even after test failures. Rotating keys allow later runs
       # to improve the cache; the old fixed key permanently retained a tiny archive.
@@ -283,7 +307,7 @@ jobs:
           retention-days: 14
 
       - name: Upload Playwright report
-        if: failure() && steps.rpc.outputs.available == 'true'
+        if: failure() && steps.fork-e2e.outcome == 'failure'
         uses: actions/upload-artifact@v4
         with:
           name: fork-e2e-report

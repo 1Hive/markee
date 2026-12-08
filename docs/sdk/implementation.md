@@ -85,6 +85,13 @@ anvil --fork-url https://mainnet.base.org --chain-id 8453 --port 8547
 MARKEE_SDK_FORK_RPC=http://127.0.0.1:8547 npm run test:sdk:fork --prefix frontend
 ```
 
+To also run published releases through the fork purchase flow (CI does this on every frontend or SDK change: the alpha.22 baseline, the versions pinned in `examples/`, and npm's latest):
+
+```sh
+eval "$(node .github/scripts/fetch-published-sdks.mjs /tmp/published-sdk | sed 's/^/export /')"
+MARKEE_SDK_FORK_RPC=http://127.0.0.1:8547 npm run test:sdk:fork --prefix frontend
+```
+
 The sale/rental suite uses actual deployed contract bytecode and verifies every user transaction path, including actual MARKEE delivery. It uses a deterministic test-only EOA funded solely through `anvil_setBalance`. The community suite deploys purpose-built local fixtures to test current-owner revalidation, ERC-1271 Safe signatures, one-time nonce use, idempotent execution, treasury recipient binding and fee-bearing claims. It requires Foundry and compiles fixtures into a temporary directory.
 
 UI checks cover real public API reads, ConnectKit opening/cancellation, create/review behavior, mobile layout, pending state, account changes and errors. Unit checks cover exact financial parsing, XSS escaping, expired reviews, account/chain changes, duplicate payment blocking, signed-envelope tampering, rental switch ordering and partial bridge status.

@@ -110,7 +110,9 @@ test('Base fork: new SDK batches creation, plain EOAs use two transactions, publ
   // Optional published-artifact matrix. Downloads are supplied externally, never substituted with source.
   const artifactRoot = process.env.MARKEE_PUBLISHED_SDK_DIR;
   if (!artifactRoot) { console.log('Published SDK matrix not supplied; set MARKEE_PUBLISHED_SDK_DIR to extracted npm packages.'); return; }
-  for (const version of ['0.1.0-alpha.22', '0.1.0-beta.18']) {
+  // CI supplies the AGENTS.md baseline, the versions pinned by controlled integrations, and latest.
+  const versions = process.env.MARKEE_PUBLISHED_SDK_VERSIONS?.split(',').map(v => v.trim()).filter(Boolean) ?? ['0.1.0-alpha.22', '0.1.0-beta.18'];
+  for (const version of versions) {
     storage.clear(); // Each published integration has its own browser storage.
     const PublishedClient: typeof MarkeeClient = (await import(pathToFileURL(`${artifactRoot}/${version}/package/dist/index.js`).href)).MarkeeClient;
     const eoa = privateKeyToAccount(keccak256(toHex(`SDK published fork ${version}`)));
