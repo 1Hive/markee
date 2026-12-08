@@ -13,7 +13,7 @@ import { CANONICAL_CHAIN } from '@/lib/contracts/addresses'
 import { StreamingLeaderboardABI } from '@/lib/contracts/abis'
 import { useApproveAndCall } from '@/hooks/useApproveAndCall'
 import { useTrackedReceipt } from '@/hooks/useTrackedReceipt'
-import { isOnChainTransaction } from '@/lib/tx/onChain'
+import { isOnChainTransaction, isSafeAccount } from '@/lib/tx/onChain'
 import { formatTransactionError, logTransactionError } from '@/lib/transactionErrors'
 
 export const GDA_FORWARDER = '0x6DA13Bde224A05a288748d857b9e7DDEffd1dE08' as Address
@@ -63,13 +63,15 @@ export function useRefundConnection(board: Address, isOpen: boolean, recheckKey:
       const hash = await writeContractAsync({
         address: GDA_FORWARDER, abi: GDA_FORWARDER_ABI, functionName: 'connectPool', args: [pool, '0x'], chainId: CANONICAL_CHAIN.id,
       }) as Hex
-      if (await isOnChainTransaction(publicClient, hash)) setTxHash(hash)
+      // Only a Safe can hand back a proposal hash that never reaches the chain. Any other wallet's
+      // hash is tracked even if the RPC is slow to see it.
+      if (!address || !await isSafeAccount(publicClient, address) || await isOnChainTransaction(publicClient, hash)) setTxHash(hash)
       else setNotice(REFUND_PROPOSED_NOTICE)
     } catch (e) {
       logTransactionError(e, 'useRefundConnection')
       setError(formatTransactionError(e))
     }
-  }, [pool, publicClient, writeContractAsync])
+  }, [pool, publicClient, address, writeContractAsync])
 
   return { unconnectedPool: pool, connect, busy: isPending || isConfirming, error, notice }
 }

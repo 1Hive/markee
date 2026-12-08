@@ -269,7 +269,8 @@ export class MarkeeClient {
   }
   private async submitSafe(provider: EIP1193Provider, preparation: PreparedAction): Promise<WalletRecovery> {
     if (preparation.expiresAt <= Date.now()) throw new MarkeeError('This review expired. Prepare the action again.', 'REVIEW_EXPIRED');
-    const submitting = { version: 2, phase: 'submitting', mode: 'batch', preparation, at: Date.now(), safeProposal: true } as const;
+    // Version 3: SDKs that predate prerequisites and Safe proposals fail closed instead of misreading it.
+    const submitting = { version: 3, phase: 'submitting', mode: 'batch', preparation, at: Date.now(), safeProposal: true } as const;
     this.recovery.set(submitting);
     try {
       const response = await provider.request({ method: 'eth_sendTransaction', params: [safeMultiSendRequest(preparation)] });
@@ -334,7 +335,7 @@ export class MarkeeClient {
     // was paid (e.g. a Safe proposal its signers rejected). Release the placement and say so.
     if (typeof status.status === 'number' && status.status >= 400 && status.status < 500) {
       this.recovery.clear(operation.preparation, found.origin);
-      throw new MarkeeError('The wallet batch failed before reaching the chain. Nothing was paid; you can try again.', 'BATCH_FAILED');
+      throw new MarkeeError('Transaction failed: the wallet batch did not reach the chain. Nothing was paid; you can try again.', 'BATCH_FAILED');
     }
     if ((status.status !== 200 && status.status !== 500) || status.atomic !== true || !Array.isArray(status.receipts) || !status.receipts.length || status.receipts.length > 16) throw new MarkeeError(RECOVERY_BLOCKED, 'BATCH_UNVERIFIED');
     const receipts = status.receipts as { transactionHash?: unknown; status?: unknown }[];
@@ -396,7 +397,7 @@ export class MarkeeClient {
     if (!isHash(hash)) throw new MarkeeError('Enter an on-chain transaction hash.', 'INVALID_HASH');
     const found = this.recovery.all().find(({ record }) => record.preparation.id === operation.preparation.id);
     if (!found || found.record.phase !== 'submitting' && found.record.phase !== 'receipt-submitted') throw new MarkeeError('This request already has a wallet identifier. Check that transaction instead.', 'NO_RECOVERY');
-    const record: WalletRecovery = { version: operation.preparation.prerequisites?.length ? 3 : 2, phase: 'receipt-submitted', ...(operation.safeProposal ? { safeProposal: true } : {}), ...(operation.step !== undefined ? { step: operation.step } : {}), mode: operation.mode, preparation: operation.preparation, hash, at: Date.now() };
+    const record: WalletRecovery = { version: operation.preparation.prerequisites?.length || operation.safeProposal ? 3 : 2, phase: 'receipt-submitted', ...(operation.safeProposal ? { safeProposal: true } : {}), ...(operation.step !== undefined ? { step: operation.step } : {}), mode: operation.mode, preparation: operation.preparation, hash, at: Date.now() };
     if (!rememberHash) {
       const result = await this.recoveryClient(found.origin).request<TransactionResult>('verify', {
         id: operation.preparation.id, hash, ...(operation.step !== undefined ? { step: operation.step } : {}), ...(operation.mode === 'batch' ? { mode: 'batch' } : {}),

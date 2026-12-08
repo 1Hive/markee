@@ -25,12 +25,18 @@ test('combined creation binds one Superfluid authorization and the purchase, sim
   let balance = 10n ** 18n;
   let ethxBalance = 10n ** 17n;
   let accountCode: `0x${string}` | undefined;
+  let safeThreshold: bigint | undefined = 1n;
   t.mock.method(client, 'getBlockNumber', async () => 10n);
   t.mock.method(client, 'getBalance', async () => balance);
   t.mock.method(client, 'getCode', async () => accountCode);
   t.mock.method(client, 'getGasPrice', async () => 1n);
   t.mock.method(client, 'estimateGas', async () => 300000n);
-  t.mock.method(client, 'readContract', async ({ functionName }: { functionName: string }) => {
+  t.mock.method(client, 'readContract', async ({ functionName, address }: { functionName: string; address: string }) => {
+    if (functionName === 'getThreshold') {
+      if (address !== account || !accountCode || accountCode === '0x' || accountCode.startsWith('0xef0100')) throw Error('no getThreshold');
+      if (safeThreshold === undefined) throw Error('not a Safe');
+      return safeThreshold;
+    }
     const reads: Record<string, unknown> = { VERSION: version, factory: host, isFactoryLeaderboard: true, leaderboardName: 'Rental', minimumMonthlyRate: 1n,
       maxMessageLength: 160n, maxNameLength: 32n, revNetEnabled: false, markeeCount: 0n, getTopMarkees: [[], []], beneficiaryAddress: host, topMarkee: zeroAddress,
       ETHX: ethx, HOST: host, getAgreementClass: host, getFlow: [0n, active ? 1n : 0n, 0n, 0n], backerDeposit: 0n, backerMarkee: zeroAddress, pendingSettlement: 0n,
@@ -84,6 +90,13 @@ test('combined creation binds one Superfluid authorization and the purchase, sim
   await assert.rejects(prepare(placement, account, legacyCreate), { code: 'INSUFFICIENT_GAS' });
   accountCode = '0x6000';
   assert.equal((await prepare(placement, account, legacyCreate)).transaction.value, '0x0');
+  // Smart accounts that are not Safes, and EIP-7702 delegated EOAs, pay their own gas.
+  safeThreshold = undefined;
+  await assert.rejects(prepare(placement, account, legacyCreate), { code: 'INSUFFICIENT_GAS' });
+  safeThreshold = 1n;
+  accountCode = `0xef0100${host.slice(2)}`;
+  await assert.rejects(prepare(placement, account, legacyCreate), { code: 'INSUFFICIENT_GAS' });
+  accountCode = '0x6000';
   await assert.rejects(prepare(placement, account, { kind: 'wrap', amount: '1' }), { code: 'INSUFFICIENT_FUNDS' });
 
   version = 'streaming-1.2.0';

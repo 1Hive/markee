@@ -1,16 +1,24 @@
-import { decodeEventLog, decodeFunctionData, parseAbi, type Address, type Hex } from 'viem';
+import { decodeEventLog, decodeFunctionData, parseAbi, toEventSelector, type Address, type Hex } from 'viem';
 import type { PreparedAction } from '../../../packages/sdk/src/types';
 import { SAFE_MULTI_SEND_141 } from '../tx/safeMultiSend';
 import { boardABI } from './abi';
 
 const safeABI = parseAbi([
   'function execTransaction(address to,uint256 value,bytes data,uint8 operation,uint256 safeTxGas,uint256 baseGas,uint256 gasPrice,address gasToken,address refundReceiver,bytes signatures) payable returns (bool)',
-  'event ExecutionSuccess(bytes32 indexed txHash,uint256 payment)',
-  'event ExecutionSuccess(bytes32 txHash,uint256 payment)',
 ]);
+// Safe v1.4.x indexes txHash and v1.3.0 does not, so match the shared topic instead of decoding
+// (viem decodes with the first overload only and would reject a v1.3.0 log).
+const EXECUTION_SUCCESS = toEventSelector('ExecutionSuccess(bytes32,uint256)');
 const multiSendABI = parseAbi(['function multiSend(bytes transactions) payable']);
 const flowABI = parseAbi(['event BackerUpdated(address indexed backer,address indexed markee,uint256 flowRate,uint256 newAggregate)']);
-const multiSendCallOnly = '0xa83c336b20401af773b6219ba5027174338d1836';
+// MultiSendCallOnly deployments a Safe app may batch through on Base (@safe-global/safe-deployments):
+// v1.3.0 canonical and eip155, v1.4.1, v1.5.0. Call-only: inner delegatecalls revert.
+const multiSendCallOnly = new Set([
+  '0x40a2accbd92bca938b02010e17a5b8929b49130d',
+  '0xa1dabef33b3b82c7814b6d82a79e50f4ac44102b',
+  '0x9641d764fc13c8b624c04430c7356c1c7c8102e2',
+  '0xa83c336b20401af773b6219ba5027174338d1836',
+]);
 
 type ReceiptLog = { address: Address; data: Hex; topics: [] | [Hex, ...Hex[]] };
 type SafeExecution = { to: Address | null; input: Hex };
@@ -48,15 +56,11 @@ export function verifiedSafeStream(
       if (target.toLowerCase() !== tx.to.toLowerCase() || value !== BigInt(tx.value) || data.toLowerCase() !== tx.data.toLowerCase()) return;
     } else {
       const multisend = target.toLowerCase();
-      if (operation !== 1 || value !== 0n || (multisend !== SAFE_MULTI_SEND_141.toLowerCase() && multisend !== multiSendCallOnly)) return;
+      if (operation !== 1 || value !== 0n || (multisend !== SAFE_MULTI_SEND_141.toLowerCase() && !multiSendCallOnly.has(multisend))) return;
       const { args: [packed] } = decodeFunctionData({ abi: multiSendABI, data });
       if (!containsCall(packed, tx)) return;
     }
-    const succeeded = logs.some(log => {
-      if (log.address.toLowerCase() !== safe) return false;
-      try { return decodeEventLog({ abi: safeABI, ...log }).eventName === 'ExecutionSuccess'; }
-      catch { return false; }
-    });
+    const succeeded = logs.some(log => log.address.toLowerCase() === safe && log.topics[0]?.toLowerCase() === EXECUTION_SUCCESS);
     if (!succeeded) return;
     let created: Address | undefined;
     let flow: Address | undefined;

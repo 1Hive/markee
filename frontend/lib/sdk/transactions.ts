@@ -13,7 +13,7 @@ import { buildMarkeeOpenStreamOperations, CFA_V1_FORWARDER_ADDRESS, cfaV1Forward
 import { CFA_FLOW_OPERATOR_ABI, buildCreateStreamAuthorizationOps } from '../superfluid/streaming';
 import { quoteReward } from './reward-quote';
 import { verifiedSafeStream } from './safe-stream-execution';
-import { hasAccountBytecode } from '../tx/onChain';
+import { isSafeAccount } from '../tx/onChain';
 
 const devSecret = randomBytes(32).toString('hex');
 function secret() {
@@ -88,9 +88,8 @@ export async function prepare(p: Placement, account: Address, requested: Action,
   const followed = 'markee' in requested ? { ...requested, markee: await currentSdkMarkee(current.chainId, requested.markee) } : requested;
   const { c, action, stream } = await routeExit(current, account, followed);
   let gasReserveCheck: Promise<boolean> | undefined;
-  // Wallet bytecode is read on the payment chain. A provider error retains the reserve.
-  const needsGasReserve = () => gasReserveCheck ??= c.client.getCode({ address: account })
-    .then(code => !hasAccountBytecode(code), () => true);
+  // Only a Safe skips the reserve: its executor pays gas. Read on the payment chain; any error retains it.
+  const needsGasReserve = () => gasReserveCheck ??= isSafeAccount(c.client, account).then(safe => !safe, () => true);
   let to = c.board;
   let data: Hex;
   let value = 0n;

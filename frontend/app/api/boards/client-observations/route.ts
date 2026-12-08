@@ -25,9 +25,16 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ error: 'Expected one current message address or null per board' }, { status: 400, headers: NO_STORE })
   }
 
-  const boards = new Map((body.addresses as string[]).map((address, index) => [
-    address.toLowerCase(), { address, topMarkeeAddress: Array.isArray(tops) ? tops[index] as string | null : null },
-  ]))
+  const boards = new Map<string, { address: string; topMarkeeAddress: string | null }>()
+  for (const [index, address] of (body.addresses as string[]).entries()) {
+    const topMarkeeAddress = Array.isArray(tops) ? tops[index] as string | null : null
+    const seen = boards.get(address.toLowerCase())
+    // A repeated board must name the same current message, or one of them would be silently dropped.
+    if (seen && seen.topMarkeeAddress?.toLowerCase() !== topMarkeeAddress?.toLowerCase()) {
+      return NextResponse.json({ error: 'A repeated board address must have the same current message' }, { status: 400, headers: NO_STORE })
+    }
+    if (!seen) boards.set(address.toLowerCase(), { address, topMarkeeAddress })
+  }
   const addresses = [...boards.keys()]
   try {
     // The audit passes the current message from its board listing. These counters are public.

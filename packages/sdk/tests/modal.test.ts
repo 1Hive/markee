@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { MarkeeModal, boardMessageCount } from '../src/modal';
+import { MarkeeError } from '../src/client';
 
 test('cancelling the wallet request preserves the review and enables retry', async () => {
   const modal = Object.create(MarkeeModal.prototype);
@@ -313,6 +314,20 @@ test('a reverted recovery hash shows an error while keeping the unresolved walle
   await modal.poll();
   assert.equal(modal.pending, pending);
   assert.match(modal.error, /reverted.*still unresolved/);
+  assert.equal(modal.timer, undefined);
+  assert.equal(rendered, true);
+});
+
+test('a failed wallet batch leaves the waiting view and says the transaction failed', async () => {
+  const modal = Object.create(MarkeeModal.prototype) as { poll(): Promise<void>; pending: unknown; error: string; timer: unknown };
+  const pending = { version: 2, phase: 'batch-submitted', mode: 'batch', batchId: '0x1234', preparation: { action: { kind: 'fund' } } };
+  let rendered = false;
+  Object.assign(modal, { closed: false, pending, error: '',
+    client: { verifyOperation: async () => { throw new MarkeeError('Transaction failed: the wallet batch did not reach the chain. Nothing was paid; you can try again.', 'BATCH_FAILED'); } },
+    render: () => { rendered = true; } });
+  await modal.poll();
+  assert.equal(modal.pending, undefined);
+  assert.match(modal.error, /^Transaction failed/);
   assert.equal(modal.timer, undefined);
   assert.equal(rendered, true);
 });

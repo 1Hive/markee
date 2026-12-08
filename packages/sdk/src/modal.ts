@@ -361,9 +361,10 @@ export class MarkeeModal {
         this.render(); return;
       }
     } catch (error) {
-      // A batch that never reached the chain is released by the client; leave the waiting view.
-      if (error instanceof MarkeeError && error.code === 'BATCH_FAILED') this.pending = undefined;
-      if (!this.closed && this.pending === pending && !('phase' in pending && pending.safeProposal)) this.fail(error);
+      // A batch that never reached the chain is released by the client; leave the waiting view and say it failed.
+      const batchFailed = error instanceof MarkeeError && error.code === 'BATCH_FAILED';
+      if (batchFailed && this.pending === pending) this.pending = undefined;
+      if (!this.closed && (batchFailed ? !this.pending : this.pending === pending && !('phase' in pending && pending.safeProposal))) this.fail(error);
     }
     if (!this.closed && this.pending && (!('phase' in this.pending) || this.pending.safeProposal || this.pending.phase !== 'submitting')) {
       this.timer = setTimeout(() => void this.poll(), 'phase' in this.pending && this.pending.safeProposal ? 12000 : 5000);

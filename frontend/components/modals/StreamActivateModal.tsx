@@ -5,7 +5,7 @@ import { useAccount, useBalance, useReadContract, useSwitchChain } from 'wagmi'
 import { formatEther, erc20Abi, type Address } from 'viem'
 import { usePrivy, useFundWallet } from '@privy-io/react-auth'
 import { useActiveWallet } from '@/hooks/useActiveWallet'
-import { useAccountHasBytecode } from '@/hooks/useAccountHasBytecode'
+import { useAccountIsSafe } from '@/hooks/useAccountIsSafe'
 import { CANONICAL_CHAIN } from '@/lib/contracts/addresses'
 import { StreamingLeaderboardABI } from '@/lib/contracts/abis'
 import { monthlyToRatePerSec, bufferFor, computeAutoDeposit, roundUpToNearestThousandth, STREAMING_BASE, DISPLAY_DUST_WEI, formatRunwayShort } from '@/lib/superfluid/streaming'
@@ -91,7 +91,7 @@ export function StreamActivateModal({
   // which is what was causing the ETH balance read below to silently come back empty/stale and the
   // auto-deposit to compute a 0 wrap amount even for wallets that do hold ETH.
   const { activeAddress, hasWallet, hasActiveWalletConnection } = useActiveWallet()
-  const accountHasBytecode = useAccountHasBytecode(activeAddress, isOpen)
+  const accountIsSafe = useAccountIsSafe(activeAddress, isOpen)
   const { switchChain } = useSwitchChain()
   const ethPrice = useEthPrice()
   const isCorrectChain = chain?.id === CANONICAL_CHAIN.id
@@ -150,9 +150,9 @@ export function StreamActivateModal({
     const monthlyWei = parseEthInput(monthly)
     const ratePerSec = monthlyToRatePerSec(monthlyWei, minMonthlyWei)
     const buffer = bufferFor(ratePerSec)
-    const auto = computeAutoDeposit(ethxBalance ?? 0n, ratePerSec, balanceData?.value ?? 0n, (heldDeposit as bigint | undefined) ?? 0n, !accountHasBytecode)
+    const auto = computeAutoDeposit(ethxBalance ?? 0n, ratePerSec, balanceData?.value ?? 0n, (heldDeposit as bigint | undefined) ?? 0n, !accountIsSafe)
     return { monthlyWei, ratePerSec, buffer, prefund: auto.prefund, value: auto.wrapValue, runwaySecs: auto.runwaySeconds, fundingNeeded: auto.fundingNeeded }
-  }, [monthly, ethxBalance, balanceData?.value, minMonthlyWei, heldDeposit, accountHasBytecode])
+  }, [monthly, ethxBalance, balanceData?.value, minMonthlyWei, heldDeposit, accountIsSafe])
 
   const belowMin = calc.monthlyWei > 0n && !!minMonthlyWei && calc.monthlyWei < minMonthlyWei
   // Guards the race where clicking Activate before the wallet ETH / ETHx balance reads resolve

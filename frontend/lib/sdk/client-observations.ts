@@ -35,22 +35,25 @@ export const observationDeps = {
   now: () => Date.now(),
   // Compare in Redis so different API instances agree on changes, including rollbacks.
   // Repeat requests for the same version only refresh the last-seen timestamp periodically.
+  // A changed label is always written, even when another instance's clock ran ahead; it then keeps
+  // that later stamp so last-seen times never move backwards.
   recordVersion: (key: string, host: string, label: string, timestamp: number) => kv.eval(
     `local previous = redis.call('HGET', KEYS[1], ARGV[1])
+     local at = ARGV[3]
      if previous then
        local separator = string.find(previous, '|', 1, true)
        if separator then
          local stamp = tonumber(string.sub(previous, separator + 1))
          local now = tonumber(ARGV[3])
-         if stamp and (stamp > now or
-           (string.sub(previous, 1, separator - 1) == ARGV[2] and stamp + tonumber(ARGV[6]) > now)) then
+         if stamp and string.sub(previous, 1, separator - 1) == ARGV[2] and stamp + tonumber(ARGV[6]) > now then
            return 0
          end
+         if stamp and stamp > now then at = string.sub(previous, separator + 1) end
        end
      elseif redis.call('HLEN', KEYS[1]) >= tonumber(ARGV[4]) then
        return 0
      end
-     redis.call('HSET', KEYS[1], ARGV[1], ARGV[2] .. '|' .. ARGV[3])
+     redis.call('HSET', KEYS[1], ARGV[1], ARGV[2] .. '|' .. at)
      redis.call('EXPIRE', KEYS[1], ARGV[5])
      return 1`,
     [key], [host, label, String(timestamp), String(FIELD_LIMIT), String(RETENTION_SECONDS), String(WINDOW_MS)]),
