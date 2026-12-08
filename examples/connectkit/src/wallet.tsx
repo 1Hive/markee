@@ -11,11 +11,14 @@ const chains = [base, mainnet, optimism, arbitrum, polygon, gnosis, celo, sepoli
 const projectId = import.meta.env.VITE_WALLETCONNECT_PROJECT_ID;
 // Wallet transports are public defaults. Markee reads, balances, simulations and
 // receipts go exclusively through the Markee API and need no app RPC API key.
-export const config = createConfig(projectId ? getDefaultConfig({
-  appName: 'Markee × ConnectKit', walletConnectProjectId: projectId, chains,
-  transports: Object.fromEntries(chains.map(chain => [chain.id, http()])),
-}) : {
-  chains, connectors: [injected()], transports: Object.fromEntries(chains.map(chain => [chain.id, http()])),
+const transports = Object.fromEntries(chains.map(chain => [chain.id, http()])) as Record<(typeof chains)[number]['id'], ReturnType<typeof http>>;
+const walletConnectConfig = projectId
+  ? getDefaultConfig({ appName: 'Markee × ConnectKit', walletConnectProjectId: projectId, chains, transports })
+  : undefined;
+export const config = createConfig({
+  chains,
+  transports,
+  connectors: [injected(), ...(walletConnectConfig?.connectors ?? [])],
 });
 const queryClient = new QueryClient();
 export function WalletProvider({ children }: { children: ReactNode }) {
