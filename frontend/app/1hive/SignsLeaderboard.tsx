@@ -25,14 +25,18 @@ function SignRow({ sign, rank, ethPrice }: { sign: Campaign1HiveSign; rank: numb
   // For Rent totals tick forward from the listing snapshot, the same as the marketplace.
   const total = useFlowingAmount(BigInt(sign.totalFundsRaw), sign.streamedAt, streaming ? BigInt(sign.streamedRateRaw) : 0n)
   const none = <span style={{ color: MUTED }}>-</span>
+  // Below the view minimum: listed but not earning a bonus yet. Dimmed like a For Rent message with no
+  // active bid, except the pink tag, which stays at full strength so the reason stands out.
+  const qualifies = sign.views >= CAMPAIGN_1HIVE_MIN_VIEWS
+  const dim = qualifies ? undefined : 0.5
 
   return (
     <tr className="border-b border-[#8A8FBF]/15 last:border-b-0">
-      <td className="px-6 py-5" style={{ color: MUTED }}>#{rank}</td>
-      <td className="px-4 py-5" style={{ color: TEXT }}>
+      <td className="px-6 py-5" style={{ color: MUTED, opacity: dim }}>#{rank}</td>
+      <td className="px-4 py-5" style={{ color: TEXT, opacity: dim }}>
         <Link href={`/markee/${sign.address}`} className="hover:text-[#F897FE]">{sign.site}</Link>
       </td>
-      <td className="max-w-[320px] px-4 py-5" style={{ color: TEXT }}>
+      <td className="max-w-[320px] px-4 py-5" style={{ color: TEXT, opacity: dim }}>
         <div className="flex items-center gap-3">
           {/* No current #1 (e.g. every stream has stopped): nothing to moderate, so skip the check. */}
           {sign.topMessage && sign.topMarkeeAddress ? (
@@ -46,26 +50,28 @@ function SignRow({ sign, rank, ethPrice }: { sign: Campaign1HiveSign; rank: numb
         </div>
       </td>
       <td className="px-4 py-5 text-right tabular-nums" style={{ color: TEXT }}>
-        {sign.views.toLocaleString('en-US')}
+        <span style={{ opacity: dim }}>{sign.views.toLocaleString('en-US')}</span>
         {/* Listed so the sign can see where it stands, but not funded until it reaches the minimum. */}
-        {sign.views < CAMPAIGN_1HIVE_MIN_VIEWS && (
-          <span
-            className="mt-1.5 block whitespace-nowrap text-[10px] uppercase tracking-[1px]"
-            style={{ color: MUTED }}
-            title={`Signs need at least ${CAMPAIGN_1HIVE_MIN_VIEWS} views to earn a bonus`}
-          >
-            Needs {CAMPAIGN_1HIVE_MIN_VIEWS}+ views
+        {!qualifies && (
+          <span className="mt-1.5 flex justify-end">
+            <span
+              className="whitespace-nowrap rounded-full px-2 py-0.5 text-[10px] uppercase tracking-[1px]"
+              style={{ color: PINK, background: `${PINK}1A`, border: `1px solid ${PINK}`, fontFamily: MONO }}
+              title={`Signs need at least ${CAMPAIGN_1HIVE_MIN_VIEWS} views to earn a bonus`}
+            >
+              Needs {CAMPAIGN_1HIVE_MIN_VIEWS}+ views
+            </span>
           </span>
         )}
       </td>
-      <td className="px-4 py-5 text-right font-bold tabular-nums" style={{ color: PINK }}>
+      <td className="px-4 py-5 text-right font-bold tabular-nums" style={{ color: PINK, opacity: dim }}>
         {streaming
           ? rate > 0n
             ? <span className="inline-flex items-center justify-end gap-2"><LiveDot color={GREEN} size={7} />{fmtWeiUsd(rate * SECONDS_IN_MONTH, ethPrice)}/mo</span>
             : none
           : bid > 0n ? fmtWeiUsd(bid, ethPrice) : none}
       </td>
-      <td className="px-6 py-5 text-right tabular-nums" style={{ color: TEXT }}>{total > 0n ? fmtWeiUsd(total, ethPrice) : none}</td>
+      <td className="px-6 py-5 text-right tabular-nums" style={{ color: TEXT, opacity: dim }}>{total > 0n ? fmtWeiUsd(total, ethPrice) : none}</td>
     </tr>
   )
 }
