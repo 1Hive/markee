@@ -203,7 +203,7 @@ export function depositShortfall(ratePerSec: bigint, heldDeposit: bigint): bigin
   return buffer > heldDeposit ? buffer - heldDeposit : 0n
 }
 
-export function computeAutoDeposit(ethxBalance: bigint, ratePerSec: bigint, walletEthBalance: bigint, heldDeposit = 0n): AutoDeposit {
+export function computeAutoDeposit(ethxBalance: bigint, ratePerSec: bigint, walletEthBalance: bigint, heldDeposit = 0n, needsGasReserve = true): AutoDeposit {
   if (ratePerSec <= 0n) return { wrapValue: 0n, prefund: 0n, runwaySeconds: 0n, insufficientEth: false, fundingNeeded: 0n }
   const buffer = bufferFor(ratePerSec)
   const pulled = depositShortfall(ratePerSec, heldDeposit)
@@ -212,15 +212,17 @@ export function computeAutoDeposit(ethxBalance: bigint, ratePerSec: bigint, wall
     return { wrapValue: 0n, prefund, runwaySeconds: runwaySeconds(prefund, ratePerSec), insufficientEth: false, fundingNeeded: 0n }
   }
   const threeMonths = ratePerSecToMonthly(ratePerSec) * 3n
-  const affordable = walletEthBalance >= ETHX_AUTO_WRAP_SMALL_BALANCE_THRESHOLD
-    ? (walletEthBalance > ETHX_AUTO_WRAP_RESERVE ? walletEthBalance - ETHX_AUTO_WRAP_RESERVE : 0n)
-    : (walletEthBalance * ETHX_AUTO_WRAP_SMALL_BALANCE_PCT) / 100n
+  const gasReserve = needsGasReserve ? ETHX_AUTO_WRAP_RESERVE : 0n
+  const affordable = !needsGasReserve ? walletEthBalance
+    : walletEthBalance >= ETHX_AUTO_WRAP_SMALL_BALANCE_THRESHOLD
+      ? (walletEthBalance > gasReserve ? walletEthBalance - gasReserve : 0n)
+      : (walletEthBalance * ETHX_AUTO_WRAP_SMALL_BALANCE_PCT) / 100n
   const wrapValue = threeMonths < affordable ? threeMonths : affordable
   const prefundRaw = ethxBalance + wrapValue - pulled
   const prefund = prefundRaw > 0n ? prefundRaw : 0n
   // Mirrors the on-chain/write-flow check (prefund must exceed buffer, not just reach it).
   const insufficientEth = prefund <= buffer
-  const fundingTarget = threeMonths + ETHX_AUTO_WRAP_RESERVE
+  const fundingTarget = threeMonths + gasReserve
   return {
     wrapValue, prefund,
     runwaySeconds: prefund > 0n ? runwaySeconds(prefund, ratePerSec) : 0n,

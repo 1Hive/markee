@@ -1,5 +1,9 @@
 import type { Hex, PublicClient } from 'viem'
 
+export function hasAccountBytecode(code: Hex | undefined): boolean {
+  return !!code && code !== '0x'
+}
+
 // Whether `hash` is a transaction the chain knows about. A Safe connected through Rabby returns the
 // Safe's own transaction hash for a proposal, which never appears on chain, but a threshold-1 Safe
 // may execute at once and return the real hash. A few one-off lookups (not a timer) tell them apart;

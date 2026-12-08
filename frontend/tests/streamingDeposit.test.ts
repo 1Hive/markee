@@ -43,6 +43,13 @@ test('a wallet that can fund the stream needs nothing added', () => {
   assert.equal(computeAutoDeposit(bufferFor(rate) * 10n, rate, 0n).fundingNeeded, 0n)
 })
 
+test('a wallet with bytecode can wrap its full ETH balance when required', () => {
+  const balance = 20_000_000_000_000n
+  assert.ok(computeAutoDeposit(0n, rate, balance).wrapValue < balance)
+  assert.equal(computeAutoDeposit(0n, rate, balance, 0n, false).wrapValue, balance)
+  assert.equal(computeAutoDeposit(0n, rate, 0n, 0n, false).insufficientEth, true)
+})
+
 test('the open batch skips depositBuffer when the board already holds enough', () => {
   const ops = (buffer: bigint) => buildOpenStreamOps({ ethx: a, board: a, markee: a, backer: a, ratePerSec: rate, buffer, cfaAgreement: a, gdaAgreement: a, pool: a, wrapValue: 0n })
   const abi = parseAbi(['function depositBuffer(address,uint256)'])

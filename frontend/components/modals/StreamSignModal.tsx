@@ -19,12 +19,13 @@ import { formatEther, erc20Abi, type Address, type Hex } from 'viem'
 import type { ApproveAndCallMode } from '@/lib/tx/approveAndCall'
 import { Eye, Pencil } from 'lucide-react'
 import { useActiveWallet } from '@/hooks/useActiveWallet'
+import { useAccountHasBytecode } from '@/hooks/useAccountHasBytecode'
 import { CANONICAL_CHAIN, CANONICAL_CHAIN_ID } from '@/lib/contracts/addresses'
 import { StreamingLeaderboardABI, MarkeeABI } from '@/lib/contracts/abis'
 import {
   monthlyToRatePerSec, ratePerSecToMonthly, bufferFor, runwaySeconds,
   STREAMING_BASE, CFA_FORWARDER_ABI,
-  computeAutoDeposit, formatRunwayShort, roundUpToNearestThousandth,
+  computeAutoDeposit, depositShortfall, formatRunwayShort, roundUpToNearestThousandth,
   formatEthxBalanceDisplay, cleanEthAmountInput, DISPLAY_DUST_WEI,
 } from '@/lib/superfluid/streaming'
 import { DepositManagerModal } from '@/components/modals/DepositManagerModal'
@@ -399,6 +400,7 @@ type View = 'list' | 'fund' | 'manage'
 export function StreamSignModal({ isOpen, onClose, board, initialView, initialTargetAddress, onSuccess, topMonthlyWeiHint, minMonthlyWeiHint }: StreamSignModalProps) {
   const boardAddress = board as Address
   const { activeAddress, hasWallet, hasActiveWalletConnection, isWalletConnectionPending } = useActiveWallet()
+  const accountHasBytecode = useAccountHasBytecode(activeAddress, isOpen)
   const { chain } = useAccount()
   const { switchChain } = useSwitchChain()
   const ethPrice = useEthPrice()
@@ -637,10 +639,14 @@ export function StreamSignModal({ isOpen, onClose, board, initialView, initialTa
     const monthlyWei = parseEthInput(monthly)
     const ratePerSec = monthlyToRatePerSec(monthlyWei, minMonthlyWei)
     const buffer = bufferFor(ratePerSec)
-    // A move wraps its deposit top-up separately (fundTotalValue below), so it ignores the held deposit here.
-    const auto = computeAutoDeposit(ethxBalance ?? 0n, ratePerSec, balanceData?.value ?? 0n, view === 'fund' && backsOther ? 0n : (heldDeposit as bigint | undefined) ?? 0n)
+    const moving = view === 'fund' && backsOther
+    const balance = balanceData?.value ?? 0n
+    // The move call adds this top-up separately, so keep enough ETH for it when skipping the gas reserve.
+    const moveTopUp = moving && accountHasBytecode ? depositShortfall(ratePerSec, moveFlow.deposit ?? 0n) : 0n
+    const wrapBudget = balance > moveTopUp ? balance - moveTopUp : 0n
+    const auto = computeAutoDeposit(ethxBalance ?? 0n, ratePerSec, wrapBudget, moving ? 0n : (heldDeposit as bigint | undefined) ?? 0n, !accountHasBytecode)
     return { monthlyWei, ratePerSec, buffer, prefund: auto.prefund, value: auto.wrapValue, fundingNeeded: auto.fundingNeeded }
-  }, [monthly, ethxBalance, balanceData?.value, minMonthlyWei, view, backsOther, heldDeposit])
+  }, [monthly, ethxBalance, balanceData?.value, minMonthlyWei, view, backsOther, heldDeposit, accountHasBytecode, moveFlow.deposit])
 
   const belowMin = calc.monthlyWei > 0n && !!minMonthlyWei && calc.monthlyWei < minMonthlyWei
   const runway = runwaySeconds(calc.prefund, calc.ratePerSec)

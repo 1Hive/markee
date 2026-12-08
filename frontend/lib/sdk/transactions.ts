@@ -12,6 +12,7 @@ import { invalidateVerifiedDisplay } from './cached-display';
 import { buildMarkeeOpenStreamOperations, CFA_V1_FORWARDER_ADDRESS, cfaV1ForwarderABI, getMarkeeAutoFunding, getMarkeeStreamAmounts, getMarkeeWithdrawableDeposit, superfluidHostABI } from './gardens/streaming';
 import { CFA_FLOW_OPERATOR_ABI, buildCreateStreamAuthorizationOps } from '../superfluid/streaming';
 import { quoteReward } from './reward-quote';
+import { hasAccountBytecode } from '../tx/onChain';
 
 const devSecret = randomBytes(32).toString('hex');
 function secret() {
@@ -85,6 +86,10 @@ export async function prepare(p: Placement, account: Address, requested: Action,
   const current = await boardContext(resolved.chainId, resolved.board, p.kind !== 'board');
   const followed = 'markee' in requested ? { ...requested, markee: await currentSdkMarkee(current.chainId, requested.markee) } : requested;
   const { c, action, stream } = await routeExit(current, account, followed);
+  let gasReserveCheck: Promise<boolean> | undefined;
+  // Wallet bytecode is read on the payment chain. A provider error retains the reserve.
+  const needsGasReserve = () => gasReserveCheck ??= c.client.getCode({ address: account })
+    .then(code => !hasAccountBytecode(code), () => true);
   let to = c.board;
   let data: Hex;
   let value = 0n;
@@ -111,13 +116,14 @@ export async function prepare(p: Placement, account: Address, requested: Action,
     if (ratePerSecond >= 2n ** 95n) throw new SDKError('INVALID_RATE', 'Stream rate is out of range.');
     const s = await streamContext(c, account);
     if (s.rate > 0n) throw new SDKError('ACTIVE_STREAM', 'Stop your current board stream before creating and streaming to a new message.', 409);
-    const [nativeBalance, allowance, rights] = await Promise.all([
+    const [nativeBalance, allowance, rights, reserveGas] = await Promise.all([
       c.client.getBalance({ address: account }),
       read<bigint>(c.client, s.ethx, tokenABI, 'allowance', [account, c.board]),
       read<[number, bigint]>(c.client, CFA_V1_FORWARDER_ADDRESS, CFA_FLOW_OPERATOR_ABI, 'getFlowOperatorPermissions', [s.ethx, account, c.board]),
+      needsGasReserve(),
     ]);
-    const funding = getMarkeeAutoFunding({ ethxAvailableBalance: s.available, existingDeposit: s.deposit, nativeBalance, ratePerSecond });
-    if (funding.insufficientEth) throw new SDKError('INSUFFICIENT_FUNDS', 'Not enough ETH/ETHx to fund both stream buffers and gas.');
+    const funding = getMarkeeAutoFunding({ ethxAvailableBalance: s.available, existingDeposit: s.deposit, nativeBalance, ratePerSecond, needsGasReserve: reserveGas });
+    if (funding.insufficientEth) throw new SDKError('INSUFFICIENT_FUNDS', reserveGas ? 'Not enough ETH/ETHx to fund both stream buffers and gas.' : 'Not enough ETH/ETHx to fund both stream buffers.');
     const approvals = buildCreateStreamAuthorizationOps({ token: s.ethx, board: c.board, cfaAgreement: s.cfa, rate: ratePerSecond,
       permissions: rights[0], flowAllowance: rights[1], approvalAmount: allowance < funding.depositTopUp ? funding.depositTopUp : 0n });
     if (approvals.length) prerequisites.push({ from: account, to: s.host, chainId: c.chainId,
@@ -167,10 +173,10 @@ export async function prepare(p: Placement, account: Address, requested: Action,
       const { ratePerSecond } = getMarkeeStreamAmounts(monthly, 0n);
       monthlyRewardAmount = ratePerSecond * 2628000n;
       if (ratePerSecond >= 2n ** 95n) throw new SDKError('INVALID_RATE', 'Stream rate is out of range.');
-      const nativeBalance = await c.client.getBalance({ address: account });
-      const funding = getMarkeeAutoFunding({ ethxAvailableBalance: s.available, existingDeposit: s.deposit, nativeBalance, ratePerSecond });
+      const [nativeBalance, reserveGas] = await Promise.all([c.client.getBalance({ address: account }), needsGasReserve()]);
+      const funding = getMarkeeAutoFunding({ ethxAvailableBalance: s.available, existingDeposit: s.deposit, nativeBalance, ratePerSecond, needsGasReserve: reserveGas });
       streamDetails = { effectiveMonthlyWei: monthlyRewardAmount.toString(), bufferTopUpWei: funding.depositTopUp.toString() };
-      if (funding.insufficientEth) throw new SDKError('INSUFFICIENT_FUNDS', 'Not enough ETH/ETHx to fund both stream buffers and gas.');
+      if (funding.insufficientEth) throw new SDKError('INSUFFICIENT_FUNDS', reserveGas ? 'Not enough ETH/ETHx to fund both stream buffers and gas.' : 'Not enough ETH/ETHx to fund both stream buffers.');
       const [pool, allowance] = await Promise.all([c.r<Address>('poolOf', [action.markee]), read<bigint>(c.client, s.ethx, tokenABI, 'allowance', [account, c.board])]);
       const ops = buildMarkeeOpenStreamOperations({ backer: account, board: c.board, markee: action.markee,
         ethx: s.ethx, cfaAgreement: s.cfa, gdaAgreement: s.gda, pool, ratePerSecond,
@@ -242,7 +248,9 @@ export async function prepare(p: Placement, account: Address, requested: Action,
   const gasPrice = await c.client.getGasPrice();
   const gas = (estimated * 125n + 99n) / 100n;
   const cost = (gas + prerequisiteGas) * gasPrice;
-  if (balance < value + cost) throw new SDKError('INSUFFICIENT_GAS', 'Keep enough native ETH for this transaction and network fees.');
+  if (balance < value + cost && await needsGasReserve()) {
+    throw new SDKError('INSUFFICIENT_GAS', 'Keep enough native ETH for this transaction and network fees.');
+  }
   let estimatedTokens: string | undefined;
   if (c.revnetEnabled && ((c.strategy === 'sale' && (action.kind === 'create' || action.kind === 'fund')) || action.kind === 'stream' || action.kind === 'create-stream')) {
     // A quote is informative only. RPC/provider outages must not block a valid payment.

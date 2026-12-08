@@ -47,8 +47,8 @@ export function useApproveAndCall() {
   const sponsored = useSponsoredWriteContract()
   const { sendCallsAsync, isPending: sendingCalls, reset: resetCalls } = useSendCalls()
 
-  const latest = useRef({ externalWallet: sponsored.needsGasReserve })
-  latest.current = { externalWallet: sponsored.needsGasReserve }
+  const latest = useRef({ externalWallet: sponsored.isExternalWallet })
+  latest.current = { externalWallet: sponsored.isExternalWallet }
 
   const writeAsync = sponsored.writeContractAsync as unknown as WriteAsync
   const resetWrite = sponsored.reset

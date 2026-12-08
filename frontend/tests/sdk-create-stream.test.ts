@@ -22,15 +22,19 @@ test('combined creation binds one Superfluid authorization and the purchase, sim
   process.env.MARKEE_SDK_FACTORIES_8453 = host;
   t.after(() => { delete process.env.MARKEE_SDK_FACTORIES_8453; clearMigrationMemoryForTests(); });
   let version = 'streaming-1.2.0', permissions = 2, flowAllowance = 0n, allowance = 0n, active = false, simulationFails = false;
+  let balance = 10n ** 18n;
+  let ethxBalance = 10n ** 17n;
+  let accountCode: `0x${string}` | undefined;
   t.mock.method(client, 'getBlockNumber', async () => 10n);
-  t.mock.method(client, 'getBalance', async () => 10n ** 18n);
+  t.mock.method(client, 'getBalance', async () => balance);
+  t.mock.method(client, 'getCode', async () => accountCode);
   t.mock.method(client, 'getGasPrice', async () => 1n);
   t.mock.method(client, 'estimateGas', async () => 300000n);
   t.mock.method(client, 'readContract', async ({ functionName }: { functionName: string }) => {
     const reads: Record<string, unknown> = { VERSION: version, factory: host, isFactoryLeaderboard: true, leaderboardName: 'Rental', minimumMonthlyRate: 1n,
       maxMessageLength: 160n, maxNameLength: 32n, revNetEnabled: false, markeeCount: 0n, getTopMarkees: [[], []], beneficiaryAddress: host, topMarkee: zeroAddress,
       ETHX: ethx, HOST: host, getAgreementClass: host, getFlow: [0n, active ? 1n : 0n, 0n, 0n], backerDeposit: 0n, backerMarkee: zeroAddress, pendingSettlement: 0n,
-      getNetFlow: 0n, realtimeBalanceOfNow: [10n ** 17n, 0n, 0n, 0n], allowance, getFlowOperatorPermissions: [permissions, flowAllowance], percentToBeneficiary: 6200n };
+      getNetFlow: 0n, realtimeBalanceOfNow: [ethxBalance, 0n, 0n, 0n], allowance, getFlowOperatorPermissions: [permissions, flowAllowance], percentToBeneficiary: 6200n };
     if (!(functionName in reads)) throw Error(`unexpected ${functionName}`);
     return reads[functionName];
   });
@@ -73,4 +77,19 @@ test('combined creation binds one Superfluid authorization and the purchase, sim
   const legacy = await prepare(placement, account, { kind: 'create', message: 'Old create', name: '' });
   assert.equal(decodeFunctionData({ abi: boardABI, data: legacy.transaction.data }).functionName, 'createMarkee');
   assert.equal(legacy.transaction.value, '0x0');
+
+  const legacyCreate = { kind: 'create', message: 'Old create', name: '' } as const;
+  balance = 0n;
+  accountCode = '0x';
+  await assert.rejects(prepare(placement, account, legacyCreate), { code: 'INSUFFICIENT_GAS' });
+  accountCode = '0x6000';
+  assert.equal((await prepare(placement, account, legacyCreate)).transaction.value, '0x0');
+  await assert.rejects(prepare(placement, account, { kind: 'wrap', amount: '1' }), { code: 'INSUFFICIENT_FUNDS' });
+
+  version = 'streaming-1.2.0';
+  assert.equal((await prepare(placement, account, action)).transaction.value, '0x0');
+  ethxBalance = 0n;
+  await assert.rejects(prepare(placement, account, action), { code: 'INSUFFICIENT_FUNDS', message: 'Not enough ETH/ETHx to fund both stream buffers.' });
+  balance = 20_000_000_000_000n;
+  assert.equal(BigInt((await prepare(placement, account, action)).transaction.value), balance);
 });

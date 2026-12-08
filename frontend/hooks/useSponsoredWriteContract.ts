@@ -6,6 +6,7 @@ import { useAccount, useWriteContract } from 'wagmi'
 import { useSendTransaction, useWallets } from '@privy-io/react-auth'
 import { encodeFunctionData, type Abi, type Address, type Hex } from 'viem'
 import { CANONICAL_CHAIN } from '@/lib/contracts/addresses'
+import { useAccountHasBytecode } from '@/hooks/useAccountHasBytecode'
 
 // Drop-in replacement for wagmi's useWriteContract that has Privy pay the gas for embedded wallets.
 //
@@ -56,6 +57,8 @@ export function useSponsoredWriteContract() {
 
   // The Privy embedded wallet wagmi is signing with, if any. External wallets resolve to undefined.
   const embedded = useMemo(() => findEmbedded(wallets, address), [address, wallets])
+  const isExternalWallet = walletsReady && !embedded
+  const accountHasBytecode = useAccountHasBytecode(address, isExternalWallet)
 
   // Latest wallet state for send(), which may run before Privy's wallet list has loaded (a brand-new
   // user clicking Deploy right after sign-in). Routing on an empty list would silently fall back to
@@ -101,9 +104,8 @@ export function useSponsoredWriteContract() {
     // True when the signer is a Privy embedded wallet, so its canonical-chain writes (every caller
     // passes chainId: CANONICAL_CHAIN.id, which is what send() routes on) are gas-sponsored.
     sponsored: !!embedded,
-    // Whether balance checks should hold ETH back for gas. Only once Privy's wallets have loaded and
-    // the signer is definitely not sponsored: before that, reserving gas would block a brand-new
-    // 0-ETH embedded user whose payment send() is about to sponsor.
-    needsGasReserve: walletsReady && !embedded,
+    isExternalWallet,
+    // Smart accounts and embedded wallets let the submitting wallet handle gas.
+    needsGasReserve: isExternalWallet && !accountHasBytecode,
   }
 }
