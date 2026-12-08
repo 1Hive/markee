@@ -361,6 +361,25 @@ export class MarkeeClient {
     if (result.stage !== 'prerequisite') this.options.onEvent?.({ type: 'confirmed', hash: result.hash });
     return result;
   }
+  private safeSearchBefore = new Map<string, number>();
+  async verifySafeProposal(operation: WalletRecovery): Promise<TransactionResult | null> {
+    const id = operation.preparation.id;
+    const found = this.recovery.all().find(({ record }) => record.preparation.id === id && record.safeProposal && record.phase !== 'confirmed');
+    if (!found || !operation.safeProposal) return null;
+    const before = this.safeSearchBefore.get(id);
+    const { result, before: next } = await this.recoveryClient(found.origin).request<{ result: TransactionResult | null; before?: number }>('verify', {
+      id, mode: 'safe', ...(before !== undefined ? { before } : {}),
+    });
+    if (!this.recovery.all().some(({ record }) => record.preparation.id === id && record.safeProposal && record.phase !== 'confirmed')) return null;
+    if (next === undefined) this.safeSearchBefore.delete(id);
+    else this.safeSearchBefore.set(id, next);
+    if (result?.status !== 'confirmed') return null;
+    this.safeSearchBefore.delete(id);
+    this.recovery.set({ version: 2, phase: 'confirmed', mode: 'batch', preparation: operation.preparation, hash: result.hash, at: Date.now() }, found.origin);
+    this.options.onEvent?.({ type: 'confirmed', hash: result.hash });
+    return result;
+  }
+
   /** Stop tracking a Safe proposal locally. Its status in Safe is unaffected. */
   abandonSafeProposal(operation: WalletRecovery): void {
     const found = this.recovery.all().find(({ record }) => record.preparation.id === operation.preparation.id);
@@ -369,6 +388,7 @@ export class MarkeeClient {
       throw new MarkeeError('This Safe proposal is no longer pending. Refresh to see its status.', 'NO_RECOVERY');
     }
     this.recovery.clear(found.record.preparation, found.origin);
+    this.safeSearchBefore.delete(operation.preparation.id);
   }
 
   /** Attach a hash found in wallet activity to an ambiguous submission, then verify it on Markee's API. */

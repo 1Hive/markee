@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { MarkeeClient, moderationParams } from '../src/client';
 import { parseEth, escapeHtml } from '../src/amount';
+import { SDK_VERSION } from '../src/version';
 import type { Address, EIP1193Provider, PreparedAction } from '../src/types';
 
 const account: Address = '0x1111111111111111111111111111111111111111';
@@ -111,7 +112,8 @@ test('snapshot and preparation identify the SDK version without changing the v1 
   await client.snapshot(preparation().placement);
   await client.prepare(preparation().placement, { kind: 'edit-message', markee: other, message: 'hello' });
   await client.verifySite(preparation().placement, 'https://example.org');
-  assert.deepEqual(urls.map(url => url.searchParams.get('client')), ['markee-sdk@0.1.0-beta.25', 'markee-sdk@0.1.0-beta.25', null]);
+  const marker = `markee-sdk@${SDK_VERSION}`;
+  assert.deepEqual(urls.map(url => url.searchParams.get('client')), [marker, marker, null]);
   assert.equal(urls[0].searchParams.has('placement'), true);
 });
 

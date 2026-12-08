@@ -8,7 +8,7 @@ import { isHex, type Hex } from 'viem';
 import { createHash } from 'node:crypto';
 import { executeAdmin, operationStatus } from '@/lib/sdk/operations';
 import { snapshot, resolvePlacement } from '@/lib/sdk/snapshot';
-import { prepare, verifyEnvelope, verifyTransaction } from '@/lib/sdk/transactions';
+import { findSafeExecution, prepare, verifyEnvelope, verifyTransaction } from '@/lib/sdk/transactions';
 import { address, object, parseAction, placement, SDKError } from '@/lib/sdk/validation';
 import { readLimitedJsonBody, RequestBodyTooLargeError } from '@/lib/sdk/gardens/body';
 import { cors, rateLimit } from '@/lib/sdk/http';
@@ -138,6 +138,11 @@ async function handle(request: NextRequest, context: { params: Promise<{ path: s
       }
       if (path === 'verify') {
         if (typeof body.id !== 'string') throw new SDKError('INVALID_PREPARATION', 'A preparation ID is required.');
+        if (body.mode === 'safe') {
+          const before = body.before;
+          if (before !== undefined && (typeof before !== 'number' || !Number.isSafeInteger(before) || before < 0)) throw new SDKError('INVALID_BLOCK', 'Invalid Safe execution search range.');
+          return cors(NextResponse.json(await findSafeExecution(body.id, before)), request);
+        }
         return cors(NextResponse.json(await verifyTransaction(body.id, hash(body.hash), body.mode === 'batch' ? 'batch' : 'direct', body.step as number | undefined)), request);
       }
       if (path === 'views') {

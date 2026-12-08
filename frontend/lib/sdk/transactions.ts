@@ -1,7 +1,7 @@
 import type { ModerationSeverity } from '../moderation/severity';
 import { checkDraft, autoEnabled } from '../moderation/automatic';
 import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
-import { decodeEventLog, encodeAbiParameters, encodeFunctionData, formatEther, toHex, zeroAddress, type Address, type Hex } from 'viem';
+import { decodeEventLog, encodeAbiParameters, encodeFunctionData, formatEther, parseAbiItem, toHex, zeroAddress, type Address, type Hex } from 'viem';
 import type { Action, Placement, PreparedAction, TransactionResult } from '../../../packages/sdk/src/types';
 import { boardABI, gdaABI, messageABI, poolABI, tokenABI } from './abi';
 import { getEnvPublicClient, resolveClientChain } from './chains';
@@ -317,7 +317,7 @@ export async function verifyTransaction(id: string, hash: Hex, mode: 'direct' | 
         return { ...result, createdMarkee };
       }
     }
-    let trace: CallTrace; CallTrace;
+    let trace: CallTrace;
     try {
       trace = await (client.request as unknown as (args: { method: string; params: unknown[] }) => Promise<CallTrace>)({ method: 'debug_traceTransaction', params: [hash, { tracer: 'callTracer' }] });
     } catch { throw new SDKError('BATCH_VERIFICATION_UNAVAILABLE', 'Unable to verify this wallet batch yet. Check its status later; do not send another payment.', 503); }
@@ -355,4 +355,38 @@ export async function verifyTransaction(id: string, hash: Hex, mode: 'direct' | 
   if (prepared.action.kind === 'settle') result.settlement = settled ? 'paid' : 'deferred';
   await invalidateVerifiedDisplay(tx.chainId, hash);
   return result;
+}
+
+const safeExecutionSuccess = parseAbiItem('event ExecutionSuccess(bytes32 indexed txHash,uint256 payment)');
+
+export async function findSafeExecution(id: string, before?: number) {
+  const prepared = verifyEnvelope(id);
+  if (prepared.transaction.chainId !== 8453) throw new SDKError('INVALID_PREPARATION', 'Safe recovery is available on Base.');
+  const client = getEnvPublicClient(8453);
+  const latest = await client.getBlock();
+  const age = latest.timestamp - BigInt(Math.floor(prepared.issuedAt / 1000));
+  // Base uses two-second block intervals. Include a margin around the review boundary.
+  const lookback = (age > 0n ? age / 2n : 0n) + 16n;
+  const floor = latest.number > lookback ? latest.number - lookback : 0n;
+  const to = before === undefined || BigInt(before) > latest.number ? latest.number : BigInt(before);
+  const recentFrom = latest.number - floor > 499n ? latest.number - 499n : floor;
+  const older = before !== undefined && to < recentFrom && to >= floor;
+  const from = older && to - floor > 499n ? to - 499n : floor;
+  const filter = { address: prepared.transaction.from, event: safeExecutionSuccess };
+  const [recent, history] = await Promise.all([
+    client.getLogs({ ...filter, fromBlock: recentFrom, toBlock: latest.number }),
+    older ? client.getLogs({ ...filter, fromBlock: from, toBlock: to }) : [],
+  ]);
+  const logs = [...history, ...recent];
+  const hashes = new Set(logs.slice().reverse().flatMap(log => log.transactionHash ? [log.transactionHash] : []));
+  for (const hash of hashes) {
+    try {
+      const result = await verifyTransaction(id, hash, 'batch');
+      if (result.status !== 'reverted') return { result };
+    } catch (error) {
+      if (!(error instanceof SDKError) || (error.code !== 'TRANSACTION_MISMATCH' && error.code !== 'BATCH_VERIFICATION_UNAVAILABLE')) throw error;
+    }
+  }
+  const next = older ? from : recentFrom;
+  return { result: null, ...(next > floor ? { before: Number(next - 1n) } : {}) };
 }

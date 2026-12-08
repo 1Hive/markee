@@ -93,6 +93,11 @@ footer{flex-shrink:0;padding:14px 20px;border-top:1px solid var(--markee-border)
 .review-callout p,.review-callout ul,.review-callout ol{margin:6px 0 0;font-size:12px;line-height:1.5}
 .review-callout ul,.review-callout ol{padding-inline-start:16px}
 .review-callout li+li{margin-top:4px}
+.stream-next-steps{padding:14px 16px;border-inline-start:3px solid var(--markee-link);border-radius:var(--markee-control-radius);background:var(--markee-info);color:var(--markee-info-text);font-size:12px;line-height:1.5}
+.stream-next-steps strong{font-size:13px}
+.stream-next-steps ol{margin:7px 0 0;padding-inline-start:18px}
+.stream-next-steps li+li{margin-top:4px}
+.stream-next-steps p{margin:9px 0 0}
 .review-details{font-size:11px;color:var(--markee-muted)}
 .review-details summary{cursor:pointer;color:var(--markee-link);font-size:12px}
 .review-details .review-row{font-size:11px;padding:7px 0}

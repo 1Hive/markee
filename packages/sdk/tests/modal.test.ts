@@ -14,6 +14,35 @@ test('cancelling the wallet request preserves the review and enables retry', asy
 });
 
 const address = '0x1111111111111111111111111111111111111111';
+test('Stop streaming submits directly to the wallet and then tracks the transaction', async () => {
+  const modal = Object.create(MarkeeModal.prototype);
+  const placement = { kind: 'board', chainId: 8453, address };
+  const preparation = { id: 'stop-review', action: { kind: 'stop' } };
+  const pending = { preparation, hash: '0x1234' };
+  const steps: string[] = [];
+  Object.assign(modal, {
+    account: address, options: { placement },
+    client: {
+      async prepare(selectedPlacement: unknown, action: unknown) {
+        assert.equal(selectedPlacement, placement);
+        assert.deepEqual(action, { kind: 'stop' });
+        steps.push('prepare');
+        return preparation;
+      },
+      async submit(review: unknown) {
+        assert.equal(review, preparation);
+        assert.equal(modal.review, undefined);
+        steps.push('wallet');
+        return pending;
+      },
+    },
+    render() { assert.equal(modal.review, undefined); },
+    poll() { assert.equal(modal.pending, pending); steps.push('poll'); },
+  });
+  await modal.stopStreaming();
+  assert.deepEqual(steps, ['prepare', 'wallet', 'poll']);
+});
+
 function view(account: string | null, available = true) {
   const modal = Object.create(MarkeeModal.prototype);
   Object.assign(modal, { account, tab: 'main', cardAvailable: available, checkoutChecked: true,
@@ -165,7 +194,8 @@ test('the For Rent review groups guidance into bullets and explains the wallet c
   assert.match(modal.footerHtml(), /Approve streaming · 1 of 2/);
 
   modal.streamConfirmation = 'safe';
-  assert.match(modal.reviewHtml(), /One Safe proposal/);
+  assert.match(modal.reviewHtml(), /class="stream-next-steps">\s*<strong>What happens next/);
+  assert.match(modal.reviewHtml(), /<li>Sign and execute it in Safe/);
   assert.match(modal.footerHtml(), /Propose Safe transaction/);
 
   modal.review = { ...first, id: 'purchase', prerequisites: undefined };
@@ -530,19 +560,17 @@ test('stream confirmation keeps the review height across pending and second revi
   assert.match(root.innerHTML, /class="panel stream-payment" style="height:586px"/);
 });
 
-test('Safe recovery presents one title and a labeled execution form', () => {
+test('Safe recovery presents only the Safe queue link in its body', () => {
   const modal = Object.create(MarkeeModal.prototype);
   modal.pending = { phase: 'submitting', safeProposal: true };
   assert.equal(modal.title(), 'Waiting for Safe execution');
   const html = modal.safeExecutionHtml(address);
   assert.match(html, /https:\/\/app\.safe\.global\/transactions\/queue\?safe=base:0x1111111111111111111111111111111111111111/);
-  assert.match(html, /<label for="safe-execution-hash">Execution transaction hash<\/label>/);
-  assert.match(html, /<input id="safe-execution-hash" name="recovery-hash"/);
-  assert.match(html, /<button type="submit" class="btn primary">Verify execution<\/button>/);
-  assert.doesNotMatch(html, /<h2>/);
+  assert.match(html, /Open Safe queue/);
+  assert.doesNotMatch(html, /<h2>|<input|<button|<form/);
 });
 
-test('Safe execution verification reads the transaction hash before the busy render replaces the input', async () => {
+test('manual verification reads the transaction hash before the busy render replaces the input', async () => {
   const modal = Object.create(MarkeeModal.prototype);
   const hash = '0x0c89aada3f06d12462f2374a12c113cd4e8a883f510377013647d813cf424d1a';
   const input = { value: hash };

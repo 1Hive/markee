@@ -462,6 +462,11 @@ test('a preauthorized Safe sends a direct proposal and can start over during ver
   const next = await client.submit({ ...preparation, id: 'new-review' });
   assert.equal(next.preparation.id, 'new-review');
   assert.equal(sends, 2);
+  assert.ok('phase' in next && next.safeProposal);
+  const automatic = client.verifySafeProposal(next);
+  finishVerification(Response.json({ result: { status: 'confirmed', hash } }));
+  assert.equal((await automatic)?.hash, hash);
+  assert.equal(client.pendingOperation(preparation.placement, account), undefined);
 });
 
 test('Safe Wallet receives both calls and its repeated execution receipts are verified once', async t => {
