@@ -82,21 +82,22 @@ export function ConnectButton({ compactOnPhone = false }: { compactOnPhone?: boo
   const { wallets } = useWallets()
   const { setActiveWallet } = useSetActiveWallet()
   const pairingSafe = useRef(false)
-  const [pairedAddress, setPairedAddress] = useState<string>()
+  const [pairedWallet, setPairedWallet] = useState<{ address: string; connectorType: string; walletClientType: string }>()
   const { connectWallet } = useConnectWallet({
     onSuccess: ({ wallet }) => {
-      if (pairingSafe.current) setPairedAddress(wallet.address)
+      if (pairingSafe.current) setPairedWallet({ address: wallet.address, connectorType: wallet.connectorType, walletClientType: wallet.walletClientType })
       pairingSafe.current = false
     },
     onError: () => { pairingSafe.current = false },
   })
   useEffect(() => {
-    if (!pairedAddress) return
-    const wallet = wallets.find(candidate => candidate.address.toLowerCase() === pairedAddress.toLowerCase())
+    if (!pairedWallet) return
+    const wallet = wallets.find(candidate => candidate.address.toLowerCase() === pairedWallet.address.toLowerCase()
+      && candidate.connectorType === pairedWallet.connectorType && candidate.walletClientType === pairedWallet.walletClientType)
     if (!wallet) return
     setActiveWallet(wallet)
-    setPairedAddress(undefined)
-  }, [pairedAddress, wallets, setActiveWallet])
+    setPairedWallet(undefined)
+  }, [pairedWallet, wallets, setActiveWallet])
   const { address } = useAccount()
   const connections = useConnections()
   const { disconnectAsync } = useDisconnect()
