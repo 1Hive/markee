@@ -317,6 +317,8 @@ export function MarkeeCard({
   })
 
   const hasMinBalance = balance ? balance >= MARKEE_THRESHOLD : false
+  // Declared before any size branch returns, so the hook order never depends on `size`.
+  const [isCardHovering, setIsCardHovering] = useState(false)
 
   // List view (compact, single line)
   if (size === 'list') {
@@ -350,8 +352,6 @@ export function MarkeeCard({
 
   // Hero view (rank #1)
   if (size === 'hero') {
-    const [isCardHovering, setIsCardHovering] = useState(false)
-
     return (
       <div 
         className="relative bg-gradient-to-r from-[#F897FE]/20 to-[#7C9CFF]/20 rounded-xl shadow-lg p-8 mb-6"
@@ -417,8 +417,6 @@ export function MarkeeCard({
 
   // Large view (ranks 2-3)
   if (size === 'large') {
-    const [isCardHovering, setIsCardHovering] = useState(false)
-
     return (
       <div 
         className="relative bg-[#0A0F3D] rounded-lg shadow-md p-6 h-full flex flex-col"
@@ -494,8 +492,6 @@ export function MarkeeCard({
 
   // Medium view (ranks 4-26)
   if (size === 'medium') {
-    const [isCardHovering, setIsCardHovering] = useState(false)
-
     return (
       <div 
         className="relative bg-[#0A0F3D] rounded-lg shadow-sm p-4 h-full flex flex-col"

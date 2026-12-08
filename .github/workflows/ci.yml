@@ -44,6 +44,11 @@ jobs:
       - name: Typecheck
         run: npm run typecheck
 
+      # Errors fail the job; warnings (unused code, `any`, unescaped quotes, <img>) are reported only.
+      # Vercel's preview build is the build check: no `next build` here.
+      - name: Lint
+        run: npm run lint
+
       - name: Embed prompt matches the reference modals
         run: npm run test:embed-prompt
 

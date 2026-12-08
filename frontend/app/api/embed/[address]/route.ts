@@ -91,7 +91,7 @@ export async function GET(
   let name            = ''
   let totalFundsAdded = '0'
   let owner: string | null = null
-  let flagged         = false
+  const flagged       = false
 
   const ZERO = '0x0000000000000000000000000000000000000000'
   if (topMarkeeAddress && topMarkeeAddress !== ZERO) {
