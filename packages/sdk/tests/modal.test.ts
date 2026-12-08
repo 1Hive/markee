@@ -139,14 +139,26 @@ test('a new rental bid starts at the rounded WIN amount while a winning backer r
   modal.snapshot.wallet = { eth: '1000000000000000000', ethx: '0', backedMarkee: address, flowRate: '380517504', runwaySeconds: null };
   assert.match(modal.fundingHtml(leader), /name="amount"[^>]*value="0\.001"/);
 });
-test('the For Rent explanation appears on the payment review', () => {
+test('the For Rent review groups guidance into bullets and adds authorization only when needed', () => {
   const modal = rentView(address);
-  modal.review = {
+  const review = {
     action: { kind: 'stream', markee: address, monthlyAmount: '2000000000000000' },
     transaction: { from: address, to: address, chainId: 8453, value: '0x0' },
     review: { title: 'Start your rental stream', lines: [], estimatedGasCost: '1', reward: '' },
   };
-  assert.match(modal.reviewHtml(), /Unspent rent is refunded while your message is not the winner\. You can stop streaming at any time\./);
+  modal.review = review;
+  const html = modal.reviewHtml();
+  const notes = html.match(/<section class="review-callout"><strong>How your stream works<\/strong><ul>(.*?)<\/ul>/)?.[1];
+  assert.ok(notes);
+  assert.deepEqual(Array.from(notes.matchAll(/<li>(.*?)<\/li>/g), match => match[1]), [
+    'Your stream continues until you stop it.',
+    'Anyone can outbid your message.',
+    'If you are connected to the refund pool, it offsets rent while your message is not winning.',
+  ]);
+  assert.doesNotMatch(html, /Unspent rent is refunded|authorize first/);
+
+  modal.review = { ...review, prerequisites: [{ from: address, to: address, chainId: 8453, value: '0x0' }] };
+  assert.match(modal.reviewHtml(), /<li>[^<]+authorize first, then review again to start the stream\.<\/li><\/ul>/);
 });
 
 test('payment review follows the compact Gardens summary without hiding transaction facts', () => {
@@ -194,7 +206,7 @@ test('rental payment review shows monthly rate and immediate ETH deposit', () =>
   const html = modal.reviewHtml();
   assert.match(html, /<span>Paying<\/span><strong>0\.002 ETHx\/mo<\/strong>/);
   assert.match(html, /<span>Depositing now<\/span><strong>0\.001 ETH<\/strong>/);
-  assert.match(html, /Your bid streams until you stop it/);
+  assert.match(html, /How your stream works/);
   assert.doesNotMatch(html.split('<summary>Transaction details</summary>')[0], /Wrap 0\.001 ETH into ETHx/);
   const details = html.split('<summary>Transaction details</summary>')[1].split('</details>')[0];
   assert.equal((details.match(/class="review-row"/g) || []).length, 4);

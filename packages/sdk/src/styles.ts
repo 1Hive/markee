@@ -82,7 +82,9 @@ footer{flex-shrink:0;padding:14px 20px;border-top:1px solid var(--markee-border)
 .review-row strong{text-align:right;font-family:ui-monospace,monospace;font-size:13px;overflow-wrap:anywhere}
 .review-callout{padding:16px;border:1px solid var(--markee-accent-border);border-radius:var(--markee-control-radius);background:var(--markee-accent-surface);color:var(--markee-accent-surface-text)}
 .review-callout strong{display:block;font-family:ui-monospace,monospace;font-size:13px;line-height:1.45}
-.review-callout p{margin:6px 0 0;font-size:12px;line-height:1.5}
+.review-callout p,.review-callout ul{margin:6px 0 0;font-size:12px;line-height:1.5}
+.review-callout ul{padding-inline-start:16px}
+.review-callout li+li{margin-top:4px}
 .review-details{font-size:11px;color:var(--markee-muted)}
 .review-details summary{cursor:pointer;color:var(--markee-link);font-size:12px}
 .review-details .review-row{font-size:11px;padding:7px 0}
