@@ -1,6 +1,6 @@
 import { existsSync, readFileSync, writeFileSync } from 'fs'
 import { join } from 'path'
-import { encodeFunctionData, parseAbi, parseEther } from 'viem'
+import { encodeAbiParameters, encodeFunctionData, keccak256, pad, parseAbi, parseEther } from 'viem'
 import { ANVIL, APP_PORT, E2E_ACCOUNT, FORK_BLOCK, KV, KV_TOKEN } from './env'
 
 // Every run starts from the same chain state and an empty KV, even when Playwright reuses an Anvil
@@ -13,6 +13,7 @@ const SNAPSHOT_FILE = join(__dirname, '.anvil-snapshot')
 const INSTANCE_FILE = join(__dirname, '.anvil-instance')
 const FOR_SALE_BOARD = '0xa52EB22029677029D4e609aD5e54ca6552c0B31F'
 const BOARD_BEACONS = join(__dirname, 'board-beacons.json')
+const STREAMING_UPGRADE = join(__dirname, 'streaming-upgrade.json')
 
 async function rpc<T = unknown>(method: string, params: unknown[]): Promise<T> {
   const res = await fetch(ANVIL, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }) })
@@ -39,6 +40,7 @@ export default async function globalSetup() {
       throw new Error('The E2E fork cannot restore its clean snapshot. Restart the local fork server before retrying.')
     }
     await deployBoardBeacons()
+    await installStreamingUpgrade()
     await rpc('eth_call', [{
       from: E2E_ACCOUNT,
       to: FOR_SALE_BOARD,
@@ -57,7 +59,7 @@ export default async function globalSetup() {
 // The pinned block predates the beacon-backed v1.4 factories and migrators. Replaying the recorded
 // mainnet deployment from the same deployer and starting nonce recreates them at their real addresses,
 // so the fork matches production before any board has migrated.
-async function deployBoardBeacons() {
+export async function deployBoardBeacons() {
   const { deployer, nonce, transactions } = JSON.parse(readFileSync(BOARD_BEACONS, 'utf8')) as {
     deployer: string; nonce: string; transactions: { to: string | null; data: string; gas: string; address?: string }[]
   }
@@ -79,6 +81,25 @@ async function deployBoardBeacons() {
     }
   }
   await rpc('anvil_stopImpersonatingAccount', [deployer])
+}
+
+// The replayed deployment carries the streaming implementation of its day. Production has since
+// upgraded the streaming beacon (streaming-upgrade.json, from record-streaming-upgrade.mjs), so put the
+// live implementation's code at its real address and point the beacon at it, as executeUpgrade() would
+// after its delay. Writing storage avoids warping time, which the other specs depend on. Storage slots
+// are from `forge inspect StreamingBoardBeacon storageLayout`: implementation 0, isPausable 10.
+export async function installStreamingUpgrade() {
+  const { beacon, implementation, code, pausable } = JSON.parse(readFileSync(STREAMING_UPGRADE, 'utf8')) as {
+    beacon: string; implementation: string; code: string; pausable: string[]
+  }
+  await rpc('anvil_setCode', [implementation, code])
+  await rpc('anvil_setStorageAt', [beacon, pad('0x0'), pad(implementation as `0x${string}`)])
+  for (const selector of pausable) {
+    const slot = keccak256(encodeAbiParameters([{ type: 'bytes4' }, { type: 'uint256' }], [selector as `0x${string}`, 10n]))
+    await rpc('anvil_setStorageAt', [beacon, slot, pad('0x1')])
+  }
+  const routed = await rpc<string>('eth_call', [{ to: beacon, data: encodeFunctionData({ abi: parseAbi(['function implementation() view returns (address)']), functionName: 'implementation' }) }, 'latest'])
+  if (`0x${routed.slice(-40)}`.toLowerCase() !== implementation.toLowerCase()) throw new Error('Streaming beacon upgrade did not take on the fork')
 }
 
 // The first request to each route compiles it (next dev) and makes Anvil fetch the factories' log

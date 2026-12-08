@@ -1,0 +1,79 @@
+name: Contracts
+
+# The board contracts (default Foundry profile): unit and Base fork tests, and the EIP-170 size
+# limit. The revenue suite has its own workflow (revenue-contracts.yml).
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'contracts/**'
+      - 'test/**'
+      - 'script/**'
+      - 'lib/**'
+      - 'foundry.toml'
+      - 'remappings.txt'
+      - 'package.json'
+      - 'package-lock.json'
+      - '.github/workflows/contracts.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'contracts/**'
+      - 'test/**'
+      - 'script/**'
+      - 'lib/**'
+      - 'foundry.toml'
+      - 'remappings.txt'
+      - 'package.json'
+      - 'package-lock.json'
+      - '.github/workflows/contracts.yml'
+  workflow_dispatch:
+
+concurrency:
+  group: contracts-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  contracts:
+    name: Contracts
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      # The fork tests pin historical Base blocks, so this must serve archive state. The E2E project's
+      # key when available; otherwise Base's public endpoint, which also serves history.
+      BASE_RPC_URL: ${{ secrets.E2E_FORK_RPC_URL || 'https://mainnet.base.org' }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - uses: foundry-rs/foundry-toolchain@v1
+        with:
+          version: v1.5.0
+          cache: false
+
+      # Solidity dependencies (OpenZeppelin, Superfluid) come from node_modules; see remappings.txt.
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+
+      # Fork tests read pinned blocks only, so their RPC responses never change: cache them.
+      - name: Restore fork RPC cache
+        uses: actions/cache@v4
+        with:
+          path: ~/.foundry/cache/rpc
+          key: forge-rpc-v1-${{ hashFiles('test/**/*.sol') }}
+          restore-keys: forge-rpc-v1-
+
+      # --sizes fails if any contract exceeds EIP-170 (24,576 bytes). StreamingLeaderboard sits close to it.
+      - name: Build and check contract sizes
+        run: forge build --sizes
+
+      - name: Tests (unit and Base fork)
+        run: forge test

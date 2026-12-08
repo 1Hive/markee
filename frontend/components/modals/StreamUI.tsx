@@ -1,7 +1,7 @@
 'use client'
 
 import { useState } from 'react'
-import { parseEther, formatEther } from 'viem'
+import { formatEther } from 'viem'
 import { formatUsd } from '@/lib/utils'
 import { formatRunwayShort, formatEthxBalanceDisplay, DISPLAY_DUST_WEI } from '@/lib/superfluid/streaming'
 import { ModeratedContent } from '@/components/moderation'
@@ -39,33 +39,9 @@ export function btnStyle(primary: boolean, disabled = false): React.CSSPropertie
 }
 
 // ── Input helpers ──────────────────────────────────────────────────────────────
-// Normalizes a typed amount, or returns null to keep the previous value. A comma is accepted as the
-// decimal separator, and when both kinds appear the last one is the decimal point. Anything else, or
-// more than 9 digits on either side, is refused rather than silently rewritten.
-export function sanitizeDecimalInput(raw: string): string | null {
-  const value = raw.replace(/\s/g, '')
-  if (/[^0-9.,]/.test(value)) return null
-  const separators = value.match(/[.,]/g) ?? []
-  let normalized = value
-  if (separators.length) {
-    const decimal = separators[separators.length - 1]
-    const thousands = decimal === '.' ? ',' : '.'
-    if (separators.filter(c => c === decimal).length > 1) return null
-    normalized = value.split(thousands).join('').replace(decimal, '.')
-  }
-  const [intPart, fracPart] = normalized.split('.')
-  if ((intPart ?? '').length > 9 || (fracPart ?? '').length > 9) return null
-  return normalized
-}
-
-// Parses what the sanitizer lets through, including ".1" and "1.", to wei. 0n on anything invalid.
-export function parseEthInput(value: string): bigint {
-  if (!value) return 0n
-  let v = value.startsWith('.') ? `0${value}` : value
-  if (v.endsWith('.')) v = v.slice(0, -1)
-  if (!v) return 0n
-  try { return parseEther(v) } catch { return 0n }
-}
+// Pure, in lib/amountInput so tests can import them without this module's client-only imports.
+import { sanitizeDecimalInput, parseEthInput } from '@/lib/amountInput'
+export { sanitizeDecimalInput, parseEthInput }
 
 // Refetch-interval policy for reads that gate a modal: poll every few seconds only while the read
 // has no data yet, so a failed or rate-limited first fetch resolves itself in seconds. Without this
