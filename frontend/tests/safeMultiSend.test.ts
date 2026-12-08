@@ -99,3 +99,13 @@ test('a returned hash counts as executed only if the chain has the transaction',
   const proposal = { getTransaction: async () => { throw new Error('TransactionNotFoundError') } }
   assert.equal(await isOnChainTransaction(proposal as never, hash, 3, 0), false, 'a Safe proposal hash never appears')
 })
+
+test('a preauthorized Safe proposes the board call directly with its ETH value', () => {
+  const call = { ...calls[0], value: 5n }
+  assert.deepEqual(safeMultiSendRequest(SAFE, [call]), {
+    from: SAFE,
+    to: BOARD,
+    data: encodeFunctionData({ abi: BOARD_ABI, functionName: 'createMarkee', args: ['hi', ''] }),
+    value: '0x5',
+  })
+})

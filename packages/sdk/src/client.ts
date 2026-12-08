@@ -1,6 +1,7 @@
 import { PRODUCTION_API_URL, storageOrigins } from './storage-origins.js';
 import { SDK_VERSION } from './version.js';
 import { errorMessage } from './errors.js';
+import { canCheckRabbySafe, isRabbySafe, safeMultiSendRequest } from './safe-multisend.js';
 import { WalletRecoveryStore, RECOVERY_BLOCKED, RECOVERY_STORAGE, recoveryStorage, sameWalletPlacement, type WalletRecovery } from './wallet-recovery.js';
 import type { MessageCheck, Action, ModerationOptions, ModerationSeverity, Address, AdminOperation, AdminResult, Authorization, BridgeStatus, ClaimQuote, EIP1193Provider, Hex, Placement, PreparedAction, SDKOptions, Snapshot, SiteVerification, TransactionResult } from './types.js';
 
@@ -190,6 +191,36 @@ export class MarkeeClient {
       throw error;
     } finally { this.sending = false; }
   }
+  private async supportsAtomicCalls(provider: EIP1193Provider, chainId: number, from: Address): Promise<boolean> {
+    try {
+      const response = await provider.request({ method: 'wallet_getCapabilities', params: [from, [`0x${chainId.toString(16)}`]] });
+      const capabilities = response && typeof response === 'object' ? response as Record<string, unknown> : {};
+      const chain = capabilities[`0x${chainId.toString(16)}`];
+      const onChain = chain && typeof chain === 'object' ? chain as Record<string, unknown> : capabilities;
+      const atomic = onChain.atomic as { status?: unknown } | undefined;
+      const legacy = onChain.atomicBatch as { supported?: unknown } | undefined;
+      return atomic?.status === 'supported' || legacy?.supported === true;
+    } catch {
+      return false;
+    }
+  }
+  /** Preview the stream confirmation flow without switching chains or opening a signing prompt. */
+  async streamConfirmation(preparation: PreparedAction): Promise<'batch' | 'safe' | 'direct' | 'unknown'> {
+    try {
+      const provider = await this.provider();
+      if (!provider) return 'unknown';
+      const account = await this.account();
+      if (!account || account.toLowerCase() !== preparation.transaction.from.toLowerCase()) return 'unknown';
+      if (await this.supportsAtomicCalls(provider, preparation.transaction.chainId, account)) return 'batch';
+      if (canCheckRabbySafe(provider, preparation)) {
+        if (Number(await provider.request({ method: 'eth_chainId' })) !== preparation.transaction.chainId) return 'unknown';
+        if (await isRabbySafe(provider, preparation)) return 'safe';
+      }
+      return 'direct';
+    } catch {
+      return 'unknown';
+    }
+  }
   /** EIP-5792 capable wallets may return a batch ID before an on-chain hash exists. */
   async submit(preparation: PreparedAction): Promise<PendingWalletOperation> {
     if (this.sending || this.discoveringWallet) throw new MarkeeError('A wallet request is already in progress.');
@@ -199,17 +230,17 @@ export class MarkeeClient {
     const chainId = `0x${preparation.transaction.chainId.toString(16)}`;
     let atomic = false;
     let provider: EIP1193Provider;
+    let walletAccount: Address;
     this.discoveringWallet = true;
     try {
       provider = await this.ensureWallet(preparation.transaction.from, preparation.transaction.chainId);
-      try {
-        const response = await provider.request({ method: 'wallet_getCapabilities', params: [preparation.transaction.from, [chainId]] });
-        const capabilities = response && typeof response === 'object' ? response as Record<string, unknown> : {};
-        const onChain = capabilities[chainId] && typeof capabilities[chainId] === 'object' ? capabilities[chainId] as Record<string, unknown> : capabilities;
-        const status = onChain.atomic as { status?: unknown } | undefined;
-        const legacy = onChain.atomicBatch as { supported?: unknown } | undefined;
-        atomic = status?.status === 'supported' || legacy?.supported === true;
-      } catch { /* Wallets without capability discovery keep the existing direct path. */ }
+      const account = await this.account();
+      if (!account || account.toLowerCase() !== preparation.transaction.from.toLowerCase()) {
+        throw new MarkeeError('Your wallet account changed. Review this action again.', 'ACCOUNT_CHANGED');
+      }
+      walletAccount = account;
+      atomic = await this.supportsAtomicCalls(provider, preparation.transaction.chainId, walletAccount);
+      if (!atomic && await isRabbySafe(provider, preparation)) return await this.submitSafe(provider, preparation);
     } finally { this.discoveringWallet = false; }
     if (!atomic) return this.submitDirect(preparation);
     if (this.sending || this.pendingOperation(preparation.placement, preparation.transaction.from)) throw new MarkeeError(RECOVERY_BLOCKED, 'PENDING_TRANSACTION');
@@ -218,7 +249,7 @@ export class MarkeeClient {
       if (preparation.expiresAt <= Date.now()) throw new MarkeeError('This review expired. Prepare the action again.', 'REVIEW_EXPIRED');
       this.recovery.set({ version: preparation.prerequisites?.length ? 3 : 2, phase: 'submitting', mode: 'batch', preparation, at: Date.now() });
       const tx = preparation.transaction;
-      const response = await provider.request({ method: 'wallet_sendCalls', params: [{ version: '2.0.0', chainId, from: tx.from,
+      const response = await provider.request({ method: 'wallet_sendCalls', params: [{ version: '2.0.0', chainId, from: walletAccount,
         atomicRequired: true, calls: [...(preparation.prerequisites ?? []), tx].map(call => ({ to: call.to, data: call.data, value: call.value })) }] });
       const batchId = response && typeof response === 'object' ? (response as { id?: unknown }).id : undefined;
       if (typeof batchId !== 'string' || batchId.length > 258 || !/^0x[\da-f]+$/i.test(batchId)) throw new MarkeeError(RECOVERY_BLOCKED, 'BATCH_ID_UNKNOWN');
@@ -227,10 +258,35 @@ export class MarkeeClient {
       return record;
     } catch (error) {
       if (isDefinitelyNotSent(error)) this.recovery.clear(preparation);
-      if (isBatchUnsupported(error)) { this.sending = false; return this.submitDirect(preparation); }
+      if (isBatchUnsupported(error)) {
+        if (await isRabbySafe(provider, preparation)) return await this.submitSafe(provider, preparation);
+        this.sending = false;
+        return this.submitDirect(preparation);
+      }
       this.options.onEvent?.({ type: 'error', message: errorMessage(error) });
       throw error;
     } finally { this.sending = false; }
+  }
+  private async submitSafe(provider: EIP1193Provider, preparation: PreparedAction): Promise<WalletRecovery> {
+    if (preparation.expiresAt <= Date.now()) throw new MarkeeError('This review expired. Prepare the action again.', 'REVIEW_EXPIRED');
+    const submitting = { version: 2, phase: 'submitting', mode: 'batch', preparation, at: Date.now(), safeProposal: true } as const;
+    this.recovery.set(submitting);
+    try {
+      const response = await provider.request({ method: 'eth_sendTransaction', params: [safeMultiSendRequest(preparation)] });
+      // Rabby can return an execution hash, a Safe proposal hash, or a Safe owner signature.
+      // Verify any hash as a batch. Keep queued proposals recoverable with their execution hash.
+      if (isHash(response)) {
+        const record = { ...submitting, phase: 'receipt-submitted', hash: response } as const;
+        this.recovery.set(record);
+        return record;
+      }
+      if (typeof response === 'string' && /^0x[\da-f]{130}$/i.test(response)) return submitting;
+      throw new MarkeeError(RECOVERY_BLOCKED, 'BATCH_ID_UNKNOWN');
+    } catch (error) {
+      if (isDefinitelyNotSent(error)) this.recovery.clear(preparation);
+      this.options.onEvent?.({ type: 'error', message: errorMessage(error) });
+      throw error;
+    }
   }
   private async submitDirect(preparation: PreparedAction): Promise<PendingTransaction> {
     const hash = await this.send(preparation);
@@ -285,9 +341,11 @@ export class MarkeeClient {
     if (!receipts.every(receipt => isHash(receipt.transactionHash) && (status.status === 200 ? receipt.status === '0x1' : receipt.status === '0x0' || receipt.status === '0x1'))) throw new MarkeeError(RECOVERY_BLOCKED, 'BATCH_UNVERIFIED');
     let awaiting = false;
     const matches: TransactionResult[] = [];
-    for (const receipt of receipts) {
+    // Safe Wallet reports the same execution receipt once per call in a batch.
+    const hashes = new Set(receipts.map(receipt => (receipt.transactionHash as Hex).toLowerCase()));
+    for (const hash of hashes) {
       let result: TransactionResult;
-      try { result = await client.request<TransactionResult>('verify', { id: operation.preparation.id, hash: receipt.transactionHash, mode: 'batch' }); }
+      try { result = await client.request<TransactionResult>('verify', { id: operation.preparation.id, hash, mode: 'batch' }); }
       catch (error) { if (error instanceof MarkeeError && error.code === 'TRANSACTION_MISMATCH') continue; throw error; }
       if (result.status === 'pending') { awaiting = true; continue; }
       matches.push(result);
@@ -306,7 +364,7 @@ export class MarkeeClient {
     if (!isHash(hash)) throw new MarkeeError('Enter an on-chain transaction hash.', 'INVALID_HASH');
     const found = this.recovery.all().find(({ record }) => record.preparation.id === operation.preparation.id);
     if (!found || found.record.phase !== 'submitting' && found.record.phase !== 'receipt-submitted') throw new MarkeeError('This request already has a wallet identifier. Check that transaction instead.', 'NO_RECOVERY');
-    const record: WalletRecovery = { version: operation.preparation.prerequisites?.length ? 3 : 2, phase: 'receipt-submitted', ...(operation.step !== undefined ? { step: operation.step } : {}), mode: operation.mode, preparation: operation.preparation, hash, at: Date.now() };
+    const record: WalletRecovery = { version: operation.preparation.prerequisites?.length ? 3 : 2, phase: 'receipt-submitted', ...(operation.safeProposal ? { safeProposal: true } : {}), ...(operation.step !== undefined ? { step: operation.step } : {}), mode: operation.mode, preparation: operation.preparation, hash, at: Date.now() };
     this.recovery.set(record, found.origin);
     return this.verifyOperation(record);
   }

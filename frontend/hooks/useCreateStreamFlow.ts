@@ -229,7 +229,7 @@ export function useCreateStreamFlow(board: Address, isOpen: boolean) {
           setMode(null)
           setCombined(false)
 
-          // Rabby proposes permission + approval + createMarkeeAndStream through Safe MultiSend.
+          // Rabby proposes the board call directly when authorized, or batches the required approvals first.
           const safeConnector = connector
           if (safeConnector && await isSafeViaRabby(address)) {
             const allowance = await publicClient.readContract({ address: ETHX, abi: erc20Abi, functionName: 'allowance', args: [address, board] })

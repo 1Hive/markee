@@ -16,7 +16,7 @@ export type WalletRecovery = (
   | { version: 2 | 3; phase: 'direct-submitted'; mode: 'direct'; preparation: PreparedAction; hash: `0x${string}`; at: number }
   | { version: 2 | 3; phase: 'receipt-submitted'; mode: 'direct' | 'batch'; preparation: PreparedAction; hash: `0x${string}`; at: number }
   | { version: 2 | 3; phase: 'confirmed'; mode: 'direct' | 'batch'; preparation: PreparedAction; hash: `0x${string}`; at: number }
-  | { version: 2 | 3; phase: 'batch-submitted'; mode: 'batch'; preparation: PreparedAction; batchId: string; at: number }) & { /** Signed prerequisite index, absent for the payment. */ step?: number };
+  | { version: 2 | 3; phase: 'batch-submitted'; mode: 'batch'; preparation: PreparedAction; batchId: string; at: number }) & { /** Signed prerequisite index, absent for the payment. */ step?: number; safeProposal?: true };
 
 function valid(record: unknown): record is WalletRecovery {
   if (!record || typeof record !== 'object') return false;
