@@ -198,6 +198,13 @@ test('the For Rent review groups guidance into bullets and explains the wallet c
   assert.match(modal.reviewHtml(), /class="stream-next-steps">\s*<strong>What happens next/);
   assert.match(modal.reviewHtml(), /<li>Sign and execute it in Safe/);
   assert.match(modal.footerHtml(), /Propose Safe transaction/);
+  // Only a Rabby Safe batching approvals (MultiSend) is told about Rabby's misleading preview.
+  assert.match(modal.reviewHtml(), /Rabby&#39;s preview may say|Rabby's preview may say/);
+  modal.review = { ...first, id: 'purchase', prerequisites: undefined };
+  assert.doesNotMatch(modal.reviewHtml(), /MultiSend/);
+  modal.review = first;
+  modal.streamConfirmation = 'direct';
+  assert.doesNotMatch(modal.reviewHtml(), /MultiSend/);
 
   modal.review = { ...first, id: 'purchase', prerequisites: undefined };
   modal.streamConfirmation = 'direct';

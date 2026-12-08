@@ -75,6 +75,8 @@ export function useCreateStreamFlow(board: Address, isOpen: boolean) {
   const [permissionStep, setPermissionStep] = useState(false)
   // Waiting on Rabby to turn the one-transaction purchase into a Safe proposal.
   const [proposingToSafe, setProposingToSafe] = useState(false)
+  // A Rabby Safe is reviewing a MultiSend batch, whose Rabby preview shows a misleading failure.
+  const [multiSendPreview, setMultiSendPreview] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [notice, setNotice] = useState<string | null>(null)
   const [txHash, setTxHash] = useState<Hex | undefined>(undefined)
@@ -239,7 +241,7 @@ export function useCreateStreamFlow(board: Address, isOpen: boolean) {
               streamCall,
             ]
             if (!mountedRef.current) return
-            setMode('batch'); setCombined(true); setPhase('streaming'); setProposingToSafe(true)
+            setMode('batch'); setCombined(true); setPhase('streaming'); setProposingToSafe(true); setMultiSendPreview(calls.length > 1)
             // Written before the prompt; only a definite refusal proves nothing was proposed.
             writeSafeProposal(browserSafeProposalStore, CANONICAL_CHAIN.id, address, board, { at: Date.now(), warned: false })
             let returned: unknown
@@ -260,7 +262,7 @@ export function useCreateStreamFlow(board: Address, isOpen: boolean) {
               if (isDefinitelyNotSubmitted(e)) clearSafeProposal(browserSafeProposalStore, CANONICAL_CHAIN.id, address, board)
               throw e
             } finally {
-              setProposingToSafe(false)
+              setProposingToSafe(false); setMultiSendPreview(false)
             }
             if (!mountedRef.current) return
             setPhase('idle')
@@ -419,5 +421,5 @@ export function useCreateStreamFlow(board: Address, isOpen: boolean) {
     }
   }
 
-  return { phase, mode, combined, permissionStep, error, setError, notice, txHash, isPending: isPending || proposingToSafe, isConfirming, isSuccess, activate }
+  return { phase, mode, combined, permissionStep, error, setError, notice, txHash, isPending: isPending || proposingToSafe, multiSendPreview, isConfirming, isSuccess, activate }
 }
