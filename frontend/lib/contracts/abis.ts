@@ -944,6 +944,7 @@ export const StreamingLeaderboardABI = [
     type: 'function',
   },
   { inputs: [{ name: 'message', type: 'string' }, { name: 'name', type: 'string' }], name: 'createMarkee', outputs: [{ name: 'markeeAddress', type: 'address' }], stateMutability: 'nonpayable', type: 'function' },
+  { inputs: [{ name: 'message', type: 'string' }, { name: 'name', type: 'string' }, { name: 'flowRate', type: 'int96' }], name: 'createMarkeeAndStream', outputs: [{ name: 'markeeAddress', type: 'address' }], stateMutability: 'payable', type: 'function' },
   { inputs: [{ name: 'backer', type: 'address' }, { name: 'amount', type: 'uint256' }], name: 'depositBuffer', outputs: [], stateMutability: 'nonpayable', type: 'function' },
   { inputs: [], name: 'withdrawDeposit', outputs: [], stateMutability: 'nonpayable', type: 'function' },
   { inputs: [{ name: 'challenger', type: 'address' }], name: 'claimTop', outputs: [], stateMutability: 'nonpayable', type: 'function' },

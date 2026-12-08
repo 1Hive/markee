@@ -13,7 +13,20 @@ if (!process.env.KV_REST_API_URL || !process.env.KV_REST_API_TOKEN) {
   process.exit(2);
 }
 for (const board of boards) {
-  const fields = await kv.hgetall(`sdk:client-observations:v1:8453:${board.toLowerCase()}`) || {};
+  const address = board.toLowerCase();
+  const [legacy, versions] = await kv.pipeline()
+    .hgetall(`sdk:client-observations:v1:8453:${address}`)
+    .hgetall(`sdk:client-versions:v1:8453:${address}`)
+    .exec();
+  const fields = { ...legacy };
+  for (const [host, observation] of Object.entries(versions ?? {})) {
+    if (typeof observation !== 'string') continue;
+    const separator = observation.indexOf('|');
+    const timestamp = Number(observation.slice(separator + 1));
+    if (separator <= 0 || !Number.isFinite(timestamp) || timestamp <= 0) continue;
+    const field = `${observation.slice(0, separator)}|${host}`;
+    fields[field] = Math.max(Number(fields[field]) || 0, timestamp);
+  }
   const observations = Object.entries(fields)
     .map(([field, timestamp]) => {
       const separator = field.lastIndexOf('|');

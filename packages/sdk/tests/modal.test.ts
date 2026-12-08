@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { MarkeeModal, boardMessageCount } from '../src/modal';
+import { MarkeeError } from '../src/client';
 
 test('cancelling the wallet request preserves the review and enables retry', async () => {
   const modal = Object.create(MarkeeModal.prototype);
@@ -14,6 +15,35 @@ test('cancelling the wallet request preserves the review and enables retry', asy
 });
 
 const address = '0x1111111111111111111111111111111111111111';
+test('Stop streaming submits directly to the wallet and then tracks the transaction', async () => {
+  const modal = Object.create(MarkeeModal.prototype);
+  const placement = { kind: 'board', chainId: 8453, address };
+  const preparation = { id: 'stop-review', action: { kind: 'stop' } };
+  const pending = { preparation, hash: '0x1234' };
+  const steps: string[] = [];
+  Object.assign(modal, {
+    account: address, options: { placement },
+    client: {
+      async prepare(selectedPlacement: unknown, action: unknown) {
+        assert.equal(selectedPlacement, placement);
+        assert.deepEqual(action, { kind: 'stop' });
+        steps.push('prepare');
+        return preparation;
+      },
+      async submit(review: unknown) {
+        assert.equal(review, preparation);
+        assert.equal(modal.review, undefined);
+        steps.push('wallet');
+        return pending;
+      },
+    },
+    render() { assert.equal(modal.review, undefined); },
+    poll() { assert.equal(modal.pending, pending); steps.push('poll'); },
+  });
+  await modal.stopStreaming();
+  assert.deepEqual(steps, ['prepare', 'wallet', 'poll']);
+});
+
 function view(account: string | null, available = true) {
   const modal = Object.create(MarkeeModal.prototype);
   Object.assign(modal, { account, tab: 'main', cardAvailable: available, checkoutChecked: true,
@@ -139,14 +169,41 @@ test('a new rental bid starts at the rounded WIN amount while a winning backer r
   modal.snapshot.wallet = { eth: '1000000000000000000', ethx: '0', backedMarkee: address, flowRate: '380517504', runwaySeconds: null };
   assert.match(modal.fundingHtml(leader), /name="amount"[^>]*value="0\.001"/);
 });
-test('the For Rent explanation appears on the payment review', () => {
+test('the For Rent review groups guidance into bullets and explains the wallet confirmation path', () => {
   const modal = rentView(address);
-  modal.review = {
+  const review = {
     action: { kind: 'stream', markee: address, monthlyAmount: '2000000000000000' },
     transaction: { from: address, to: address, chainId: 8453, value: '0x0' },
     review: { title: 'Start your rental stream', lines: [], estimatedGasCost: '1', reward: '' },
   };
-  assert.match(modal.reviewHtml(), /Unspent rent is refunded while your message is not the winner\. You can stop streaming at any time\./);
+  modal.review = review;
+  const html = modal.reviewHtml();
+  const notes = html.match(/<section class="review-callout"><strong>How your stream works<\/strong><ul>(.*?)<\/ul>/)?.[1];
+  assert.ok(notes);
+  assert.deepEqual(Array.from(notes.matchAll(/<li>(.*?)<\/li>/g), match => match[1]), [
+    'Your stream continues until you stop it.',
+    'Anyone can outbid your message.',
+    'If you are connected to the refund pool, it offsets rent while your message is not winning.',
+  ]);
+  assert.doesNotMatch(html, /Unspent rent is refunded|authorize first/);
+
+  const first = { ...review, id: 'approval', action: { kind: 'create-stream', message: 'Hi', monthlyAmount: '2000000000000000' },
+    prerequisites: [{ from: address, to: address, chainId: 8453, value: '0x0' }] };
+  modal.review = first;
+  modal.streamConfirmation = 'direct';
+  assert.match(modal.reviewHtml(), /Two wallet confirmations required.*<ol><li>Approve the stream.*<li>Confirm again to create your Markee and start streaming/);
+  assert.match(modal.footerHtml(), /Approve streaming · 1 of 2/);
+
+  modal.streamConfirmation = 'safe';
+  assert.match(modal.reviewHtml(), /class="stream-next-steps">\s*<strong>What happens next/);
+  assert.match(modal.reviewHtml(), /<li>Sign and execute it in Safe/);
+  assert.match(modal.footerHtml(), /Propose Safe transaction/);
+
+  modal.review = { ...first, id: 'purchase', prerequisites: undefined };
+  modal.streamConfirmation = 'direct';
+  modal.approvedStream = { reviewId: 'purchase', explorerUrl: 'https://basescan.org/tx/approval' };
+  assert.match(modal.reviewHtml(), /Streaming approval confirmed.*View approval receipt/);
+  assert.match(modal.footerHtml(), /Create & start stream · 2 of 2/);
 });
 
 test('payment review follows the compact Gardens summary without hiding transaction facts', () => {
@@ -173,6 +230,16 @@ test('payment review follows the compact Gardens summary without hiding transact
   assert.match(modal.footerHtml(), />Confirm payment<\/button>/);
 });
 
+test('new message payment review uses the API title and explanation', () => {
+  const modal = view(address) as { review: unknown; reviewHtml(): string };
+  modal.review = {
+    action: { kind: 'create', message: 'Test', name: '', amount: '2000000000000000' },
+    transaction: { from: address, to: address, chainId: 8453, value: '0x71afd498d0000' },
+    review: { title: 'Create a new Markee message', lines: [], estimatedGasCost: '1', reward: 'The paying wallet owns the new message.' },
+  };
+  assert.match(modal.reviewHtml(), /<strong>Create a new Markee message<\/strong><p>The paying wallet owns the new message\.<\/p>/);
+});
+
 test('rental payment review shows monthly rate and immediate ETH deposit', () => {
   const modal = view(address) as { review: unknown; snapshot: { strategy: string; revnetEnabled: boolean }; reviewHtml(): string };
   modal.snapshot.strategy = 'rent';
@@ -184,7 +251,7 @@ test('rental payment review shows monthly rate and immediate ETH deposit', () =>
   const html = modal.reviewHtml();
   assert.match(html, /<span>Paying<\/span><strong>0\.002 ETHx\/mo<\/strong>/);
   assert.match(html, /<span>Depositing now<\/span><strong>0\.001 ETH<\/strong>/);
-  assert.match(html, /Your bid streams until you stop it/);
+  assert.match(html, /How your stream works/);
   assert.doesNotMatch(html.split('<summary>Transaction details</summary>')[0], /Wrap 0\.001 ETH into ETHx/);
   const details = html.split('<summary>Transaction details</summary>')[1].split('</details>')[0];
   assert.equal((details.match(/class="review-row"/g) || []).length, 4);
@@ -247,6 +314,20 @@ test('a reverted recovery hash shows an error while keeping the unresolved walle
   await modal.poll();
   assert.equal(modal.pending, pending);
   assert.match(modal.error, /reverted.*still unresolved/);
+  assert.equal(modal.timer, undefined);
+  assert.equal(rendered, true);
+});
+
+test('a failed wallet batch leaves the waiting view and says the transaction failed', async () => {
+  const modal = Object.create(MarkeeModal.prototype) as { poll(): Promise<void>; pending: unknown; error: string; timer: unknown };
+  const pending = { version: 2, phase: 'batch-submitted', mode: 'batch', batchId: '0x1234', preparation: { action: { kind: 'fund' } } };
+  let rendered = false;
+  Object.assign(modal, { closed: false, pending, error: '',
+    client: { verifyOperation: async () => { throw new MarkeeError('Transaction failed: the wallet batch did not reach the chain. Nothing was paid; you can try again.', 'BATCH_FAILED'); } },
+    render: () => { rendered = true; } });
+  await modal.poll();
+  assert.equal(modal.pending, undefined);
+  assert.match(modal.error, /^Transaction failed/);
   assert.equal(modal.timer, undefined);
   assert.equal(rendered, true);
 });
@@ -412,4 +493,112 @@ test('connecting from Review Payment keeps the form instead of opening the walle
     if (reviewAfterConnect) assert.equal(form, undefined, 'the create form must stay for the review');
     else assert.equal(form?.entry, own, 'a plain connect opens the wallet\'s own Markee');
   }
+});
+
+test('combined rental creation is gated on the advertised feature and no existing stream', () => {
+  const modal = Object.create(MarkeeModal.prototype);
+  Object.assign(modal, { snapshot: { strategy: 'rent', wallet: { flowRate: '0' } } });
+  assert.equal(modal.creationAction('New', '', '0.001').kind, 'create');
+  modal.snapshot.features = { createAndStream: true };
+  assert.deepEqual(modal.creationAction('New', '', '0.001'), { kind: 'create-stream', message: 'New', name: '', monthlyAmount: '1000000000000000' });
+  modal.snapshot.wallet.flowRate = '1';
+  assert.equal(modal.creationAction('New', '', '0.001').kind, 'create');
+});
+
+test('approval confirmation prepares the combined purchase again without showing purchase success', async () => {
+  const modal = Object.create(MarkeeModal.prototype);
+  const action = { kind: 'create-stream', message: 'Atomic', name: '', monthlyAmount: '1000' };
+  const rendered: string[] = [];
+  Object.assign(modal, { pending: { preparation: { action, transaction: { from: address } }, hash: '0xabc', step: 0 }, account: address, closed: false,
+    client: { verifyOperation: async () => ({ status: 'confirmed', hash: '0xabc', stage: 'prerequisite', explorerUrl: 'https://basescan.org/tx/approval' }) },
+    reload: async (_offset: number | undefined, refreshView: boolean) => { assert.equal(refreshView, false); assert.equal(modal.preparingStream, true); },
+    prepare: async (value: unknown) => { assert.equal(value, action); modal.review = { id: 'purchase' }; },
+    render: () => rendered.push(modal.preparingStream ? 'preparing' : modal.review?.id ?? 'board') });
+  await modal.poll();
+  assert.deepEqual(rendered, ['preparing', 'purchase']);
+  assert.deepEqual(modal.approvedStream, { reviewId: 'purchase', explorerUrl: 'https://basescan.org/tx/approval' });
+  assert.equal(modal.result, undefined);
+  assert.equal(modal.pending, undefined);
+});
+
+test('confirmed combined batches select the backed message even without an attributed creation event', async () => {
+  const modal = Object.create(MarkeeModal.prototype);
+  const entry = { address: '0x2222222222222222222222222222222222222222', message: 'Atomic rental' };
+  Object.assign(modal, {
+    pending: { preparation: { transaction: { from: address }, action: { kind: 'create-stream' } }, hash: '0xabc' },
+    account: address, closed: false, drafts: new Map([['create', { message: 'Atomic rental' }]]),
+    snapshot: { strategy: 'rent', entries: [entry], wallet: { backedMarkee: entry.address } },
+    client: { verifyOperation: async () => ({ status: 'confirmed', hash: '0xabc' }) }, reload: async () => {}, render() {},
+  });
+  await modal.poll();
+  assert.deepEqual(modal.form, { kind: 'stream', entry });
+  assert.equal(modal.drafts.has('create'), false);
+});
+
+test('stream confirmation keeps the review height across pending and second review views', t => {
+  const priorDocument = Object.getOwnPropertyDescriptor(globalThis, 'document');
+  Object.defineProperty(globalThis, 'document', { configurable: true, value: { activeElement: null } });
+  t.after(() => priorDocument
+    ? Object.defineProperty(globalThis, 'document', priorDocument)
+    : Reflect.deleteProperty(globalThis, 'document'));
+
+  const modal = rentView(address) as any;
+  modal.snapshot.warnings = [];
+  const root = {
+    innerHTML: '',
+    querySelector(selector: string) {
+      return selector === '.panel' ? { getBoundingClientRect: () => ({ height: 586 }) } : null;
+    },
+  };
+  const action = { kind: 'create-stream', message: 'Review layout', name: '', monthlyAmount: '1000000000000000' };
+  const review = { id: 'approval', action, transaction: { from: address, to: address, chainId: 8453, value: '0x0' },
+    review: { title: 'Stream', lines: [], estimatedGasCost: '1', reward: '' } };
+  Object.assign(modal, { root, drafts: new Map(), review, updateFields() {} });
+  modal.render();
+  assert.equal(modal.streamPanelHeight, 586);
+
+  modal.review = undefined;
+  modal.pending = { preparation: review, hash: '0xabc', step: 0 };
+  modal.render();
+  assert.match(root.innerHTML, /class="panel stream-payment" style="height:586px"/);
+  assert.match(root.innerHTML, /Waiting for streaming approval/);
+
+  modal.pending = undefined;
+  modal.preparingStream = true;
+  modal.render();
+  assert.match(root.innerHTML, /class="panel stream-payment" style="height:586px"/);
+  assert.match(root.innerHTML, /Preparing the transaction to create your Markee/);
+
+  modal.preparingStream = false;
+  modal.review = { ...review, id: 'purchase' };
+  modal.render();
+  assert.match(root.innerHTML, /class="panel stream-payment" style="height:586px"/);
+});
+
+test('Safe recovery keeps the queue link visible and opens hash verification on demand', () => {
+  const modal = Object.create(MarkeeModal.prototype);
+  modal.pending = { phase: 'submitting', safeProposal: true, preparation: { id: 'safe-review' } };
+  assert.equal(modal.title(), 'Waiting for Safe execution');
+  const html = modal.safeExecutionHtml(address);
+  assert.match(html, /https:\/\/app\.safe\.global\/transactions\/queue\?safe=base:0x1111111111111111111111111111111111111111/);
+  assert.match(html, /Open Safe queue/);
+  assert.match(html, /aria-expanded="false"/);
+  assert.doesNotMatch(html, /<h2>|<input|<form/);
+  modal.expandedWalletRecovery = 'safe-review';
+  assert.match(modal.safeExecutionHtml(address, '0x1234'), /name="recovery-hash" value="0x1234"/);
+});
+
+test('manual verification reads the transaction hash before the busy render replaces the input', async () => {
+  const modal = Object.create(MarkeeModal.prototype);
+  const hash = '0x0c89aada3f06d12462f2374a12c113cd4e8a883f510377013647d813cf424d1a';
+  const input = { value: hash };
+  let sent: string | undefined;
+  Object.assign(modal, {
+    root: { querySelector: () => input },
+    render: () => { input.value = ''; },
+    recoverPending: async (value: string) => { sent = value; },
+  });
+  modal.verifyExecution();
+  assert.equal(input.value, '');
+  assert.equal(sent, hash);
 });

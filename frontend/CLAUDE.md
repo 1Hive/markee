@@ -100,11 +100,15 @@ Contract addresses and ABIs are in `lib/contracts/addresses.ts` and `lib/contrac
 | `github:markee:{address}` | Linked files array per leaderboard | 5 years |
 | `github:synced:{address}` | Signature and time of the last successful README sync (cron) | none |
 | `github:sync-failed:{address}` | A sync that failed for a lasting reason; the cron skips that board (before any chain read) until it expires. Saving the board's links or any successful sync clears it | 6 hours |
+| `github:sync-moderation-wait:{address}` | The board's top message had no moderation verdict yet; the cron skips the board (before any chain read) until it expires. Saving the board's links or any successful sync clears it | 30 min |
 | `github:file-sync:{address}` | Hash of each linked file's last sync (field = `f:{repo}/{path}`, value `{ok, at, error?, permanent?}`), shown per GitHub embed in the Manage drawer | none |
 | `github:contract:{address}` | Reverse lookup address → `{owner, repo, githubUserId}` | 5 years |
 | `views:github:{address}` | Cached traffic data | 1 hour |
+| `moderation:membership:v1:8453:{board}:{markee}` | A confirmed leaderboard membership, shared by display moderation (SDK snapshots) so each poll doesn't re-read it from the chain. Only `true` is cached; scans always read at their pinned block | 5 min |
 | `cache:superfluid:leaderboards` | Cached Superfluid leaderboard API response | 60 s |
 | `cache:github:leaderboards` | Cached GitHub leaderboard API response | 60 s |
+| `cache:revnet:inflow` | All-time ETH into the Markee Revnet (v5 + v6, all chains) from Bendystraw, for the revenue metric (`lib/revenue/revnet.ts`). Holds the last good value for 60 s after a failed read | 10 min |
+| `cache:revnet:inflow:last` | Last good copy of the above, served when Bendystraw is down | none |
 | `creator:sf:{address}` | Creator (msg.sender) of a Superfluid leaderboard, for display only and never for authorization | permanent |
 
 ## Integrations
@@ -123,7 +127,7 @@ Contract addresses and ABIs are in `lib/contracts/addresses.ts` and `lib/contrac
 The board's live on-chain `admin()` is its only owner. Creator Hub lists boards by `admin`, the Manage drawer re-reads `admin()` before showing controls, and moderation, unlink, metadata and featured-site checks go through `readBoardOwners` in `lib/moderation/server.ts`, which returns only the admin. Never authorize anything by the cached creator. Routes that attach a site or repo or unlink one go through `boardAdminDenial` in `lib/boards/admin-auth.ts`: the current admin proves itself with a Privy session for its wallet or a fresh signature (5-minute window), and contract admins such as multisigs sign through ERC-1271. Other owner routes use `authorizeWallet` from `lib/auth/wallet-session.ts` and then check `readBoardOwners`.
 
 ### Migrated boards (v1.3 → v1.4, finished 2026-11-19)
-Every legacy board has been copied to a successor (`lib/contracts/migration.ts`; rows carry `migratedFrom`). Listings and /account show successors only. Metrics keep the legacy data: lump-sum totals carry over on the copied Markees, but For Rent streams stay on the legacy board, so a successor's streamed totals add its original's (`withLegacyTotals`). A wallet's past payments are logged on legacy Markees, so /account maps them onto the copies (`markeeSuccessorOf`), and streams or deposits still open on a legacy board are offered only to stop or reclaim (`legacyStreams` in /api/streaming/deposit-manager). KV state is copied by the board-kv-migration cron.
+Every legacy board has been copied to a successor (`lib/contracts/migration.ts`; rows carry `migratedFrom`). Listings and /account show successors only. Metrics keep the legacy data: lump-sum totals carry over on the copied Markees, but For Rent streams stay on the legacy board, so a successor's streamed totals add its original's (`withLegacyTotals`). A wallet's past payments are logged on legacy Markees, so /account maps them onto the copies (`markeeSuccessorOf`), and streams or deposits still open on a legacy board are offered only to stop or reclaim (`legacyStreams` in /api/streaming/deposit-manager). KV state was copied by the board-kv-migration route, which is no longer scheduled: the legacy factories are frozen and the migrators' operator is revoked, so no new migrations can finish. Run it by hand (`Authorization: Bearer <CRON_SECRET>`) only if a migration is found uncopied.
 
 ### Leaderboard creator (Superfluid)
 `creator` is display-only. The API finds it with `eth_getLogs` on the factory's creation events and `eth_getTransaction` for the `from` address, and caches it permanently in KV as `creator:sf:{address}` (the admin it was created with as `initial-admin:{prefix}:{address}`).

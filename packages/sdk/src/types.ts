@@ -50,6 +50,8 @@ export interface CommunityState {
   platform?: { id: string; communityId: string; destinationChainId: number; recipient: Address | null; enabled?: boolean; beneficiary?: Address | null; boardOwner?: Address | null };
 }
 export interface Snapshot {
+  /** Missing means disabled; only upgraded rental boards advertise this. */
+  features?: { createAndStream?: boolean };
   autoModerationEnabled?: boolean;
   freshness?: { updatedAt: number; freshUntil: number; staleUntil: number; stale: boolean; refreshing: boolean };
   apiVersion: 1; placement: Placement; board: Address | null; chainId: number;
@@ -62,6 +64,7 @@ export interface Snapshot {
   metadata?: { siteUrl: string | null; logoUrl: string | null; verifiedUrls: string[] } | null;
 }
 export type Action =
+  | { kind: 'create-stream'; message: string; name: string; monthlyAmount: string }
   | { kind: 'create'; message: string; name: string; amount?: string }
   | { kind: 'fund'; markee: Address; amount: string }
   | { kind: 'edit-message'; markee: Address; message: string }
@@ -74,12 +77,16 @@ export type Action =
 export interface PreparedAction {
   id: string; expiresAt: number; placement: Placement; action: Action;
   transaction: { from: Address; to: Address; chainId: number; data: Hex; value: Hex; gas: Hex };
+  /** Required approvals, in order. `submit` batches these when supported; direct wallets send the first prerequisite and must prepare again after it confirms. */
+  prerequisites?: PreparedAction['transaction'][];
   review: { moderation?: MessageCheck; title: string; lines: string[]; estimatedGasCost: string; reward: string; estimatedTokens?: string;
     paymentRouting?: { beneficiary?: Address; beneficiaryBps?: number; revnetTerminal?: Address; revnetBps?: number };
     streamDetails?: { effectiveMonthlyWei: string; bufferTopUpWei: string } };
 }
 export interface TransactionResult {
   status: 'pending' | 'confirmed' | 'reverted'; hash: Hex; explorerUrl: string;
+  /** An approval confirmed; prepare the original action again before continuing. Never a payment confirmation. */
+  stage?: 'prerequisite';
   createdMarkee?: Address; tokensReceived?: string; settlement?: 'paid' | 'deferred';
 }
 export interface ClaimQuote {

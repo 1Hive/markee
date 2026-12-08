@@ -351,7 +351,7 @@ export function MarkeeSignModal({ isOpen, onClose, leaderboardAddress, initialVi
   const [message, setMessage] = useState('')
   const [name, setName] = useState('')
   // An edit keeps the Markee's display name, so it is judged with that name, as the published check will.
-  const messageModeration = useMessageModeration(message, isOpen, { checkWhileTyping: view !== 'edit', name: view === 'edit' ? target?.name ?? '' : name })
+  const messageModeration = useMessageModeration(message, isOpen, { checkWhileTyping: view !== 'edit', name: view === 'edit' ? target?.name ?? '' : name, inlineChecking: view !== 'edit' })
   const [amount, setAmount] = useState('')
   const [error, setError] = useState<string | null>(null)
   const [hasUserEdited, setHasUserEdited] = useState(false)
@@ -799,9 +799,12 @@ export function MarkeeSignModal({ isOpen, onClose, leaderboardAddress, initialVi
                   {/* Compose fields -- own scroll region, independent of the messages list above. */}
                   <div style={{ flex: 1, minHeight: 80, overflowY: 'auto' }}>
                     <div style={{ display: 'flex', flexDirection: 'column', gap: 6, marginBottom: 18 }}>
-                      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-                        <span style={{ fontFamily: MONO, fontSize: 11.5, color: MUTED, letterSpacing: 1, textTransform: 'uppercase' }}>Set your message</span>
-                        <span style={{ fontFamily: MONO, fontSize: 11.5, color: MUTED }}>{utf8Length(message)}/{maxLen} bytes</span>
+                      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, fontFamily: MONO, fontSize: 11.5, color: MUTED }}>
+                        <span style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
+                          <span style={{ letterSpacing: 1, textTransform: 'uppercase', whiteSpace: 'nowrap' }}>Set your message</span>
+                          {messageModeration.checkingLabel}
+                        </span>
+                        <span style={{ flexShrink: 0 }}>{utf8Length(message)}/{maxLen} bytes</span>
                       </div>
                       <textarea
                         value={message}

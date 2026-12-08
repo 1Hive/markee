@@ -26,6 +26,8 @@ import { VIEWS_UNAVAILABLE_TIP, fileIntegrationKey, urlIntegrationKey, orderInte
 import { MONO, PINK, BLUE, GREEN, BG, BG2, TEXT, TEXT2, MUTED, BORDER } from '@/lib/design-tokens'
 import { logoDevUrl } from '@/lib/utils'
 import { markListingsStale } from '@/lib/client/listingsStale'
+import { normalizeHost } from '@/lib/views/host'
+import type { SdkVersionObservation } from '@/lib/sdk/client-observations'
 export { MONO, PINK, BLUE, GREEN, BG, BG2, TEXT, TEXT2, MUTED, BORDER }
 export const BOARD_LB_COLS = '42px 150px 120px minmax(260px,1fr) 70px 170px'
 
@@ -190,6 +192,7 @@ export interface EcoEntry {
   verifiedUrl?: string; verifiedUrls?: string[]
   logoUrl?: string; leaderboardName?: string
   linkedFiles?: LinkedFile[]
+  sdkVersions?: Record<string, SdkVersionObservation>
 }
 
 export function useServedOn(leaderboardAddress: string) {
@@ -198,30 +201,39 @@ export function useServedOn(leaderboardAddress: string) {
   useEffect(() => {
     if (!leaderboardAddress) return
     setLoading(true)
+    let current = true
     const addr = leaderboardAddress.toLowerCase()
     // Website and GitHub integrations are both address-keyed, independent of which platform the
     // board was originally created/tagged under (a "website"-platform board can still have a
     // verified linked GitHub file, and vice versa) -- so verification-status is fetched
     // unconditionally rather than only when the ecosystem listing happens to tag this board 'github'.
+    const options = {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ addresses: [addr] }),
+    }
+    const read = (url: string) => fetch(url, options).then(r => r.ok ? r.json() : null).catch(() => null)
+    const evidence = read('/api/boards/client-observations').then(async data =>
+      data ?? { verification: await read('/api/account/verification-status') }
+    )
     Promise.all([
       fetch('/api/ecosystem/leaderboards', { cache: 'no-store' }).then(r => r.ok ? r.json() : null).catch(() => null),
-      fetch('/api/account/verification-status', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ addresses: [addr] }),
-      }).then(r => r.ok ? r.json() : null).catch(() => null),
-    ]).then(([ecoData, verData]) => {
+      evidence,
+    ]).then(([ecoData, evidenceData]) => {
+      if (!current) return
       const found = (ecoData?.leaderboards as EcoEntry[] | undefined)?.find(
         lb => lb.address.toLowerCase() === addr
       )
-      const v = verData?.[addr] as { verifiedUrls?: string[]; linkedFiles?: LinkedFile[] } | undefined
+      const v = evidenceData.verification?.[addr] as { verifiedUrls?: string[]; linkedFiles?: LinkedFile[] } | undefined
       if (!found && !v) return
       setEntry({
         ...(found ?? { address: leaderboardAddress, platform: 'website' }),
         verifiedUrls: v?.verifiedUrls?.length ? v.verifiedUrls : found?.verifiedUrls,
         linkedFiles: v?.linkedFiles ?? found?.linkedFiles,
+        sdkVersions: evidenceData.sdk?.[addr],
       })
-    }).finally(() => setLoading(false))
+    }).finally(() => { if (current) setLoading(false) })
+    return () => { current = false }
   }, [leaderboardAddress])
   return { entry, loading }
 }
@@ -401,6 +413,11 @@ export function ServedOnCell({ entry, loading, boardAddress, onAddToSite, onGitH
   const clean = (u: string) => u.replace(/^https?:\/\//, '').replace(/\/$/, '')
   const href = (u: string) => u.startsWith('http') ? u : `https://${u}`
   const host = (u: string) => getLogoDomain(u) ?? clean(u)
+  const siteTitle = (url: string) => {
+    const normalized = normalizeHost(url)
+    const version = normalized ? entry.sdkVersions?.[normalized]?.version : undefined
+    return `${clean(url)}\n${version ? `Markee SDK ${version} (last observed)` : 'Markee SDK version unknown'}`
+  }
 
   type Item = { kind: 'file'; file: LinkedFile; key: string; views: number; viewsLoaded: boolean } | { kind: 'url'; url: string; key: string; views: number; viewsLoaded: boolean }
   const items: Item[] = orderIntegrations<Item>([
@@ -457,7 +474,7 @@ export function ServedOnCell({ entry, loading, boardAddress, onAddToSite, onGitH
           ) : (
             <a href={href(top.url)} target="_blank" rel="noopener noreferrer"
               style={{ display: 'flex', alignItems: 'center', gap: 7, fontFamily: MONO, fontSize: 13, color: TEXT, textDecoration: 'none', minWidth: 0, overflow: 'hidden' }}
-              title={clean(top.url)}
+              title={siteTitle(top.url)}
             >
               {topDomain ? <SiteLogo domain={topDomain} /> : <span style={{ flexShrink: 0 }}>🪧</span>}
               <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', borderBottom: `1px dotted ${MUTED}` }}>{host(top.url)}</span>
@@ -511,7 +528,7 @@ export function ServedOnCell({ entry, loading, boardAddress, onAddToSite, onGitH
               </span>
             </a>
           ) : (
-            <a key={item.url} href={href(item.url)} target="_blank" rel="noopener noreferrer"
+            <a key={item.url} href={href(item.url)} target="_blank" rel="noopener noreferrer" title={siteTitle(item.url)}
               style={dropdownRowStyle} onMouseEnter={hoverIn} onMouseLeave={hoverOut}
             >
               <span style={{ display: 'flex', alignItems: 'center', gap: 5, minWidth: 0, overflow: 'hidden' }}>

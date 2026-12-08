@@ -47,7 +47,7 @@ import { IStreamingLeaderboard } from "../../streaming/interfaces/IStreamingLead
 contract StreamingLeaderboard is CFASuperAppBase, IPricingStrategy, IStreamingLeaderboard {
     using SuperTokenV1Library for ISuperToken;
 
-    string public constant VERSION = "streaming-1.1.0";
+    string public constant VERSION = "streaming-1.2.0";
     uint256 private constant SECONDS_IN_MONTH = 2628000;
     uint256 private constant BASIS_POINTS_DIVISOR = 10000;
     /// @dev Superfluid liquidation (buffer) period on Base: 4h. Refund/forward flow buffers ≈ rate*this.
@@ -280,8 +280,14 @@ contract StreamingLeaderboard is CFASuperAppBase, IPricingStrategy, IStreamingLe
     // ─── Markee creation / migration-in ───────────────────────────────────────
 
     /// @notice Creates a new Markee + its GDA refund pool. Backing happens by streaming (no payment here).
+    /// @dev Connects the creator to the new pool (GDA autoconnect; the board is the pool admin), so a
+    ///      creator who streams to its own Markee gets refunds without a connectPool op that would need
+    ///      the pool's address. tryConnectPoolFor returns false rather than reverting when the creator
+    ///      opted out of autoconnect or has no free autoconnect slot; it can then connect itself.
+    ///      This cannot move into onFlowCreated: the host decodes an agreement's return inside a
+    ///      callback as (bytes ctx), and tryConnectPoolFor returns (bool, bytes).
     function createMarkee(string calldata _message, string calldata _name)
-        external
+        public
         returns (address markeeAddress)
     {
         if (!initialized) revert NotInitialized();
@@ -290,7 +296,27 @@ contract StreamingLeaderboard is CFASuperAppBase, IPricingStrategy, IStreamingLe
         markeeAddress = _clone(markeeImplementation);
         Markee(markeeAddress).initialize(msg.sender, address(this), _message, _name, 0);
         _registerMarkee(markeeAddress);
+        ETHX.tryConnectPoolFor(poolOf[markeeAddress], msg.sender);
         emit MarkeeCreated(markeeAddress, msg.sender, _message, _name);
+    }
+
+    /// @notice Creates the caller's Markee and opens its ETHx stream atomically. Wraps all msg.value
+    ///         to the caller, and pulls only the missing refundable buffer deposit from their ETHx.
+    /// @dev Requires ETHx approval for the buffer shortfall and CFA CREATE permission for this board,
+    ///      with flow-rate allowance >= flowRate. The caller remains the Markee owner and flow sender.
+    function createMarkeeAndStream(string calldata _message, string calldata _name, int96 flowRate)
+        external
+        payable
+        nonReentrant
+        returns (address markeeAddress)
+    {
+        if (flowRate <= 0) revert BelowMinimumRate();
+        markeeAddress = createMarkee(_message, _name);
+        if (msg.value != 0) ISETH(address(ETHX)).upgradeByETHTo{ value: msg.value }(msg.sender);
+        uint256 required = uint256(uint96(flowRate)) * BUFFER_PERIOD;
+        uint256 held = backerDeposit[msg.sender];
+        if (required > held) _depositBuffer(msg.sender, required - held);
+        ETHX.createFlowFrom(msg.sender, address(this), flowRate, abi.encode(markeeAddress));
     }
 
     /// @notice Registers already-existing Markees, creating a pool for each. Migrator only.
@@ -354,6 +380,10 @@ contract StreamingLeaderboard is CFASuperAppBase, IPricingStrategy, IStreamingLe
     ///         party inflating the deposit off a standing allowance cannot lock funds.
     function depositBuffer(address backer, uint256 amount) external nonReentrant {
         if (amount == 0) revert ZeroDeposit();
+        _depositBuffer(backer, amount);
+    }
+
+    function _depositBuffer(address backer, uint256 amount) internal {
         if (!IERC20(address(ETHX)).transferFrom(backer, address(this), amount)) revert DepositTransferFailed();
         backerDeposit[backer] += amount;
         emit DepositAdded(backer, amount, backerDeposit[backer]);

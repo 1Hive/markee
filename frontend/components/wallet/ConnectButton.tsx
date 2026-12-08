@@ -2,8 +2,9 @@
 import Link from 'next/link'
 import { usePrivy, useWallets, useConnectWallet } from '@privy-io/react-auth'
 import { useAccount, useConnections, useDisconnect } from 'wagmi'
+import { useSetActiveWallet } from '@privy-io/wagmi'
 import { useQueryClient } from '@tanstack/react-query'
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useRef } from 'react'
 import { ChevronDown, LogOut, RefreshCw, User } from 'lucide-react'
 import { useModerationQueue } from '@/hooks/useModerationQueue'
 
@@ -79,7 +80,24 @@ export function AccountButton() {
 export function ConnectButton({ compactOnPhone = false }: { compactOnPhone?: boolean } = {}) {
   const { authenticated, ready, login, logout, user } = usePrivy()
   const { wallets } = useWallets()
-  const { connectWallet } = useConnectWallet()
+  const { setActiveWallet } = useSetActiveWallet()
+  const pairingSafe = useRef(false)
+  const [pairedWallet, setPairedWallet] = useState<{ address: string; connectorType: string; walletClientType: string }>()
+  const { connectWallet } = useConnectWallet({
+    onSuccess: ({ wallet }) => {
+      if (pairingSafe.current) setPairedWallet({ address: wallet.address, connectorType: wallet.connectorType, walletClientType: wallet.walletClientType })
+      pairingSafe.current = false
+    },
+    onError: () => { pairingSafe.current = false },
+  })
+  useEffect(() => {
+    if (!pairedWallet) return
+    const wallet = wallets.find(candidate => candidate.address.toLowerCase() === pairedWallet.address.toLowerCase()
+      && candidate.connectorType === pairedWallet.connectorType && candidate.walletClientType === pairedWallet.walletClientType)
+    if (!wallet) return
+    setActiveWallet(wallet)
+    setPairedWallet(undefined)
+  }, [pairedWallet, wallets, setActiveWallet])
   const { address } = useAccount()
   const connections = useConnections()
   const { disconnectAsync } = useDisconnect()
@@ -131,6 +149,7 @@ export function ConnectButton({ compactOnPhone = false }: { compactOnPhone?: boo
 
   const handleChangeAccount = () => {
     setMenuOpen(false)
+    pairingSafe.current = false
     connectWallet()
   }
 
@@ -207,6 +226,27 @@ export function ConnectButton({ compactOnPhone = false }: { compactOnPhone?: boo
             >
               <RefreshCw size={15} color="#8A8FBF" />
               Change account
+            </button>
+            <button
+              type="button"
+              role="menuitem"
+              onClick={() => {
+                setMenuOpen(false)
+                pairingSafe.current = true
+                connectWallet({
+                  walletList: ['wallet_connect_qr'],
+                  walletChainType: 'ethereum-only',
+                  description: 'Copy the WalletConnect pairing code and paste it into Safe Wallet on Base.',
+                })
+              }}
+              style={{
+                display: 'flex', alignItems: 'center', gap: 9, width: '100%',
+                padding: '11px 13px', background: 'transparent', border: 0,
+                color: '#EDEEFF', fontFamily: MONO, fontSize: 12,
+                cursor: 'pointer', textAlign: 'left',
+              }}
+            >
+              Connect Safe Wallet
             </button>
             <button
               type="button"

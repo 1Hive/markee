@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import type { Address, Hex } from 'viem'
 import {
-  approveAndCall, isBatchUnsupportedError, needsApproval, supportsAtomicBatch, BATCH_FAILED_MESSAGE,
+  approveAndCall, batchWithApproval, isBatchUnsupportedError, needsApproval, predictApproveMode, supportsAtomicBatch, BATCH_FAILED_MESSAGE,
   type ApproveAndCallDeps, type ApproveAndCallParams, type CallsOutcome, type ContractCall,
 } from '../lib/tx/approveAndCall'
 
@@ -145,4 +145,102 @@ test('a user rejecting the batch does not fall back to separate transactions', a
   assert.equal(h.writes.length, 0)
   assert.equal(isBatchUnsupportedError({ code: 4001 }), false)
   assert.equal(isBatchUnsupportedError({ code: -32601 }), true)
+})
+
+test('the chosen path is reported before the wallet is prompted', async () => {
+  const run = async (opts: Parameters<typeof harness>[0], tweak?: (deps: ApproveAndCallDeps) => void) => {
+    const h = harness(opts)
+    const seen: string[] = []
+    h.deps.onMode = mode => { seen.push(mode); h.log.push(`mode:${mode}`) }
+    tweak?.(h.deps)
+    await approveAndCall(params, h.deps)
+    return { seen, log: h.log }
+  }
+
+  const direct = await run({ allowance: 100n, atomic: true })
+  assert.deepEqual(direct.seen, ['direct'])
+  assert.ok(direct.log.indexOf('mode:direct') < direct.log.indexOf('write:batchCall'))
+
+  const batch = await run({ allowance: 0n, atomic: true })
+  assert.deepEqual(batch.seen, ['batch'])
+  assert.ok(batch.log.indexOf('mode:batch') < batch.log.indexOf('sendCalls'))
+
+  const sequential = await run({ allowance: 0n, atomic: false })
+  assert.deepEqual(sequential.seen, ['sequential'])
+  assert.ok(sequential.log.indexOf('mode:sequential') < sequential.log.indexOf('write:approve'))
+
+  // A wallet that refuses the batch outright ends up on the two-step path, and says so.
+  const refused = await run({ allowance: 0n, atomic: true }, deps => {
+    deps.sendCalls = async () => { throw Object.assign(new Error('unsupported'), { code: 5700 }) }
+  })
+  assert.deepEqual(refused.seen, ['batch', 'sequential'])
+})
+
+// ── batchWithApproval: prepended calls (e.g. createMarkee) + approval + action, atomically or not at all ──
+
+const CREATE: ContractCall = { address: SPENDER, abi: [], functionName: 'createMarkee', args: ['hi', ''], chainId: 8453 }
+const batchParams = { ...params, before: [CREATE] }
+
+test('a wallet without atomic batching gets nothing sent and an unsupported result', async () => {
+  const h = harness({ allowance: 0n, atomic: false })
+  const modes: string[] = []
+  const result = await batchWithApproval(batchParams, { ...h.deps, onMode: m => modes.push(m) })
+  assert.deepEqual(result, { kind: 'unsupported' })
+  assert.deepEqual(h.log, ['capabilities'])
+  assert.deepEqual(modes, [])
+})
+
+test('a capability lookup that throws is treated as unsupported', async () => {
+  const h = harness({ allowance: 0n, atomic: new Error('boom') })
+  assert.deepEqual(await batchWithApproval(batchParams, h.deps), { kind: 'unsupported' })
+  assert.deepEqual(h.log, ['capabilities'])
+})
+
+test('the prepended calls run first, then the approval, then the action, in one batch', async () => {
+  const h = harness({ allowance: 0n, atomic: true })
+  const result = await batchWithApproval(batchParams, h.deps)
+  assert.deepEqual(result, { kind: 'submitted', hash: BATCH_HASH })
+  assert.deepEqual(h.batched().map(c => c.functionName), ['createMarkee', 'approve', 'batchCall'])
+  assert.deepEqual(h.batched()[1].args, [SPENDER, 100n])
+  assert.equal(h.writes.length, 0, 'nothing may be sent as a separate transaction')
+})
+
+test('an allowance that covers the amount leaves the approval out of the batch', async () => {
+  const h = harness({ allowance: 100n, atomic: true })
+  await batchWithApproval(batchParams, h.deps)
+  assert.deepEqual(h.batched().map(c => c.functionName), ['createMarkee', 'batchCall'])
+})
+
+test('a pending batch (Safe awaiting signers) is reported as proposed', async () => {
+  const h = harness({ allowance: 0n, atomic: true, calls: { status: 'pending' } })
+  assert.deepEqual(await batchWithApproval(batchParams, h.deps), { kind: 'proposed', id: 'batch-id' })
+})
+
+test('a failed batch throws rather than reporting unsupported', async () => {
+  const h = harness({ allowance: 0n, atomic: true, calls: { status: 'failure' } })
+  await assert.rejects(batchWithApproval(batchParams, h.deps), { message: BATCH_FAILED_MESSAGE })
+})
+
+test('a wallet that refuses wallet_sendCalls as unsupported reports unsupported', async () => {
+  const h = harness({ allowance: 0n, atomic: true })
+  h.deps.sendCalls = async () => { throw Object.assign(new Error('no'), { code: -32601 }) }
+  assert.deepEqual(await batchWithApproval(batchParams, h.deps), { kind: 'unsupported' })
+})
+
+test('a user rejecting the batch throws, so the caller does not fall back to separate transactions', async () => {
+  const h = harness({ allowance: 0n, atomic: true })
+  h.deps.sendCalls = async () => { throw Object.assign(new Error('rejected'), { code: 4001 }) }
+  await assert.rejects(batchWithApproval(batchParams, h.deps), /rejected/)
+})
+
+test('predictApproveMode names the path approveAndCall would take, without sending anything', async () => {
+  const A = '0x00000000000000000000000000000000000000a1' as const
+  const deps = (allowance: bigint, atomic: boolean | Error) => ({
+    readAllowance: async () => allowance,
+    supportsAtomicBatch: async () => { if (atomic instanceof Error) throw atomic; return atomic },
+  })
+  assert.equal(await predictApproveMode(deps(10n, true), A, A, A, 10n, 8453), 'direct')
+  assert.equal(await predictApproveMode(deps(0n, true), A, A, A, 10n, 8453), 'batch')
+  assert.equal(await predictApproveMode(deps(0n, false), A, A, A, 10n, 8453), 'sequential')
+  assert.equal(await predictApproveMode(deps(0n, new Error('no capabilities')), A, A, A, 10n, 8453), 'sequential')
 })

@@ -1,6 +1,6 @@
 import { kv } from '@vercel/kv'
 import { createPublicClient, http, formatEther, isAddress, parseAbi } from 'viem'
-import { fileSyncKey, fileSyncStatus, isGitHubRateLimited, isMissingFunction, isPermanentGitHubFailure, syncFailedKey, type SyncFileResult } from './syncSchedule'
+import { fileSyncKey, fileSyncStatus, isGitHubRateLimited, isMissingFunction, isPermanentGitHubFailure, moderationWaitKey, syncFailedKey, type SyncFileResult } from './syncSchedule'
 import { fileIntegrationKey } from '@/lib/integrations/featured'
 import { BASE_STREAMING_FACTORY, BOARD_MIGRATORS, FACTORIES, V14_FACTORIES } from '@/lib/contracts/addresses'
 import { base } from 'viem/chains'
@@ -447,7 +447,7 @@ export async function syncMarkeeFile(normalizedAddress: `0x${string}`, knownStat
   }
 
   // A sync that worked (here or from the manual route) ends any cron backoff for this board.
-  if (succeeded.length > 0) await kv.del(syncFailedKey(normalizedAddress)).catch(() => {})
+  if (succeeded.length > 0) await kv.del(syncFailedKey(normalizedAddress), moderationWaitKey(normalizedAddress)).catch(() => {})
 
   let topLevelError: string | undefined
   if (succeeded.length === 0) {

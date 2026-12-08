@@ -3,12 +3,14 @@ import {
   encodeFunctionData,
   formatEther,
   keccak256,
+  parseAbi,
   toBytes,
   type Address,
   type Hex,
 } from 'viem'
 
 import { SECONDS_IN_MONTH } from '@/lib/strategy'
+import type { ContractCall } from '@/lib/tx/approveAndCall'
 
 // Mirrors StreamingLeaderboard.sol constants. SECONDS_IN_MONTH lives in lib/strategy (the shared
 // ranking module) and is re-exported here so streaming callers keep their import path.
@@ -24,6 +26,7 @@ export const STREAMING_BASE = {
 
 // Superfluid batch operation types.
 const OP_CALL_AGREEMENT = 201
+const OP_ERC20_APPROVE = 1
 const OP_SIMPLE_FORWARD_CALL = 301
 
 // host.getAgreementClass(this) returns the ConstantFlowAgreementV1 class (the op-201 target).
@@ -201,7 +204,7 @@ export function depositShortfall(ratePerSec: bigint, heldDeposit: bigint): bigin
   return buffer > heldDeposit ? buffer - heldDeposit : 0n
 }
 
-export function computeAutoDeposit(ethxBalance: bigint, ratePerSec: bigint, walletEthBalance: bigint, heldDeposit = 0n): AutoDeposit {
+export function computeAutoDeposit(ethxBalance: bigint, ratePerSec: bigint, walletEthBalance: bigint, heldDeposit = 0n, needsGasReserve = true): AutoDeposit {
   if (ratePerSec <= 0n) return { wrapValue: 0n, prefund: 0n, runwaySeconds: 0n, insufficientEth: false, fundingNeeded: 0n }
   const buffer = bufferFor(ratePerSec)
   const pulled = depositShortfall(ratePerSec, heldDeposit)
@@ -210,15 +213,17 @@ export function computeAutoDeposit(ethxBalance: bigint, ratePerSec: bigint, wall
     return { wrapValue: 0n, prefund, runwaySeconds: runwaySeconds(prefund, ratePerSec), insufficientEth: false, fundingNeeded: 0n }
   }
   const threeMonths = ratePerSecToMonthly(ratePerSec) * 3n
-  const affordable = walletEthBalance >= ETHX_AUTO_WRAP_SMALL_BALANCE_THRESHOLD
-    ? (walletEthBalance > ETHX_AUTO_WRAP_RESERVE ? walletEthBalance - ETHX_AUTO_WRAP_RESERVE : 0n)
-    : (walletEthBalance * ETHX_AUTO_WRAP_SMALL_BALANCE_PCT) / 100n
+  const gasReserve = needsGasReserve ? ETHX_AUTO_WRAP_RESERVE : 0n
+  const affordable = !needsGasReserve ? walletEthBalance
+    : walletEthBalance >= ETHX_AUTO_WRAP_SMALL_BALANCE_THRESHOLD
+      ? (walletEthBalance > gasReserve ? walletEthBalance - gasReserve : 0n)
+      : (walletEthBalance * ETHX_AUTO_WRAP_SMALL_BALANCE_PCT) / 100n
   const wrapValue = threeMonths < affordable ? threeMonths : affordable
   const prefundRaw = ethxBalance + wrapValue - pulled
   const prefund = prefundRaw > 0n ? prefundRaw : 0n
   // Mirrors the on-chain/write-flow check (prefund must exceed buffer, not just reach it).
   const insufficientEth = prefund <= buffer
-  const fundingTarget = threeMonths + ETHX_AUTO_WRAP_RESERVE
+  const fundingTarget = threeMonths + gasReserve
   return {
     wrapValue, prefund,
     runwaySeconds: prefund > 0n ? runwaySeconds(prefund, ratePerSec) : 0n,
@@ -338,6 +343,57 @@ export interface OpenStreamParams {
 // they could be liquidated even while being refunded. It must be op 201 straight to the GDA class (a
 // 301 via GDAv1Forwarder would connect SimpleForwarder instead), and it no-ops if already connected.
 export function buildOpenStreamOps(p: OpenStreamParams): Operation[] {
+  return openStreamOps(p, encodeAbiParameters([{ type: 'address' }], [p.markee]), p.pool)
+}
+
+export type CreateAndStreamParams = Omit<OpenStreamParams, 'markee' | 'pool'>
+
+export const CFA_FLOW_OPERATOR_ABI = parseAbi([
+  'function getFlowOperatorPermissions(address token, address sender, address flowOperator) view returns (uint8 permissions, int96 flowrateAllowance)',
+  'function updateFlowOperatorPermissions(address token, address flowOperator, uint8 permissions, int96 flowrateAllowance) returns (bool)',
+])
+
+// ERC20 approval only covers the refundable buffer. The board also needs CFA CREATE permission to
+// open the caller's stream. Preserve existing rights and request only the missing creation allowance.
+export function createStreamPermissionCall(
+  token: Address, board: Address, rate: bigint, permissions: number, allowance: bigint, chainId: number,
+): ContractCall | null {
+  if ((permissions & 1) !== 0 && allowance >= rate) return null
+  return {
+    address: STREAMING_BASE.cfaForwarder, abi: CFA_FLOW_OPERATOR_ABI, functionName: 'updateFlowOperatorPermissions',
+    args: [token, board, permissions | 1, allowance > rate ? allowance : rate], chainId,
+  }
+}
+
+const CFA_OPERATOR_AGREEMENT_ABI = parseAbi(['function updateFlowOperatorPermissions(address token,address flowOperator,uint8 permissions,int96 flowRateAllowance,bytes ctx) returns (bytes)'])
+
+function approveThroughHost(token: Address, spender: Address, amount: bigint): Operation {
+  return {
+    operationType: OP_ERC20_APPROVE,
+    target: token,
+    data: encodeAbiParameters([{ type: 'address' }, { type: 'uint256' }], [spender, amount]),
+  }
+}
+
+/** Superfluid preserves the sender for both approvals, so a plain EOA authorizes in one transaction. */
+export function buildCreateStreamAuthorizationOps(p: {
+  token: Address; board: Address; cfaAgreement: Address; rate: bigint;
+  permissions: number; flowAllowance: bigint; approvalAmount: bigint;
+}): Operation[] {
+  const ops: Operation[] = []
+  if ((p.permissions & 1) === 0 || p.flowAllowance < p.rate) {
+    const data = encodeFunctionData({
+      abi: CFA_OPERATOR_AGREEMENT_ABI,
+      functionName: 'updateFlowOperatorPermissions',
+      args: [p.token, p.board, p.permissions | 1, p.flowAllowance > p.rate ? p.flowAllowance : p.rate, '0x'],
+    })
+    ops.push({ operationType: OP_CALL_AGREEMENT, target: p.cfaAgreement, data: encodeAbiParameters([{ type: 'bytes' }, { type: 'bytes' }], [data, '0x']) })
+  }
+  if (p.approvalAmount > 0n) ops.push(approveThroughHost(p.token, p.board, p.approvalAmount))
+  return ops
+}
+
+function openStreamOps(p: CreateAndStreamParams, userData: Hex, pool: Address | null): Operation[] {
   const ops: Operation[] = []
 
   if (p.wrapValue > 0n) {
@@ -361,7 +417,6 @@ export function buildOpenStreamOps(p: OpenStreamParams): Operation[] {
     functionName: 'createFlow',
     args: [p.ethx, p.board, p.ratePerSec, '0x'],
   })
-  const userData = encodeAbiParameters([{ type: 'address' }], [p.markee])
 
   ops.push({
     operationType: OP_CALL_AGREEMENT,
@@ -369,10 +424,12 @@ export function buildOpenStreamOps(p: OpenStreamParams): Operation[] {
     data: encodeAbiParameters([{ type: 'bytes' }, { type: 'bytes' }], [callData, userData]),
   })
 
+  if (!pool) return ops
+
   const connectData = encodeFunctionData({
     abi: GDA_CONNECT_POOL_ABI,
     functionName: 'connectPool',
-    args: [p.pool, '0x'],
+    args: [pool, '0x'],
   })
 
   ops.push({
@@ -463,6 +520,7 @@ export interface UpdateStreamParams {
   ratePerSec: bigint
   // Extra buffer the board must hold for the new rate (0 when the existing deposit already covers it).
   depositTopUp: bigint
+  approvalAmount?: bigint
   // Native ETH wrapped in the same batch: the deposit top-up plus any added runway.
   wrapValue: bigint
   cfaAgreement: Address
@@ -482,6 +540,8 @@ export function buildUpdateStreamOps(p: UpdateStreamParams): Operation[] {
       data: encodeFunctionData({ abi: ETHX_BATCH_ABI, functionName: 'upgradeByETHTo', args: [p.backer] }),
     })
   }
+
+  if (p.approvalAmount) ops.push(approveThroughHost(p.ethx, p.board, p.approvalAmount))
 
   if (p.depositTopUp > 0n) {
     ops.push({
@@ -584,3 +644,9 @@ export const SUPERFLUID_POOL_ABI = [
     outputs: [{ name: '', type: 'uint128' }],
   },
 ] as const
+
+// createMarkeeAndStream replaces the create + untagged stream batch before 1.2.0 is deployed.
+const CREATE_AND_STREAM_BATCH_VERSIONS = new Set(['streaming-1.2.0'])
+export function supportsCreateAndStreamBatch(version: string | undefined): boolean {
+  return version !== undefined && CREATE_AND_STREAM_BATCH_VERSIONS.has(version)
+}

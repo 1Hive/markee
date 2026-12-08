@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { signContent, signHtml } from '../src/sign';
+import { signContent, signHtml, signPolling } from '../src/sign';
 import type { Entry, Snapshot } from '../src/types';
 
 const address = '0x1111111111111111111111111111111111111111' as const;
@@ -43,4 +43,69 @@ test('the sign shows the change amount for sale and monthly rate for rent; actio
   assert.match(signHtml(snapshot, false), /<div class="sign" aria-label="Sample Markee sign"/);
   assert.doesNotMatch(signHtml(snapshot, false), /class="watermark"/);
   assert.doesNotMatch(signHtml(snapshot, false), /class="rate"/);
+});
+
+function fakeTimers() {
+  const pending = new Map<number, { callback: () => void; ms: number }>();
+  let next = 0;
+  return {
+    pending,
+    timers: { set: (callback: () => void, ms: number) => { pending.set(++next, { callback, ms }); return next; }, clear: (handle: unknown) => { pending.delete(handle as number); } },
+    fire() { const [id, timer] = [...pending][0]; pending.delete(id); timer.callback(); },
+  };
+}
+function fakePage(hidden = false) {
+  const listeners = new Set<() => void>();
+  return {
+    listeners,
+    page: { hidden: () => hidden, onShow(listener: () => void) { listeners.add(listener); return () => listeners.delete(listener); } },
+    set(value: boolean) { hidden = value; if (!value) listeners.forEach(l => l()); },
+  };
+}
+
+test('the sign refreshes on its interval while the page is visible', () => {
+  const { pending, timers, fire } = fakeTimers();
+  let runs = 0;
+  const polling = signPolling(() => runs++, 60_000, fakePage().page, timers);
+  polling.schedule();
+  assert.equal([...pending.values()][0].ms, 60_000);
+  fire();
+  assert.equal(runs, 1);
+});
+
+test('a refresh due while the page is hidden waits, and runs once when the page is shown', () => {
+  const { pending, timers, fire } = fakeTimers();
+  const visibility = fakePage();
+  let runs = 0;
+  const polling = signPolling(() => runs++, 60_000, visibility.page, timers);
+  polling.schedule();
+  visibility.set(true);
+  fire();
+  assert.equal(runs, 0, 'no request from a hidden page');
+  assert.equal(pending.size, 0, 'nothing else is scheduled while hidden');
+  visibility.set(false);
+  assert.equal(runs, 1);
+  visibility.set(true); visibility.set(false);
+  assert.equal(runs, 1, 'showing the page again without a due refresh does nothing');
+});
+
+test('showing the page does not refresh early when nothing is due, and stop removes the listener', () => {
+  const { pending, timers } = fakeTimers();
+  const visibility = fakePage();
+  let runs = 0;
+  const polling = signPolling(() => runs++, 60_000, visibility.page, timers);
+  polling.schedule();
+  visibility.set(true); visibility.set(false);
+  assert.equal(runs, 0);
+  polling.stop();
+  assert.equal(pending.size, 0);
+  assert.equal(visibility.listeners.size, 0);
+});
+
+test('a sign without a document still refreshes on its interval', () => {
+  const { timers, fire } = fakeTimers();
+  let runs = 0;
+  const polling = signPolling(() => runs++, 10_000, null, timers);
+  polling.schedule(); fire();
+  assert.equal(runs, 1);
 });

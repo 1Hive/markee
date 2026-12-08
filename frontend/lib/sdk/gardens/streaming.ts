@@ -352,12 +352,14 @@ export function getMarkeeAutoFunding({
   existingDeposit = 0n,
   nativeBalance,
   nativeReserve = MARKEE_ETH_GAS_RESERVE,
+  needsGasReserve = true,
   ratePerSecond,
 }: {
   ethxAvailableBalance: bigint;
   existingDeposit?: bigint;
   nativeBalance: bigint;
   nativeReserve?: bigint;
+  needsGasReserve?: boolean;
   ratePerSecond: bigint;
 }) {
   if (ratePerSecond <= 0n) {
@@ -391,7 +393,8 @@ export function getMarkeeAutoFunding({
   }
 
   const affordable =
-    nativeBalance < MARKEE_SMALL_BALANCE_THRESHOLD ?
+    !needsGasReserve ? nativeBalance
+    : nativeBalance < MARKEE_SMALL_BALANCE_THRESHOLD ?
       (nativeBalance * MARKEE_SMALL_BALANCE_WRAP_PERCENT) / 100n
     : nativeBalance > nativeReserve ? nativeBalance - nativeReserve
     : 0n;

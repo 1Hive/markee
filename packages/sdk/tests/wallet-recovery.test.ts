@@ -300,3 +300,211 @@ test('a partially executed or unknown batch status still blocks', async t => {
   await assert.rejects(client.verifyOperation(submitted), { code: 'BATCH_UNVERIFIED' });
   assert.ok(client.pendingOperation(prep().placement, account));
 });
+
+test('combined purchase batches authorization first; unsupported wallets persist and verify only the authorization', async t => {
+  browser(t);
+  let atomic = true;
+  let batch: { calls: unknown[] } | undefined, sent: unknown;
+  const preparation = prep();
+  preparation.action = { kind: 'create-stream', message: 'Atomic', name: '', monthlyAmount: '1000' };
+  preparation.prerequisites = [{ ...preparation.transaction, data: '0xaaaa', value: '0x0' }];
+  const provider: EIP1193Provider = { async request({ method, params }) {
+    if (method === 'eth_accounts') return [account];
+    if (method === 'eth_chainId') return '0x2105';
+    if (method === 'wallet_getCapabilities') return { '0x2105': { atomic: { status: atomic ? 'supported' : 'unsupported' } } };
+    if (method === 'wallet_sendCalls') { batch = (params as [{ calls: unknown[] }])[0]; throw { code: 4200 }; }
+    if (method === 'eth_sendTransaction') { sent = (params as unknown[])[0]; return hash; }
+    throw Error(method);
+  } };
+  const events: unknown[] = [];
+  const options = { wallet: { getProvider: async () => provider }, onEvent: (event: unknown) => events.push(event), fetch: async (_url: unknown, init?: RequestInit) => {
+    assert.deepEqual(JSON.parse(String(init?.body)), { id: preparation.id, hash, step: 0 });
+    return Response.json({ status: 'confirmed', hash, explorerUrl: '', stage: 'prerequisite' });
+  } };
+  const pending = await new MarkeeClient(options).submit(preparation);
+  assert.deepEqual(batch!.calls, [...preparation.prerequisites, preparation.transaction].map(({ to, data, value }) => ({ to, data, value })));
+  assert.equal((sent as { data: string }).data, '0xaaaa');
+  assert.equal('step' in pending && pending.step, 0);
+  const resumed = new MarkeeClient(options);
+  await resumed.verifyOperation(resumed.pendingOperation(preparation.placement, account)!);
+  assert.equal(events.some(event => (event as { type: string }).type === 'confirmed'), false, 'approval is never a confirmed purchase');
+  assert.equal(resumed.pendingOperation(preparation.placement, account), undefined);
+  await assert.rejects(resumed.submit(preparation), { code: 'ALREADY_CONFIRMED' });
+});
+
+test('lost approval response retains its step through manual recovery and never resends', async t => {
+  browser(t);
+  const preparation = prep(); preparation.prerequisites = [{ ...preparation.transaction, data: '0xaaaa', value: '0x0' }];
+  let sends = 0;
+  const provider: EIP1193Provider = { async request({ method }) {
+    if (method === 'eth_accounts') return [account];
+    if (method === 'eth_chainId') return '0x2105';
+    if (method === 'eth_sendTransaction') { sends++; throw Error('response lost'); }
+    throw Error(method);
+  } };
+  const options = { wallet: { getProvider: async () => provider }, fetch: async (_url: unknown, init?: RequestInit) => {
+    assert.equal(JSON.parse(String(init?.body)).step, 0);
+    return Response.json({ status: 'confirmed', hash, explorerUrl: '', stage: 'prerequisite' });
+  } };
+  await assert.rejects(new MarkeeClient(options).send(preparation), /response lost/);
+  const resumed = new MarkeeClient(options);
+  const operation = resumed.pendingOperation(preparation.placement, account)!;
+  assert.ok('phase' in operation && operation.phase === 'submitting');
+  await resumed.recoverOperation(operation, hash);
+  assert.equal(sends, 1);
+});
+
+test('Rabby Safe proposes approval and creation as one delegatecall and recovers by execution hash', async t => {
+  browser(t);
+  const preparation = prep();
+  preparation.action = { kind: 'create-stream', message: 'Atomic', name: '', monthlyAmount: '1000' };
+  const host = '0x3333333333333333333333333333333333333333' as Address;
+  preparation.prerequisites = [{ ...preparation.transaction, to: host, data: '0xaaaa', value: '0x0' }];
+  const word = (n: number) => n.toString(16).padStart(64, '0');
+  const packed = '00' + host.slice(2) + word(0) + word(2) + 'aaaa'
+    + '00' + board.slice(2) + word(1) + word(2) + '1234';
+  let sends = 0;
+  const provider = { isRabby: true, async request({ method, params }: Parameters<EIP1193Provider['request']>[0]) {
+    if (method === 'eth_accounts') return [account];
+    if (method === 'eth_chainId') return '0x2105';
+    if (method === 'wallet_getCapabilities') throw { code: -32601 };
+    if (method === 'eth_call') return '0x' + word(1);
+    if (method === 'eth_sendTransaction') {
+      sends++;
+      assert.deepEqual(params, [{ from: account, to: '0x38869bf66a61cF6bDB996A6aE40D5853Fd43B526',
+        operation: 1, value: '0x0', data: '0x8d80ff0a' + word(32) + word(174) + packed.padEnd(384, '0') }]);
+      return '0x' + 'b'.repeat(130);
+    }
+    throw Error(method);
+  } };
+  const options = { wallet: { getProvider: async () => provider }, fetch: async (_url: unknown, init?: RequestInit) => {
+    assert.deepEqual(JSON.parse(String(init?.body)), { id: preparation.id, hash, mode: 'batch' });
+    return Response.json({ status: 'confirmed', hash, explorerUrl: '' });
+  } };
+  const client = new MarkeeClient(options);
+  assert.equal(await client.streamConfirmation(preparation), 'safe');
+  await client.submit(preparation);
+  const resumed = new MarkeeClient(options);
+  const pending = resumed.pendingOperation(preparation.placement, account);
+  assert.ok(pending && 'phase' in pending && pending.safeProposal && pending.mode === 'batch');
+  await assert.rejects(resumed.submit(preparation), { code: 'PENDING_TRANSACTION' });
+  assert.equal((await resumed.recoverOperation(pending, hash))?.status, 'confirmed');
+  assert.equal(sends, 1);
+});
+
+test('Rabby EOA sends approval and creation as separate, explicitly submitted transactions', async t => {
+  browser(t);
+  const preparation = prep();
+  preparation.action = { kind: 'create-stream', message: 'Two steps', name: '', monthlyAmount: '1000' };
+  const approval = { ...preparation.transaction, data: '0xaaaa' as const, value: '0x0' as const };
+  preparation.prerequisites = [approval];
+  const sent: unknown[] = [];
+  const purchaseHash = `0x${'b'.repeat(64)}`;
+  const provider = { isRabby: true, async request({ method, params }: Parameters<EIP1193Provider['request']>[0]) {
+    if (method === 'eth_accounts') return [account];
+    if (method === 'eth_chainId') return '0x2105';
+    if (method === 'wallet_getCapabilities') throw { code: -32601 };
+    if (method === 'eth_call') return '0x';
+    if (method === 'eth_sendTransaction') {
+      sent.push((params as unknown[])[0]);
+      return sent.length === 1 ? hash : purchaseHash;
+    }
+    throw Error(method);
+  } };
+  const events: string[] = [];
+  const client = new MarkeeClient({ wallet: { getProvider: async () => provider }, onEvent: event => events.push(event.type),
+    fetch: async (_url, init) => {
+      const body = JSON.parse(String(init?.body));
+      return Response.json({ status: 'confirmed', hash: body.hash, explorerUrl: '', ...(body.step === 0 ? { stage: 'prerequisite' } : {}) });
+    } });
+  assert.equal(await client.streamConfirmation(preparation), 'direct');
+  await client.verifyOperation(await client.submit(preparation));
+  assert.equal(sent.length, 1);
+  assert.deepEqual(events, ['submitted']);
+  const purchase = { ...preparation, id: 'fresh-review', prerequisites: undefined };
+  await client.verifyOperation(await client.submit(purchase));
+  const { chainId: _chain, ...approvalTx } = approval;
+  const { chainId: _purchaseChain, ...purchaseTx } = preparation.transaction;
+  assert.deepEqual(sent, [approvalTx, purchaseTx]);
+  assert.deepEqual(events, ['submitted', 'submitted', 'confirmed']);
+});
+
+test('a preauthorized Safe sends a direct proposal and can start over during verification', async t => {
+  browser(t);
+  const preparation = prep();
+  preparation.action = { kind: 'create-stream', message: 'Direct Safe proposal', name: '', monthlyAmount: '1000' };
+  const tx = preparation.transaction;
+  let sends = 0;
+  const provider = { isRabby: true, async request({ method, params }: Parameters<EIP1193Provider['request']>[0]) {
+    if (method === 'eth_accounts') return [account];
+    if (method === 'eth_chainId') return '0x2105';
+    if (method === 'wallet_getCapabilities') throw { code: -32601 };
+    if (method === 'eth_call') return '0x' + '1'.padStart(64, '0');
+    if (method === 'eth_sendTransaction') {
+      sends++;
+      assert.deepEqual(params, [{ from: tx.from, to: tx.to, data: tx.data, value: tx.value }]);
+      return '0x' + 'b'.repeat(130);
+    }
+    throw Error(method);
+  } };
+  let finishVerification!: (response: Response) => void;
+  const client = new MarkeeClient({ wallet: { getProvider: async () => provider },
+    fetch: async () => new Promise(resolve => { finishVerification = resolve; }) });
+  const pending = await client.submit(preparation);
+  assert.ok('phase' in pending && pending.safeProposal && pending.mode === 'batch');
+  assert.equal(sends, 1);
+  const verification = client.recoverOperation(pending, hash);
+  client.abandonSafeProposal(pending);
+  assert.equal(client.pendingOperation(preparation.placement, account), undefined);
+  finishVerification(Response.json({ status: 'confirmed', hash }));
+  assert.equal(await verification, null);
+  assert.equal(client.pendingOperation(preparation.placement, account), undefined);
+  const next = await client.submit({ ...preparation, id: 'new-review' });
+  assert.equal(next.preparation.id, 'new-review');
+  assert.equal(sends, 2);
+  assert.ok('phase' in next && next.safeProposal);
+  const manual = client.recoverOperation(next, hash, false);
+  finishVerification(Response.json({ status: 'pending', hash }));
+  assert.equal((await manual)?.status, 'pending');
+  assert.deepEqual(client.pendingOperation(preparation.placement, account), next, 'checking an unconfirmed hash leaves the saved proposal unchanged');
+  const automatic = client.verifySafeProposal(next);
+  finishVerification(Response.json({ result: { status: 'confirmed', hash } }));
+  assert.equal((await automatic)?.hash, hash);
+  assert.equal(client.pendingOperation(preparation.placement, account), undefined);
+});
+
+test('Safe Wallet receives both calls and its repeated execution receipts are verified once', async t => {
+  browser(t);
+  const preparation = prep();
+  const walletAccount = '0xC6e1D15eD32A1a8629aa4F7De2E77b09A57089CE' as Address;
+  preparation.transaction.from = walletAccount.toLowerCase() as Address;
+  preparation.action = { kind: 'create-stream', message: 'WalletConnect Safe', name: '', monthlyAmount: '1000' };
+  preparation.prerequisites = [{ ...preparation.transaction, data: '0xaaaa', value: '0x0' }];
+  const provider: EIP1193Provider = { async request({ method, params }) {
+    if (method === 'eth_accounts') return [walletAccount];
+    if (method === 'eth_chainId') return '0x2105';
+    if (method === 'wallet_getCapabilities') {
+      assert.deepEqual(params, [walletAccount, ['0x2105']]);
+      return { '0x2105': { atomic: { status: 'supported' } } };
+    }
+    if (method === 'wallet_sendCalls') {
+      assert.deepEqual(params, [{ version: '2.0.0', chainId: '0x2105', from: walletAccount, atomicRequired: true,
+        calls: [...preparation.prerequisites!, preparation.transaction].map(({ to, data, value }) => ({ to, data, value })) }]);
+      return { id: '0x1234' };
+    }
+    if (method === 'wallet_getCallsStatus') {
+      return { id: '0x1234', chainId: '0x2105', status: 200, atomic: true,
+        receipts: [{ transactionHash: hash, status: '0x1' }, { transactionHash: hash.toUpperCase().replace('0X', '0x'), status: '0x1' }] };
+    }
+    throw Error(method);
+  } };
+  let verified = 0;
+  const client = new MarkeeClient({ wallet: { getProvider: async () => provider }, fetch: async (_url, init) => {
+    verified++;
+    assert.deepEqual(JSON.parse(String(init?.body)), { id: preparation.id, hash, mode: 'batch' });
+    return Response.json({ status: 'confirmed', hash, explorerUrl: '' });
+  } });
+  assert.equal(await client.streamConfirmation(preparation), 'batch');
+  assert.equal((await client.verifyOperation(await client.submit(preparation)))?.status, 'confirmed');
+  assert.equal(verified, 1);
+});

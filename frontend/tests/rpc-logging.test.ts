@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { installRpcLogging, rpcLogLine, rpcMethods } from '../lib/server/rpcLogging'
+import { installRpcLogging, rpcLogLine, rpcMethods, snapshotRequestLogLine } from '../lib/server/rpcLogging'
 
 const KEYED_URL = 'https://base-mainnet.g.alchemy.com/v2/SECRETKEY123'
 
@@ -34,4 +34,20 @@ test('wraps fetch once, logs RPC requests only, and passes every request through
   await target.fetch('https://api.github.com/repos/x/y', { method: 'GET' })
   assert.equal(calls.length, 2)
   assert.deepEqual(lines, ['[rpc] base-mainnet.g.alchemy.com eth_chainId'])
+})
+
+test('snapshot request lines attribute a board and site without paths, queries or IPs', () => {
+  const line = snapshotRequestLogLine({
+    placement: 'board:0xabc', account: false, startedAt: 10_000, updatedAt: 9_000, stale: false,
+    origin: 'https://example.com', referer: 'https://example.com/page?secret=1', userAgent: 'Mozilla/5.0\n"evil"', client: 'react',
+  })
+  assert.equal(line, '[sdk:snapshot] placement=board:0xabc account=no offset=- cache=hit age=1s origin=example.com referer=example.com client=react ua="Mozilla/5.0 evil"')
+  assert.ok(!line.includes('secret'))
+})
+
+test('snapshot request lines tell a load in this request from a cached or stale copy', () => {
+  const base = { placement: 'board:0xabc', account: true, startedAt: 10_000, origin: null, referer: 'not a url', userAgent: null, client: null }
+  assert.match(snapshotRequestLogLine({ ...base, updatedAt: 10_050 }), /cache=miss age=0s origin=- referer=invalid client=- ua="-"/)
+  assert.match(snapshotRequestLogLine({ ...base, updatedAt: 1_000, stale: true }), /account=yes .*cache=stale age=9s/)
+  assert.match(snapshotRequestLogLine(base), /cache=none age=-/)
 })

@@ -1,7 +1,7 @@
 // lib/github/linkedFiles.ts
 import { kv } from '@vercel/kv'
 import { getAddress, isAddress } from 'viem'
-import { syncFailedKey } from './syncSchedule'
+import { moderationWaitKey, syncFailedKey } from './syncSchedule'
 
 export interface LinkedFile {
   repoFullName: string
@@ -267,5 +267,5 @@ export async function saveLinkedFiles(leaderboardAddress: string, files: LinkedF
     files,
     { ex: 60 * 60 * 24 * 365 * 5 },
   )
-  await kv.del(syncFailedKey(leaderboardAddress)).catch(() => {})
+  await kv.del(syncFailedKey(leaderboardAddress), moderationWaitKey(leaderboardAddress)).catch(() => {})
 }

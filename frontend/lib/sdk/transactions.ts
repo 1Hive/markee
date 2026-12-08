@@ -1,7 +1,7 @@
 import type { ModerationSeverity } from '../moderation/severity';
 import { checkDraft, autoEnabled } from '../moderation/automatic';
 import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
-import { decodeEventLog, encodeAbiParameters, encodeFunctionData, formatEther, toHex, zeroAddress, type Address, type Hex } from 'viem';
+import { decodeEventLog, encodeAbiParameters, encodeFunctionData, formatEther, parseAbiItem, toHex, zeroAddress, type Address, type Hex } from 'viem';
 import type { Action, Placement, PreparedAction, TransactionResult } from '../../../packages/sdk/src/types';
 import { boardABI, gdaABI, messageABI, poolABI, tokenABI } from './abi';
 import { getEnvPublicClient, resolveClientChain } from './chains';
@@ -10,7 +10,10 @@ import { currentSdkMarkee } from './migration';
 import { assertTextLength, SDKError, wei } from './validation';
 import { invalidateVerifiedDisplay } from './cached-display';
 import { buildMarkeeOpenStreamOperations, CFA_V1_FORWARDER_ADDRESS, cfaV1ForwarderABI, getMarkeeAutoFunding, getMarkeeStreamAmounts, getMarkeeWithdrawableDeposit, superfluidHostABI } from './gardens/streaming';
+import { CFA_FLOW_OPERATOR_ABI, buildCreateStreamAuthorizationOps } from '../superfluid/streaming';
 import { quoteReward } from './reward-quote';
+import { verifiedSafeStream } from './safe-stream-execution';
+import { isSafeAccount } from '../tx/onChain';
 
 const devSecret = randomBytes(32).toString('hex');
 function secret() {
@@ -72,7 +75,7 @@ async function routeExit(c: BoardContext, account: Address, action: Action): Pro
 // an edited message with the name it keeps, or a new name alone.
 export function draftModeration(action: Action, severity: ModerationSeverity, currentName: string) {
   if (!autoEnabled()) return undefined;
-  if (action.kind === 'create') return checkDraft(action.message, severity, action.name);
+  if (action.kind === 'create' || action.kind === 'create-stream') return checkDraft(action.message, severity, action.name);
   if (action.kind === 'edit-message') return checkDraft(action.message, severity, currentName);
   if (action.kind === 'edit-name') return checkDraft('', severity, action.name);
   return undefined;
@@ -84,11 +87,15 @@ export async function prepare(p: Placement, account: Address, requested: Action,
   const current = await boardContext(resolved.chainId, resolved.board, p.kind !== 'board');
   const followed = 'markee' in requested ? { ...requested, markee: await currentSdkMarkee(current.chainId, requested.markee) } : requested;
   const { c, action, stream } = await routeExit(current, account, followed);
+  let gasReserveCheck: Promise<boolean> | undefined;
+  // Only a Safe skips the reserve: its executor pays gas. Read on the payment chain; any error retains it.
+  const needsGasReserve = () => gasReserveCheck ??= isSafeAccount(c.client, account).then(safe => !safe, () => true);
   let to = c.board;
   let data: Hex;
   let value = 0n;
   let monthlyRewardAmount = 0n;
   let streamDetails: PreparedAction['review']['streamDetails'];
+  const prerequisites: PreparedAction['transaction'][] = [];
   const lines: string[] = [];
   let title: string = action.kind;
   let reward = 'This action does not issue MARKEE.';
@@ -99,15 +106,48 @@ export async function prepare(p: Placement, account: Address, requested: Action,
     const strategy = await read<Address>(c.client, action.markee, messageABI, 'pricingStrategy');
     if (strategy.toLowerCase() !== c.board.toLowerCase()) throw new SDKError('MIGRATED_MARKEE', 'This message has moved to another strategy.', 409);
   }
-  const saleReward = c.revnetEnabled ? 'MARKEE from this payment is delivered by the contract to your connected wallet. The receipt reports the actual amount.' : 'RevNet is disabled on this board; this payment does not issue MARKEE.';
-  if (action.kind === 'create') {
+  const saleReward = c.revnetEnabled ? 'Any MARKEE issued goes to the paying wallet. The transaction receipt shows the final amount.' : 'This board does not issue MARKEE.';
+  if (action.kind === 'create-stream') {
+    if (c.strategy !== 'rent' || c.version !== 'streaming-1.2.0') throw new SDKError('UNSUPPORTED_ACTION', 'This board does not support atomic creation and streaming.', 422);
+    assertTextLength(action.message, c.maxMessageBytes); assertTextLength(action.name, c.maxNameBytes);
+    const monthly = wei(action.monthlyAmount);
+    if (monthly < c.minimum) throw new SDKError('BELOW_MINIMUM', `Minimum monthly rate is ${formatEther(c.minimum)} ETH.`);
+    const { ratePerSecond } = getMarkeeStreamAmounts(monthly, 0n);
+    if (ratePerSecond >= 2n ** 95n) throw new SDKError('INVALID_RATE', 'Stream rate is out of range.');
+    const s = await streamContext(c, account);
+    if (s.rate > 0n) throw new SDKError('ACTIVE_STREAM', 'Stop your current board stream before creating and streaming to a new message.', 409);
+    const [nativeBalance, allowance, rights, reserveGas] = await Promise.all([
+      c.client.getBalance({ address: account }),
+      read<bigint>(c.client, s.ethx, tokenABI, 'allowance', [account, c.board]),
+      read<[number, bigint]>(c.client, CFA_V1_FORWARDER_ADDRESS, CFA_FLOW_OPERATOR_ABI, 'getFlowOperatorPermissions', [s.ethx, account, c.board]),
+      needsGasReserve(),
+    ]);
+    const funding = getMarkeeAutoFunding({ ethxAvailableBalance: s.available, existingDeposit: s.deposit, nativeBalance, ratePerSecond, needsGasReserve: reserveGas });
+    if (funding.insufficientEth) throw new SDKError('INSUFFICIENT_FUNDS', reserveGas ? 'Not enough ETH/ETHx to fund both stream buffers and gas.' : 'Not enough ETH/ETHx to fund both stream buffers.');
+    const approvals = buildCreateStreamAuthorizationOps({ token: s.ethx, board: c.board, cfaAgreement: s.cfa, rate: ratePerSecond,
+      permissions: rights[0], flowAllowance: rights[1], approvalAmount: allowance < funding.depositTopUp ? funding.depositTopUp : 0n });
+    if (approvals.length) prerequisites.push({ from: account, to: s.host, chainId: c.chainId,
+      data: encodeFunctionData({ abi: superfluidHostABI, functionName: 'batchCall', args: [approvals] }), value: '0x0', gas: '0x0' });
+    value = funding.wrapValue;
+    data = encodeFunctionData({ abi: boardABI, functionName: 'createMarkeeAndStream', args: [action.message, action.name, ratePerSecond] });
+    monthlyRewardAmount = ratePerSecond * 2628000n;
+    streamDetails = { effectiveMonthlyWei: monthlyRewardAmount.toString(), bufferTopUpWei: funding.depositTopUp.toString() };
+    title = 'Create your Markee and start streaming';
+    lines.push(`Message: ${action.message}`, `Name: ${action.name}`, `${formatEther(monthlyRewardAmount)} ETH per month`,
+      `Wrap ${formatEther(value)} ETH into ETHx.`, `Add ${formatEther(funding.depositTopUp)} ETHx to the refundable board buffer.`,
+      'Creation and streaming succeed together or both revert. Refund pool connection respects your Superfluid autoconnect settings.',
+      ...(prerequisites.length ? ['Supported wallets combine the required approvals and purchase. Other wallets confirm each approval first; review again after each approval to continue.'] : []));
+    reward = c.revnetEnabled ? 'MARKEE is earned from rent actually spent while your message holds the spot.' : 'RevNet is disabled; settlement pays native ETH instead of MARKEE.';
+  } else if (action.kind === 'create') {
     assertTextLength(action.message, c.maxMessageBytes); assertTextLength(action.name, c.maxNameBytes);
     value = c.strategy === 'sale' ? wei(action.amount ?? '0', true) : 0n;
     if (c.strategy === 'sale' && value < c.minimum) throw new SDKError('BELOW_MINIMUM', `Minimum payment is ${formatEther(c.minimum)} ETH.`);
     data = encodeFunctionData({ abi: boardABI, functionName: 'createMarkee', args: [action.message, action.name] });
-    title = c.strategy === 'sale' ? 'Create and fund your Markee' : 'Create your rental message';
+    title = c.strategy === 'sale' ? 'Create a new Markee message' : 'Create your rental message';
     lines.push(`Message: ${action.message}`, `Name: ${action.name}`, 'Your connected wallet owns the new message.');
-    reward = c.strategy === 'sale' ? saleReward : 'Creation does not start a stream or issue MARKEE. Select a monthly rate after confirmation.';
+    reward = c.strategy === 'sale'
+      ? `The paying wallet owns the new message. The sign displays it while it leads the leaderboard. ${saleReward}`
+      : 'Creation does not start a stream or issue MARKEE. Select a monthly rate after confirmation.';
   } else if (action.kind === 'fund') {
     if (c.strategy !== 'sale') throw new SDKError('WRONG_STRATEGY', 'Use a stream to back a rental message.');
     value = wei(action.amount);
@@ -135,10 +175,10 @@ export async function prepare(p: Placement, account: Address, requested: Action,
       const { ratePerSecond } = getMarkeeStreamAmounts(monthly, 0n);
       monthlyRewardAmount = ratePerSecond * 2628000n;
       if (ratePerSecond >= 2n ** 95n) throw new SDKError('INVALID_RATE', 'Stream rate is out of range.');
-      const nativeBalance = await c.client.getBalance({ address: account });
-      const funding = getMarkeeAutoFunding({ ethxAvailableBalance: s.available, existingDeposit: s.deposit, nativeBalance, ratePerSecond });
+      const [nativeBalance, reserveGas] = await Promise.all([c.client.getBalance({ address: account }), needsGasReserve()]);
+      const funding = getMarkeeAutoFunding({ ethxAvailableBalance: s.available, existingDeposit: s.deposit, nativeBalance, ratePerSecond, needsGasReserve: reserveGas });
       streamDetails = { effectiveMonthlyWei: monthlyRewardAmount.toString(), bufferTopUpWei: funding.depositTopUp.toString() };
-      if (funding.insufficientEth) throw new SDKError('INSUFFICIENT_FUNDS', 'Not enough ETH/ETHx to fund both stream buffers and gas.');
+      if (funding.insufficientEth) throw new SDKError('INSUFFICIENT_FUNDS', reserveGas ? 'Not enough ETH/ETHx to fund both stream buffers and gas.' : 'Not enough ETH/ETHx to fund both stream buffers.');
       const [pool, allowance] = await Promise.all([c.r<Address>('poolOf', [action.markee]), read<bigint>(c.client, s.ethx, tokenABI, 'allowance', [account, c.board])]);
       const ops = buildMarkeeOpenStreamOperations({ backer: account, board: c.board, markee: action.markee,
         ethx: s.ethx, cfaAgreement: s.cfa, gdaAgreement: s.gda, pool, ratePerSecond,
@@ -194,29 +234,43 @@ export async function prepare(p: Placement, account: Address, requested: Action,
   // Reject an unaffordable value before RPC estimation can turn it into a generic provider error.
   const balance = await c.client.getBalance({ address: account });
   if (balance < value) throw new SDKError('INSUFFICIENT_FUNDS', 'Not enough ETH for this payment. Lower the amount or add ETH to your wallet.');
-  const [estimated, gasPrice] = await Promise.all([
-    c.client.estimateGas({ account, to, data, value }), c.client.getGasPrice(),
-  ]);
+  // Simulate dependent approvals and the purchase in the same state, without signing or
+  // overriding allowances. Estimating only the final call would revert before approvals exist.
+  let estimated: bigint;
+  let prerequisiteGas = 0n;
+  if (prerequisites.length) {
+    let simulation;
+    try { simulation = await c.client.simulateCalls({ account, calls: [...prerequisites.map(tx => ({ to: tx.to, data: tx.data, value: 0n })), { to, data, value }] }); }
+    catch { throw new SDKError('SIMULATION_UNAVAILABLE', 'Unable to simulate creation and its approvals. Try again before submitting.', 503); }
+    if (simulation.results.length !== prerequisites.length + 1) throw new SDKError('SIMULATION_UNAVAILABLE', 'Incomplete transaction simulation.', 503);
+    for (const result of simulation.results) if (result.status === 'failure') throw new SDKError('SIMULATION_FAILED', 'Creation or an approval would revert. Check your balance and board state.', 409);
+    prerequisites.forEach((tx, i) => { const gas = (simulation.results[i].gasUsed * 125n + 99n) / 100n; tx.gas = toHex(gas); prerequisiteGas += gas; });
+    estimated = simulation.results[prerequisites.length].gasUsed;
+  } else estimated = await c.client.estimateGas({ account, to, data, value });
+  const gasPrice = await c.client.getGasPrice();
   const gas = (estimated * 125n + 99n) / 100n;
-  const cost = gas * gasPrice;
-  if (balance < value + cost) throw new SDKError('INSUFFICIENT_GAS', 'Keep enough native ETH for this transaction and network fees.');
+  const cost = (gas + prerequisiteGas) * gasPrice;
+  if (balance < value + cost && await needsGasReserve()) {
+    throw new SDKError('INSUFFICIENT_GAS', 'Keep enough native ETH for this transaction and network fees.');
+  }
   let estimatedTokens: string | undefined;
-  if (c.revnetEnabled && ((c.strategy === 'sale' && (action.kind === 'create' || action.kind === 'fund')) || action.kind === 'stream')) {
+  if (c.revnetEnabled && ((c.strategy === 'sale' && (action.kind === 'create' || action.kind === 'fund')) || action.kind === 'stream' || action.kind === 'create-stream')) {
     // A quote is informative only. RPC/provider outages must not block a valid payment.
-    try { estimatedTokens = (await quoteReward(c, action.kind === 'stream' ? monthlyRewardAmount : value, account))?.toString(); }
+    try { estimatedTokens = (await quoteReward(c, action.kind === 'stream' || action.kind === 'create-stream' ? monthlyRewardAmount : value, account))?.toString(); }
     catch { /* The review retains its qualitative reward description. */ }
   }
   const transaction = { from: account, to, data, chainId: c.chainId, value: toHex(value), gas: toHex(gas) };
   const expiresAt = Date.now() + 5 * 60_000;
-  const id = signEnvelope({ transaction, placement: p, action: requested, expiresAt, token: c.token, board: c.board, issuedAt: Date.now() });
+  const plan = prerequisites.length ? { prerequisites } : {};
+  const id = signEnvelope({ ...plan, transaction, placement: p, action: requested, expiresAt, token: c.token, board: c.board, issuedAt: Date.now() });
   lines.push(`Native ETH sent: ${formatEther(value)} ETH`, `Network: ${resolveClientChain(c.chainId).name}`, `Recipient: ${to}`);
   // Routing is display-only and optional. The signed payment is unchanged.
   let paymentRouting: PreparedAction['review']['paymentRouting'];
-  if (action.kind === 'stream' || action.kind === 'fund' || action.kind === 'create' && value > 0n) {
+  if (action.kind === 'stream' || action.kind === 'create-stream' || action.kind === 'fund' || action.kind === 'create' && value > 0n) {
     paymentRouting = await paymentRoutingForReview(c);
   }
   const moderation = draftModeration(action, severity, currentName);
-  return { id, expiresAt, placement: p, action: requested, transaction, review: { ...(moderation ? { moderation } : {}), title, lines, estimatedGasCost: cost.toString(), reward, ...(estimatedTokens !== undefined ? { estimatedTokens } : {}), ...(paymentRouting ? { paymentRouting } : {}), ...(streamDetails ? { streamDetails } : {}) } };
+  return { ...plan, id, expiresAt, placement: p, action: requested, transaction, review: { ...(moderation ? { moderation } : {}), title, lines, estimatedGasCost: cost.toString(), reward, ...(estimatedTokens !== undefined ? { estimatedTokens } : {}), ...(paymentRouting ? { paymentRouting } : {}), ...(streamDetails ? { streamDetails } : {}) } };
 }
 
 type CallTrace = { type?: string; from?: string; to?: string; input?: string; value?: string; error?: string; calls?: CallTrace[] };
@@ -233,9 +287,10 @@ export function batchTraceMatches(tx: PreparedAction['transaction'], trace: Call
   return !!trace && matches(trace);
 }
 
-export async function verifyTransaction(id: string, hash: Hex, mode: 'direct' | 'batch' = 'direct'): Promise<TransactionResult> {
+export async function verifyTransaction(id: string, hash: Hex, mode: 'direct' | 'batch' = 'direct', step?: number): Promise<TransactionResult> {
   const prepared = verifyEnvelope(id);
-  const tx = prepared.transaction;
+  if (step !== undefined && (mode !== 'direct' || !Number.isInteger(step) || step < 0 || !prepared.prerequisites?.[step])) throw new SDKError('INVALID_STEP', 'Invalid approval step.');
+  const tx = step === undefined ? prepared.transaction : prepared.prerequisites![step];
   const client = getEnvPublicClient(tx.chainId);
   const explorerUrl = `${resolveClientChain(tx.chainId).blockExplorers!.default.url}/tx/${hash}`;
   const pending: TransactionResult = { status: 'pending', hash, explorerUrl };
@@ -254,6 +309,13 @@ export async function verifyTransaction(id: string, hash: Hex, mode: 'direct' | 
   }
   const result: TransactionResult = { status: receipt.status === 'success' ? 'confirmed' : 'reverted', hash, explorerUrl };
   if (mode === 'batch') {
+    if (result.status === 'confirmed' && prepared.action.kind === 'create-stream') {
+      const createdMarkee = verifiedSafeStream(tx, actual, receipt.logs);
+      if (createdMarkee) {
+        await invalidateVerifiedDisplay(tx.chainId, hash);
+        return { ...result, createdMarkee };
+      }
+    }
     let trace: CallTrace;
     try {
       trace = await (client.request as unknown as (args: { method: string; params: unknown[] }) => Promise<CallTrace>)({ method: 'debug_traceTransaction', params: [hash, { tracer: 'callTracer' }] });
@@ -263,6 +325,7 @@ export async function verifyTransaction(id: string, hash: Hex, mode: 'direct' | 
     // A smart wallet can catch a failed inner call, leaving the outer receipt successful.
     if (!executed) result.status = 'reverted';
   }
+  if (step !== undefined) return { ...result, stage: 'prerequisite' };
   if (result.status === 'reverted') return result;
   if (mode === 'batch') {
     // A bundler transaction can include unrelated user operations. Its aggregate logs cannot
@@ -291,4 +354,38 @@ export async function verifyTransaction(id: string, hash: Hex, mode: 'direct' | 
   if (prepared.action.kind === 'settle') result.settlement = settled ? 'paid' : 'deferred';
   await invalidateVerifiedDisplay(tx.chainId, hash);
   return result;
+}
+
+const safeExecutionSuccess = parseAbiItem('event ExecutionSuccess(bytes32 indexed txHash,uint256 payment)');
+
+export async function findSafeExecution(id: string, before?: number) {
+  const prepared = verifyEnvelope(id);
+  if (prepared.transaction.chainId !== 8453) throw new SDKError('INVALID_PREPARATION', 'Safe recovery is available on Base.');
+  const client = getEnvPublicClient(8453);
+  const latest = await client.getBlock();
+  const age = latest.timestamp - BigInt(Math.floor(prepared.issuedAt / 1000));
+  // Base uses two-second block intervals. Include a margin around the review boundary.
+  const lookback = (age > 0n ? age / 2n : 0n) + 16n;
+  const floor = latest.number > lookback ? latest.number - lookback : 0n;
+  const to = before === undefined || BigInt(before) > latest.number ? latest.number : BigInt(before);
+  const recentFrom = latest.number - floor > 499n ? latest.number - 499n : floor;
+  const older = before !== undefined && to < recentFrom && to >= floor;
+  const from = older && to - floor > 499n ? to - 499n : floor;
+  const filter = { address: prepared.transaction.from, event: safeExecutionSuccess };
+  const [recent, history] = await Promise.all([
+    client.getLogs({ ...filter, fromBlock: recentFrom, toBlock: latest.number }),
+    older ? client.getLogs({ ...filter, fromBlock: from, toBlock: to }) : [],
+  ]);
+  const logs = [...history, ...recent];
+  const hashes = new Set(logs.slice().reverse().flatMap(log => log.transactionHash ? [log.transactionHash] : []));
+  for (const hash of hashes) {
+    try {
+      const result = await verifyTransaction(id, hash, 'batch');
+      if (result.status !== 'reverted') return { result };
+    } catch (error) {
+      if (!(error instanceof SDKError) || (error.code !== 'TRANSACTION_MISMATCH' && error.code !== 'BATCH_VERIFICATION_UNAVAILABLE')) throw error;
+    }
+  }
+  const next = older ? from : recentFrom;
+  return { result: null, ...(next > floor ? { before: Number(next - 1n) } : {}) };
 }

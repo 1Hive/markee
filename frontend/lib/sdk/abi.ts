@@ -12,6 +12,7 @@ export const boardABI = parseAbi([
   'function getTopMarkees(uint256 limit) view returns (address[],uint256[])',
   'function isMarkeeOnLeaderboard(address) view returns (bool)',
   'function createMarkee(string message,string name) payable returns (address)',
+  'function createMarkeeAndStream(string message,string name,int96 flowRate) payable returns (address)',
   'function addFunds(address markee) payable', 'function updateMessage(address markee,string message)',
   'function updateName(address markee,string name)', 'function ETHX() view returns (address)',
   'function HOST() view returns (address)', 'function topMarkee() view returns (address)',
@@ -33,6 +34,7 @@ export const tokenABI = parseAbi([
   'function balanceOf(address) view returns (uint256)',
   'function realtimeBalanceOfNow(address) view returns (int256,uint256,uint256,uint256)',
   'function downgradeToETH(uint256)', 'function upgradeByETHTo(address) payable',
+  'function approve(address,uint256) returns (bool)',
   'function allowance(address,address) view returns (uint256)',
   'event Transfer(address indexed from,address indexed to,uint256 value)',
 ]);
