@@ -309,6 +309,8 @@ export class MarkeeClient {
       const result = await this.recoveryClient(found.origin).request<TransactionResult>('verify', {
         id: operation.preparation.id, hash: operation.hash, ...(operation.step !== undefined ? { step: operation.step } : {}), ...(operation.mode === 'batch' ? { mode: 'batch' } : {}),
       });
+      if (operation.safeProposal && !this.recovery.all().some(({ record }) =>
+        record.preparation.id === operation.preparation.id && record.phase === 'receipt-submitted' && record.hash === operation.hash)) return null;
       if (result.status === 'confirmed' || (operation.mode === 'direct' && result.status === 'reverted')) {
         if (result.status === 'confirmed') this.recovery.set({ version: 2, phase: 'confirmed', mode: operation.mode, preparation: operation.preparation, hash: result.hash, at: Date.now() }, found.origin);
         else this.recovery.clear(operation.preparation, found.origin);
@@ -359,6 +361,16 @@ export class MarkeeClient {
     if (result.stage !== 'prerequisite') this.options.onEvent?.({ type: 'confirmed', hash: result.hash });
     return result;
   }
+  /** Stop tracking a Safe proposal locally. Its status in Safe is unaffected. */
+  abandonSafeProposal(operation: WalletRecovery): void {
+    const found = this.recovery.all().find(({ record }) => record.preparation.id === operation.preparation.id);
+    if (!found) return;
+    if (!found.record.safeProposal || (found.record.phase !== 'submitting' && found.record.phase !== 'receipt-submitted')) {
+      throw new MarkeeError('This Safe proposal is no longer pending. Refresh to see its status.', 'NO_RECOVERY');
+    }
+    this.recovery.clear(found.record.preparation, found.origin);
+  }
+
   /** Attach a hash found in wallet activity to an ambiguous submission, then verify it on Markee's API. */
   async recoverOperation(operation: WalletRecovery, hash: Hex): Promise<TransactionResult | null> {
     if (!isHash(hash)) throw new MarkeeError('Enter an on-chain transaction hash.', 'INVALID_HASH');

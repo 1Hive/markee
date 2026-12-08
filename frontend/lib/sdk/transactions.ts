@@ -12,6 +12,7 @@ import { invalidateVerifiedDisplay } from './cached-display';
 import { buildMarkeeOpenStreamOperations, CFA_V1_FORWARDER_ADDRESS, cfaV1ForwarderABI, getMarkeeAutoFunding, getMarkeeStreamAmounts, getMarkeeWithdrawableDeposit, superfluidHostABI } from './gardens/streaming';
 import { CFA_FLOW_OPERATOR_ABI, buildCreateStreamAuthorizationOps } from '../superfluid/streaming';
 import { quoteReward } from './reward-quote';
+import { verifiedSafeStream } from './safe-stream-execution';
 import { hasAccountBytecode } from '../tx/onChain';
 
 const devSecret = randomBytes(32).toString('hex');
@@ -309,7 +310,14 @@ export async function verifyTransaction(id: string, hash: Hex, mode: 'direct' | 
   }
   const result: TransactionResult = { status: receipt.status === 'success' ? 'confirmed' : 'reverted', hash, explorerUrl };
   if (mode === 'batch') {
-    let trace: CallTrace;
+    if (result.status === 'confirmed' && prepared.action.kind === 'create-stream') {
+      const createdMarkee = verifiedSafeStream(tx, actual, receipt.logs);
+      if (createdMarkee) {
+        await invalidateVerifiedDisplay(tx.chainId, hash);
+        return { ...result, createdMarkee };
+      }
+    }
+    let trace: CallTrace; CallTrace;
     try {
       trace = await (client.request as unknown as (args: { method: string; params: unknown[] }) => Promise<CallTrace>)({ method: 'debug_traceTransaction', params: [hash, { tracer: 'callTracer' }] });
     } catch { throw new SDKError('BATCH_VERIFICATION_UNAVAILABLE', 'Unable to verify this wallet batch yet. Check its status later; do not send another payment.', 503); }

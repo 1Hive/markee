@@ -75,6 +75,7 @@ export class MarkeeModal {
   private adminProcessing = false;
   private result?: TransactionResult;
   private pending?: PendingWalletOperation;
+  private restartingSafe?: string;
   private wallets?: DiscoveredWallet[];
   private messageCheck?: MessageCheck;
   private checkedMessage = '';
@@ -285,8 +286,8 @@ export class MarkeeModal {
   private async poll() {
     clearTimeout(this.timer);
     if (!this.pending || this.closed) return;
+    const pending = this.pending;
     try {
-      const pending = this.pending;
       const result = await this.client.verifyOperation(pending);
       if (this.closed || this.pending !== pending) return;
       if (result?.status === 'reverted' && 'phase' in pending && pending.mode === 'batch' && pending.phase === 'receipt-submitted') {
@@ -330,7 +331,7 @@ export class MarkeeModal {
     } catch (error) {
       // A batch that never reached the chain is released by the client; leave the waiting view.
       if (error instanceof MarkeeError && error.code === 'BATCH_FAILED') this.pending = undefined;
-      if (!this.closed) this.fail(error);
+      if (!this.closed && this.pending === pending) this.fail(error);
     }
     if (!this.closed && this.pending && (!('phase' in this.pending) || this.pending.phase !== 'submitting')) this.timer = setTimeout(() => void this.poll(), 5000);
   }
@@ -338,6 +339,24 @@ export class MarkeeModal {
     const hash = this.root.querySelector<HTMLInputElement>('[name="recovery-hash"]')?.value ?? '';
     // The task renders immediately, replacing the hash input.
     void this.task(() => this.recoverPending(hash));
+  }
+  private async restartSafe() {
+    const pending = this.pending;
+    if (!pending || !('phase' in pending) || !pending.safeProposal || this.restartingSafe !== pending.preparation.id) return;
+    this.client.abandonSafeProposal(pending);
+    clearTimeout(this.timer);
+    this.restartingSafe = undefined;
+    this.pending = undefined;
+    this.review = undefined;
+    this.streamConfirmation = undefined;
+    this.approvedStream = undefined;
+    this.streamPanelHeight = undefined;
+    this.result = undefined;
+    this.queuedNameEdit = undefined;
+    this.form = undefined;
+    this.tab = 'main';
+    this.initialSelection = false;
+    await this.reload();
   }
   private async recoverPending(hash: string) {
     const pending = this.pending;
@@ -366,6 +385,15 @@ export class MarkeeModal {
     if (cmd === 'close') { this.close(); return; }
     if (this.busy || this.preparingStream) return;
     if (cmd === 'recover') { this.verifyExecution(); return; }
+    if (cmd === 'start-over') {
+      if (this.pending && 'phase' in this.pending && this.pending.safeProposal) {
+        this.restartingSafe = this.pending.preparation.id;
+        this.render();
+      }
+      return;
+    }
+    if (cmd === 'keep-waiting') { this.restartingSafe = undefined; this.render(); return; }
+    if (cmd === 'confirm-start-over') { void this.task(() => this.restartSafe()); return; }
     this.captureDraft();
     if (cmd === 'leaderboard') { this.leaderboardOpen = !this.leaderboardOpen; this.render(); return; }
     if (cmd.startsWith('strategy:')) { const strategy = cmd.slice(9); if (strategy === 'sale' || strategy === 'rent') { this.selectedStrategy = strategy; this.render(); } return; }
@@ -863,6 +891,13 @@ export class MarkeeModal {
   }
   private safeExecutionHtml(safe: Address) {
     const queueUrl = `https://app.safe.global/transactions/queue?safe=base:${safe}`;
+    if (this.restartingSafe && this.pending?.preparation.id === this.restartingSafe) {
+      return `<section class="safe-execution">
+        <p>Markee will stop tracking this proposal. It can still execute in Safe. Check the Safe queue before submitting another payment.</p>
+        <div>${link(queueUrl, 'Open Safe queue')}</div>
+        <div class="row">${btn('keep-waiting', 'Keep waiting')}${btn('confirm-start-over', 'Start over', 'primary')}</div>
+      </section>`;
+    }
     return `<section class="safe-execution">
       <p>Sign and execute the proposal in Safe. Once it executes, paste the on-chain transaction hash below.</p>
       <div>${link(queueUrl, 'Open Safe queue')}</div>
@@ -873,6 +908,7 @@ export class MarkeeModal {
           <button type="submit" class="btn primary">Verify execution</button>
         </div>
       </form>
+      <div>${btn('start-over', 'Start over', 'text-button')}</div>
     </section>`;
   }
   private render() {

@@ -429,7 +429,7 @@ test('Rabby EOA sends approval and creation as separate, explicitly submitted tr
   assert.deepEqual(events, ['submitted', 'submitted', 'confirmed']);
 });
 
-test('a preauthorized Rabby Safe proposes a direct board call without MultiSend', async t => {
+test('a preauthorized Safe sends a direct proposal and can start over during verification', async t => {
   browser(t);
   const preparation = prep();
   preparation.action = { kind: 'create-stream', message: 'Direct Safe proposal', name: '', monthlyAmount: '1000' };
@@ -447,10 +447,21 @@ test('a preauthorized Rabby Safe proposes a direct board call without MultiSend'
     }
     throw Error(method);
   } };
-  const client = new MarkeeClient({ wallet: { getProvider: async () => provider } });
+  let finishVerification!: (response: Response) => void;
+  const client = new MarkeeClient({ wallet: { getProvider: async () => provider },
+    fetch: async () => new Promise(resolve => { finishVerification = resolve; }) });
   const pending = await client.submit(preparation);
   assert.ok('phase' in pending && pending.safeProposal && pending.mode === 'batch');
   assert.equal(sends, 1);
+  const verification = client.recoverOperation(pending, hash);
+  client.abandonSafeProposal(pending);
+  assert.equal(client.pendingOperation(preparation.placement, account), undefined);
+  finishVerification(Response.json({ status: 'confirmed', hash }));
+  assert.equal(await verification, null);
+  assert.equal(client.pendingOperation(preparation.placement, account), undefined);
+  const next = await client.submit({ ...preparation, id: 'new-review' });
+  assert.equal(next.preparation.id, 'new-review');
+  assert.equal(sends, 2);
 });
 
 test('Safe Wallet receives both calls and its repeated execution receipts are verified once', async t => {
