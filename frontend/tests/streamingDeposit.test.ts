@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { decodeFunctionData, encodeFunctionData, parseAbi, type Address } from 'viem'
+import { decodeAbiParameters, decodeFunctionData, encodeFunctionData, parseAbi, type Address } from 'viem'
 import { StreamingLeaderboardABI } from '../lib/contracts/abis'
-import { bufferFor, CFA_FLOW_OPERATOR_ABI, createStreamPermissionCall, buildOpenStreamOps, computeAutoDeposit, depositShortfall, supportsCreateAndStreamBatch } from '../lib/superfluid/streaming'
+import { bufferFor, CFA_FLOW_OPERATOR_ABI, createStreamPermissionCall, buildOpenStreamOps, buildUpdateStreamOps, computeAutoDeposit, depositShortfall, supportsCreateAndStreamBatch } from '../lib/superfluid/streaming'
 
 const rate = 380_517_503n
 const a = '0x1111111111111111111111111111111111111111' as Address
@@ -84,4 +84,15 @@ test('only boards with createMarkeeAndStream use the new purchase path', () => {
   assert.equal(supportsCreateAndStreamBatch('streaming-1.1.0'), false)
   assert.equal(supportsCreateAndStreamBatch('streaming-1.0.0'), false)
   assert.equal(supportsCreateAndStreamBatch(undefined), false)
+})
+
+test('updating a stream batches wrap, approval, buffer top-up, and rate change', () => {
+  const board = '0x2222222222222222222222222222222222222222' as Address
+  const update = { ethx: a, board, backer: a, ratePerSec: rate, depositTopUp: 10n, wrapValue: 10n, cfaAgreement: a }
+  const ops = buildUpdateStreamOps({ ...update, approvalAmount: 10n })
+  assert.deepEqual(ops.map(op => op.operationType), [301, 1, 301, 201])
+  assert.equal(ops[1].target, a)
+  assert.deepEqual(decodeAbiParameters([{ type: 'address' }, { type: 'uint256' }], ops[1].data), [board, 10n])
+  assert.deepEqual(buildUpdateStreamOps(update).map(op => op.operationType), [301, 301, 201])
+  assert.deepEqual(buildUpdateStreamOps({ ...update, wrapValue: 0n, depositTopUp: 0n }).map(op => op.operationType), [201])
 })

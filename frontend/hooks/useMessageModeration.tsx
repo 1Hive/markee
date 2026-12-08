@@ -11,7 +11,7 @@ export async function requestMessageCheck(message: string, signal?: AbortSignal,
   if (typeof result.enabled !== 'boolean' || !['pass', 'soft-flagged', 'unavailable'].includes(result.state)) throw new Error('Moderation check unavailable')
   return result
 }
-export function useMessageModeration(message: string, enabled = true, { checkWhileTyping = true, severity, name = '' }: { checkWhileTyping?: boolean; severity?: ModerationSeverity; name?: string } = {}) {
+export function useMessageModeration(message: string, enabled = true, { checkWhileTyping = true, severity, name = '', inlineChecking = false }: { checkWhileTyping?: boolean; severity?: ModerationSeverity; name?: string; inlineChecking?: boolean } = {}) {
   const [verdict, setVerdict] = useState<MessageCheck | null>(null)
   const [checking, setChecking] = useState(false)
   const [confirming, setConfirming] = useState(false)
@@ -72,8 +72,11 @@ export function useMessageModeration(message: string, enabled = true, { checkWhi
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [confirming, message, name, reason, severity])
   const ui = <>
-    {checking && <p role="status" style={{ fontSize: 12 }}>Checking message…</p>}
+    {checking && !inlineChecking && <p role="status" style={{ fontSize: 12 }}>Checking message…</p>}
     {verdict?.enabled && verdict.state !== 'pass' && <p role="status" style={{ color: 'var(--markee-warning, #c78b25)', fontSize: 12 }}>{reason} {verdict.state === 'soft-flagged' ? 'Your published message may be hidden. Edit it or continue anyway.' : 'Your message will stay hidden until moderation can be checked.'}</p>}
   </>
-  return { guard, ui, checking }
+  const checkingLabel = inlineChecking
+    ? <span role="status" style={{ minWidth: 0, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{checking ? 'Checking…' : ''}</span>
+    : null
+  return { guard, ui, checking, checkingLabel }
 }

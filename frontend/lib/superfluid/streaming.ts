@@ -26,6 +26,7 @@ export const STREAMING_BASE = {
 
 // Superfluid batch operation types.
 const OP_CALL_AGREEMENT = 201
+const OP_ERC20_APPROVE = 1
 const OP_SIMPLE_FORWARD_CALL = 301
 
 // host.getAgreementClass(this) returns the ConstantFlowAgreementV1 class (the op-201 target).
@@ -366,6 +367,14 @@ export function createStreamPermissionCall(
 
 const CFA_OPERATOR_AGREEMENT_ABI = parseAbi(['function updateFlowOperatorPermissions(address token,address flowOperator,uint8 permissions,int96 flowRateAllowance,bytes ctx) returns (bytes)'])
 
+function approveThroughHost(token: Address, spender: Address, amount: bigint): Operation {
+  return {
+    operationType: OP_ERC20_APPROVE,
+    target: token,
+    data: encodeAbiParameters([{ type: 'address' }, { type: 'uint256' }], [spender, amount]),
+  }
+}
+
 /** Superfluid preserves the sender for both approvals, so a plain EOA authorizes in one transaction. */
 export function buildCreateStreamAuthorizationOps(p: {
   token: Address; board: Address; cfaAgreement: Address; rate: bigint;
@@ -380,7 +389,7 @@ export function buildCreateStreamAuthorizationOps(p: {
     })
     ops.push({ operationType: OP_CALL_AGREEMENT, target: p.cfaAgreement, data: encodeAbiParameters([{ type: 'bytes' }, { type: 'bytes' }], [data, '0x']) })
   }
-  if (p.approvalAmount > 0n) ops.push({ operationType: 1, target: p.token, data: encodeAbiParameters([{ type: 'address' }, { type: 'uint256' }], [p.board, p.approvalAmount]) })
+  if (p.approvalAmount > 0n) ops.push(approveThroughHost(p.token, p.board, p.approvalAmount))
   return ops
 }
 
@@ -511,6 +520,7 @@ export interface UpdateStreamParams {
   ratePerSec: bigint
   // Extra buffer the board must hold for the new rate (0 when the existing deposit already covers it).
   depositTopUp: bigint
+  approvalAmount?: bigint
   // Native ETH wrapped in the same batch: the deposit top-up plus any added runway.
   wrapValue: bigint
   cfaAgreement: Address
@@ -530,6 +540,8 @@ export function buildUpdateStreamOps(p: UpdateStreamParams): Operation[] {
       data: encodeFunctionData({ abi: ETHX_BATCH_ABI, functionName: 'upgradeByETHTo', args: [p.backer] }),
     })
   }
+
+  if (p.approvalAmount) ops.push(approveThroughHost(p.ethx, p.board, p.approvalAmount))
 
   if (p.depositTopUp > 0n) {
     ops.push({
