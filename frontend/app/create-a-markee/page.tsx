@@ -22,6 +22,7 @@ import { StrategyBadge } from '@/components/StrategyBadge'
 import { StrategyChoiceCard } from '@/components/StrategyChoiceCard'
 import { formatTransactionError, formatReceiptError, logTransactionError } from '@/lib/transactionErrors'
 import { beneficiaryError, isPayableBeneficiary } from '@/lib/beneficiary'
+import { NEW_MARKEES_PAUSED, SUPERFLUID_INCIDENT_URL } from '@/lib/creationPause'
 
 const C = {
   bg: '#060A2A', bg2: '#0A0F3D',
@@ -627,13 +628,59 @@ function CreateWizardInner() {
   )
 }
 
+// ── Creation pause ───────────────────────────────────────────────────────────
+function CreationPaused() {
+  return (
+    <div style={{ maxWidth: 640, width: '100%', margin: '0 auto', padding: '72px 24px 80px' }}>
+      <h1 style={{ margin: '0 0 16px', fontSize: 'clamp(28px,4vw,40px)', fontWeight: 800, letterSpacing: -1, color: C.text }}>
+        Create a Markee
+      </h1>
+      <div style={{ background: C.bg2, border: `1px solid ${C.border}`, borderRadius: 14, padding: '24px 24px 26px' }}>
+        <p style={{ margin: '0 0 10px', fontSize: 18, fontWeight: 700, color: C.text }}>
+          New Markees are temporarily paused for a Superfluid upgrade.
+        </p>
+        <p style={{ margin: '0 0 18px', fontSize: 14, lineHeight: 1.6, color: C.text2 }}>
+          Existing Markees keep working as usual: you can still buy messages and start or stop streams.
+        </p>
+        <a
+          href={SUPERFLUID_INCIDENT_URL}
+          target="_blank"
+          rel="noopener noreferrer"
+          style={{ color: C.pink, fontSize: 14, fontWeight: 700, textDecoration: 'none' }}
+        >
+          Read Superfluid&apos;s security update →
+        </a>
+      </div>
+      <Link href="/" style={{ display: 'inline-block', marginTop: 24, color: C.muted, fontSize: 13, fontFamily: 'var(--font-jetbrains-mono)', textDecoration: 'none' }}>
+        ← Back to Markees
+      </Link>
+    </div>
+  )
+}
+
+// While paused, only someone finishing a board they already deployed (URL or session recovery)
+// gets the wizard's activate step.
+function CreateGate() {
+  const searchParams = useSearchParams()
+  const [resuming, setResuming] = useState<boolean | null>(null)
+  useEffect(() => {
+    const deployed = searchParams.get('deployed')
+    let saved = false
+    try { saved = !!sessionStorage.getItem(DEPLOYED_STORAGE_KEY) } catch { /* ignore */ }
+    setResuming(!!(deployed && /^0x[0-9a-fA-F]{40}$/.test(deployed)) || saved)
+  }, [searchParams])
+  if (!NEW_MARKEES_PAUSED) return <CreateWizardInner />
+  if (resuming === null) return null
+  return resuming ? <CreateWizardInner /> : <CreationPaused />
+}
+
 // ── Page ─────────────────────────────────────────────────────────────────────
 export default function CreateAMarkee() {
   return (
     <div style={{ minHeight: '100vh', background: C.bg }}>
       <Header activePage="raise" />
       <Suspense>
-        <CreateWizardInner />
+        <CreateGate />
       </Suspense>
     </div>
   )
