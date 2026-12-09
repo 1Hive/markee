@@ -2,7 +2,7 @@
 
 import { Fragment, useEffect, useState } from 'react'
 import Link from 'next/link'
-import { Plus } from 'lucide-react'
+import { Eye, Plus } from 'lucide-react'
 import { ModeratedContent } from '@/components/moderation'
 import { StrategyBadge } from '@/components/StrategyBadge'
 import { LiveDot } from '@/components/ui/LiveDot'
@@ -10,7 +10,7 @@ import { fmtWeiUsd } from '@/components/account/primitives'
 import useFlowingAmount from '@/hooks/useFlowingAmount'
 import { CANONICAL_CHAIN_ID } from '@/lib/contracts/addresses'
 import { SECONDS_IN_MONTH } from '@/lib/strategy'
-import { MONO, PINK, GREEN, TEXT, TEXT2, MUTED } from '@/lib/design-tokens'
+import { MONO, PINK, GREEN, TEXT, TEXT2, MUTED, BORDER, LAVENDER, PURPLE } from '@/lib/design-tokens'
 import { CAMPAIGN_1HIVE_MIN_VIEWS, type Campaign1HiveSign } from '@/lib/campaigns/1hive'
 import { CAMPAIGN_CARD } from './styles'
 
@@ -26,7 +26,7 @@ function SignRow({ sign, rank, ethPrice }: { sign: Campaign1HiveSign; rank: numb
   const total = useFlowingAmount(BigInt(sign.totalFundsRaw), sign.streamedAt, streaming ? BigInt(sign.streamedRateRaw) : 0n)
   const none = <span style={{ color: MUTED }}>-</span>
   // Below the view minimum: listed but not earning a bonus yet. Dimmed like a For Rent message with no
-  // active bid; one pink tag above the group (UnqualifiedDivider) gives the reason.
+  // active bid; one tag above the group (UnqualifiedDivider) gives the reason.
   const qualifies = sign.views >= CAMPAIGN_1HIVE_MIN_VIEWS
   const dim = qualifies ? undefined : 0.5
 
@@ -68,15 +68,20 @@ function SignRow({ sign, rank, ethPrice }: { sign: Campaign1HiveSign; rank: numb
 function UnqualifiedDivider() {
   return (
     <tr className="border-b border-[#8A8FBF]/15">
-      <td colSpan={COLS} className="px-6 pb-2 pt-5">
+      <td colSpan={COLS} className="px-6 py-5">
         {/* Listed so signs can see where they stand, but not funded until they reach the minimum. */}
-        <span
-          className="whitespace-nowrap rounded-full px-2 py-0.5 text-[10px] uppercase tracking-[1px]"
-          style={{ color: PINK, background: `${PINK}1A`, border: `1px solid ${PINK}`, fontFamily: MONO }}
-          title={`Signs need at least ${CAMPAIGN_1HIVE_MIN_VIEWS} views to earn a bonus`}
-        >
-          Needs {CAMPAIGN_1HIVE_MIN_VIEWS}+ views
-        </span>
+        <div className="flex items-center gap-5">
+          <span className="h-px flex-1" style={{ background: BORDER }} />
+          <span
+            className="inline-flex items-center gap-2 whitespace-nowrap rounded-full px-4 py-1.5 text-[11px] uppercase tracking-[2px]"
+            style={{ color: LAVENDER, background: `${PURPLE}26`, border: `1px solid ${PURPLE}99`, fontFamily: MONO }}
+            title={`Signs need at least ${CAMPAIGN_1HIVE_MIN_VIEWS} views to earn a bonus`}
+          >
+            <Eye size={13} aria-hidden />
+            Eligible, needs {CAMPAIGN_1HIVE_MIN_VIEWS}+ views
+          </span>
+          <span className="h-px flex-1" style={{ background: BORDER }} />
+        </div>
       </td>
     </tr>
   )
