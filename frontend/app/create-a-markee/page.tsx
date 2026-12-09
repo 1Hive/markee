@@ -650,6 +650,10 @@ function CreationPaused() {
         >
           Read Superfluid&apos;s security update →
         </a>
+        <p style={{ margin: '18px 0 0', fontSize: 13, lineHeight: 1.6, color: C.muted }}>
+          Already deployed a Markee? Find it in{' '}
+          <Link href="/account" style={{ color: C.text2 }}>My Markees</Link> to activate it.
+        </p>
       </div>
       <Link href="/" style={{ display: 'inline-block', marginTop: 24, color: C.muted, fontSize: 13, fontFamily: 'var(--font-jetbrains-mono)', textDecoration: 'none' }}>
         ← Back to Markees
@@ -658,16 +662,24 @@ function CreationPaused() {
   )
 }
 
-// While paused, only someone finishing a board they already deployed (URL or session recovery)
-// gets the wizard's activate step.
+// While paused, only someone finishing a board they already deployed (a valid ?deployed= address or
+// a saved deploy the wizard itself would restore) gets the wizard, which then opens on its activate step.
+function hasResumableDeploy(deployedParam: string | null): boolean {
+  if (deployedParam && /^0x[0-9a-fA-F]{40}$/.test(deployedParam)) return true
+  try {
+    const saved = sessionStorage.getItem(DEPLOYED_STORAGE_KEY)
+    const parsed = saved ? (JSON.parse(saved) as { address?: unknown }) : null
+    return typeof parsed?.address === 'string' && /^0x[0-9a-fA-F]{40}$/.test(parsed.address)
+  } catch {
+    return false
+  }
+}
+
 function CreateGate() {
   const searchParams = useSearchParams()
   const [resuming, setResuming] = useState<boolean | null>(null)
   useEffect(() => {
-    const deployed = searchParams.get('deployed')
-    let saved = false
-    try { saved = !!sessionStorage.getItem(DEPLOYED_STORAGE_KEY) } catch { /* ignore */ }
-    setResuming(!!(deployed && /^0x[0-9a-fA-F]{40}$/.test(deployed)) || saved)
+    setResuming(hasResumableDeploy(searchParams.get('deployed')))
   }, [searchParams])
   if (!NEW_MARKEES_PAUSED) return <CreateWizardInner />
   if (resuming === null) return null
