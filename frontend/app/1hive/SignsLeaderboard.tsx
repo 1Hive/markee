@@ -1,6 +1,6 @@
 'use client'
 
-import { useEffect, useState } from 'react'
+import { Fragment, useEffect, useState } from 'react'
 import Link from 'next/link'
 import { Plus } from 'lucide-react'
 import { ModeratedContent } from '@/components/moderation'
@@ -26,7 +26,7 @@ function SignRow({ sign, rank, ethPrice }: { sign: Campaign1HiveSign; rank: numb
   const total = useFlowingAmount(BigInt(sign.totalFundsRaw), sign.streamedAt, streaming ? BigInt(sign.streamedRateRaw) : 0n)
   const none = <span style={{ color: MUTED }}>-</span>
   // Below the view minimum: listed but not earning a bonus yet. Dimmed like a For Rent message with no
-  // active bid, except the pink tag, which stays at full strength so the reason stands out.
+  // active bid; one pink tag above the group (UnqualifiedDivider) gives the reason.
   const qualifies = sign.views >= CAMPAIGN_1HIVE_MIN_VIEWS
   const dim = qualifies ? undefined : 0.5
 
@@ -51,18 +51,6 @@ function SignRow({ sign, rank, ethPrice }: { sign: Campaign1HiveSign; rank: numb
       </td>
       <td className="px-4 py-5 text-right tabular-nums" style={{ color: TEXT }}>
         <span style={{ opacity: dim }}>{sign.views.toLocaleString('en-US')}</span>
-        {/* Listed so the sign can see where it stands, but not funded until it reaches the minimum. */}
-        {!qualifies && (
-          <span className="mt-1.5 flex justify-end">
-            <span
-              className="whitespace-nowrap rounded-full px-2 py-0.5 text-[10px] uppercase tracking-[1px]"
-              style={{ color: PINK, background: `${PINK}1A`, border: `1px solid ${PINK}`, fontFamily: MONO }}
-              title={`Signs need at least ${CAMPAIGN_1HIVE_MIN_VIEWS} views to earn a bonus`}
-            >
-              Needs {CAMPAIGN_1HIVE_MIN_VIEWS}+ views
-            </span>
-          </span>
-        )}
       </td>
       <td className="px-4 py-5 text-right font-bold tabular-nums" style={{ color: PINK, opacity: dim }}>
         {streaming
@@ -72,6 +60,24 @@ function SignRow({ sign, rank, ethPrice }: { sign: Campaign1HiveSign; rank: numb
           : bid > 0n ? fmtWeiUsd(bid, ethPrice) : none}
       </td>
       <td className="px-6 py-5 text-right tabular-nums" style={{ color: TEXT, opacity: dim }}>{total > 0n ? fmtWeiUsd(total, ethPrice) : none}</td>
+    </tr>
+  )
+}
+
+/** Heads the signs below the view minimum. The API ranks by views, so they always sit together at the bottom. */
+function UnqualifiedDivider() {
+  return (
+    <tr className="border-b border-[#8A8FBF]/15">
+      <td colSpan={COLS} className="px-6 pb-2 pt-5">
+        {/* Listed so signs can see where they stand, but not funded until they reach the minimum. */}
+        <span
+          className="whitespace-nowrap rounded-full px-2 py-0.5 text-[10px] uppercase tracking-[1px]"
+          style={{ color: PINK, background: `${PINK}1A`, border: `1px solid ${PINK}`, fontFamily: MONO }}
+          title={`Signs need at least ${CAMPAIGN_1HIVE_MIN_VIEWS} views to earn a bonus`}
+        >
+          Needs {CAMPAIGN_1HIVE_MIN_VIEWS}+ views
+        </span>
+      </td>
     </tr>
   )
 }
@@ -123,6 +129,7 @@ export function SignsLeaderboard({ createHref }: { createHref: string }) {
   const retry = () => { setFailed(false); setRound(r => r + 1) }
 
   const empty = signs !== null && signs.length === 0
+  const firstUnqualified = signs?.findIndex(s => s.views < CAMPAIGN_1HIVE_MIN_VIEWS) ?? -1
 
   return (
     <div className={`${CAMPAIGN_CARD} overflow-hidden`}>
@@ -140,7 +147,12 @@ export function SignsLeaderboard({ createHref }: { createHref: string }) {
           </thead>
           <tbody>
             {signs === null && !failed && <SkeletonRows />}
-            {signs?.map((s, i) => <SignRow key={s.address} sign={s} rank={i + 1} ethPrice={ethPrice} />)}
+            {signs?.map((s, i) => (
+              <Fragment key={s.address}>
+                {i === firstUnqualified && <UnqualifiedDivider />}
+                <SignRow sign={s} rank={i + 1} ethPrice={ethPrice} />
+              </Fragment>
+            ))}
           </tbody>
         </table>
       </div>
