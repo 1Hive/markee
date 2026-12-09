@@ -120,7 +120,7 @@ jobs:
           npm run test:numbers
           npm run test:beneficiary
 
-      # account.spec.ts runs in Fork E2E against this commit's own build (playwright.fork.config.ts).
+      # Browser tests run in the manual Playwright E2E workflow.
       # A deployed staging URL would test whatever was last deployed there, not this change.
 
   # The published SDK package, from source. Published releases are checked against the changed API
@@ -157,9 +157,7 @@ jobs:
       - name: Published declarations compile under strict NodeNext
         run: npm run test:declarations
 
-  # Real transactions through the app's own modals against a local Anvil fork of Base, with a mock
-  # wallet and local Redis in place of Vercel KV (see frontend/tests/e2e/fork/README.md). Also runs
-  # the read-only account.spec.ts checks against the same local server.
+  # SDK compatibility against a local Base fork. The job name is required by the branch ruleset.
   fork-e2e:
     name: Fork E2E
     runs-on: ubuntu-latest
@@ -179,9 +177,7 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
-      # Every run spends calls on the E2E Alchemy project, so PRs that touch neither the app nor the
-      # SDK package (docs, examples, contracts) skip it, and SDK-only PRs run just the SDK fork tests.
-      # Pushes to main always run everything.
+      # Only app and SDK changes need live RPC on PRs. Main pushes always run SDK compatibility.
       - name: Check changed paths
         id: changes
         if: github.event_name == 'pull_request'
@@ -243,18 +239,9 @@ jobs:
           key: anvil-v1.5.0-v3-base-${{ env.E2E_FORK_BLOCK }}-${{ github.run_id }}-${{ github.run_attempt }}
           restore-keys: anvil-v1.5.0-v3-base-${{ env.E2E_FORK_BLOCK }}-
 
-      - name: Install Playwright browsers
-        if: steps.rpc.outputs.available == 'true' && (github.event_name != 'pull_request' || steps.changes.outputs.app == 'true')
-        run: npx playwright install chromium --with-deps
-
       - name: Verify fork cache lifecycle without external RPC
         if: steps.rpc.outputs.available == 'true'
         run: node --test tests/fork-cache.test.mjs
-
-      - name: Fork E2E tests
-        id: fork-e2e
-        if: steps.rpc.outputs.available == 'true' && (github.event_name != 'pull_request' || steps.changes.outputs.app == 'true')
-        run: npm run test:e2e:fork
 
       # Published SDK releases sites may still run (AGENTS.md compatibility policy): the alpha.22
       # baseline, the versions pinned in examples/, and npm's latest.
@@ -297,21 +284,3 @@ jobs:
         with:
           path: ~/.foundry/cache/rpc
           key: anvil-v1.5.0-v3-base-${{ env.E2E_FORK_BLOCK }}-${{ github.run_id }}-${{ github.run_attempt }}
-      - name: Upload upstream RPC counts
-        if: always() && steps.rpc.outputs.available == 'true'
-        uses: actions/upload-artifact@v4
-        with:
-          name: fork-rpc-counts
-          path: frontend/test-results/fork-rpc-counts.json
-          if-no-files-found: ignore
-          retention-days: 14
-
-      - name: Upload Playwright report
-        if: failure() && steps.fork-e2e.outcome == 'failure'
-        uses: actions/upload-artifact@v4
-        with:
-          name: fork-e2e-report
-          path: |
-            frontend/playwright-report
-            frontend/test-results
-          retention-days: 7
