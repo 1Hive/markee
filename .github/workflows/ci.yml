@@ -44,6 +44,11 @@ jobs:
       - name: Typecheck
         run: npm run typecheck
 
+      # Errors fail the job; warnings (unused code, `any`, unescaped quotes, <img>) are reported only.
+      # Vercel's preview build is the build check: no `next build` here.
+      - name: Lint
+        run: npm run lint
+
       - name: Embed prompt matches the reference modals
         run: npm run test:embed-prompt
 
@@ -111,11 +116,15 @@ jobs:
       - name: Amounts, numbers and beneficiaries
         run: |
           npm run test:eth-amount
+          npm run test:amount-input
           npm run test:numbers
           npm run test:beneficiary
 
-  # The published SDK package. Source tests only: they don't replace the published-artifact
-  # compatibility matrix AGENTS.md asks for (alpha.22 baseline vs. the changed API).
+      # Browser tests run in the manual Playwright E2E workflow.
+      # A deployed staging URL would test whatever was last deployed there, not this change.
+
+  # The published SDK package, from source. Published releases are checked against the changed API
+  # in Fork E2E ("SDK fork tests and published SDK compatibility").
   sdk:
     name: SDK
     runs-on: ubuntu-latest
@@ -148,20 +157,130 @@ jobs:
       - name: Published declarations compile under strict NodeNext
         run: npm run test:declarations
 
-  # Keep the required Fork E2E check backed by the existing offline cache regression.
-  # Browser coverage runs in the manual Playwright E2E workflow.
+  # SDK compatibility against a local Base fork. The job name is required by the branch ruleset.
   fork-e2e:
     name: Fork E2E
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 40
+    permissions:
+      contents: read
+      # dorny/paths-filter lists a PR's changed files through the API.
+      pull-requests: read
+    defaults:
+      run:
+        working-directory: frontend
+    env:
+      NEXT_TELEMETRY_DISABLED: '1'
+      E2E_FORK_RPC_URL: ${{ secrets.E2E_FORK_RPC_URL }}
+      E2E_FORK_BLOCK: '52820000'
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      # Only app and SDK changes need live RPC on PRs. Main pushes always run SDK compatibility.
+      - name: Check changed paths
+        id: changes
+        if: github.event_name == 'pull_request'
+        uses: dorny/paths-filter@v3
+        with:
+          filters: |
+            app:
+              - 'frontend/**'
+              - '.github/workflows/ci.yml'
+            sdk:
+              - 'packages/sdk/**'
+
+      # Secrets aren't passed to pull requests from forks; skip rather than fail there.
+      - name: Check fork RPC
+        id: rpc
+        run: |
+          if [ "${{ github.event_name }}" = "pull_request" ] && [ "${{ steps.changes.outputs.app }}" != "true" ] && [ "${{ steps.changes.outputs.sdk }}" != "true" ]; then
+            echo "::notice::No frontend or SDK changes; skipping fork E2E."
+          elif [ -n "$E2E_FORK_RPC_URL" ]; then
+            chain=$(curl -s -X POST -H 'Content-Type: application/json' \
+              --data '{"jsonrpc":"2.0","id":1,"method":"eth_chainId","params":[]}' "$E2E_FORK_RPC_URL" \
+              | sed -n 's/.*"result":"\([^"]*\)".*/\1/p')
+            if [ "$chain" != "0x2105" ]; then
+              echo "::error::E2E_FORK_RPC_URL must be a Base Mainnet RPC (chain id 0x2105), got '${chain:-no response}'."
+              exit 1
+            fi
+            echo "available=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::notice::E2E_FORK_RPC_URL is not available to this run; skipping fork E2E."
+          fi
+
+      - name: Setup Node.js
+        if: steps.rpc.outputs.available == 'true'
+        uses: actions/setup-node@v4
         with:
           node-version: 20
-      - uses: foundry-rs/foundry-toolchain@v1
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Install dependencies
+        if: steps.rpc.outputs.available == 'true'
+        run: npm ci
+
+      - name: Install Foundry
+        if: steps.rpc.outputs.available == 'true'
+        uses: foundry-rs/foundry-toolchain@v1
         with:
           version: v1.5.0
+          # Its built-in cache also targets ~/.foundry/cache/rpc (under a per-commit key); the
+          # Anvil fork state steps below own that directory.
           cache: false
+
+      # Anvil's per-block fork cache: without it every run re-fetches all touched state from the RPC.
+      - name: Restore Anvil fork state
+        if: steps.rpc.outputs.available == 'true'
+        uses: actions/cache/restore@v4
+        with:
+          path: ~/.foundry/cache/rpc
+          key: anvil-v1.5.0-v3-base-${{ env.E2E_FORK_BLOCK }}-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: anvil-v1.5.0-v3-base-${{ env.E2E_FORK_BLOCK }}-
+
       - name: Verify fork cache lifecycle without external RPC
-        run: node --test frontend/tests/fork-cache.test.mjs
+        if: steps.rpc.outputs.available == 'true'
+        run: node --test tests/fork-cache.test.mjs
+
+      # Published SDK releases sites may still run (AGENTS.md compatibility policy): the alpha.22
+      # baseline, the versions pinned in examples/, and npm's latest.
+      - name: Download published SDK versions
+        if: ${{ !cancelled() && steps.rpc.outputs.available == 'true' }}
+        run: node ../.github/scripts/fetch-published-sdks.mjs "$RUNNER_TEMP/published-sdk"
+
+      # The SDK API and client against real contracts on a Base fork: the one-transaction For Rent
+      # purchase from an EOA (two transactions) and from an atomic EIP-5792 batch wallet, sale and rental
+      # lifecycles, and community authorization. Pinned after the streaming-1.2.0 beacon upgrade. Each
+      # published version above then buys, resumes and streams through this commit's API.
+      - name: SDK fork tests and published SDK compatibility
+        if: ${{ !cancelled() && steps.rpc.outputs.available == 'true' }}
+        env:
+          SDK_FORK_BLOCK: '67811949'
+        run: |
+          anvil --fork-url "$E2E_FORK_RPC_URL" --fork-block-number "$SDK_FORK_BLOCK" --chain-id 8453 --port 8547 --silent &
+          anvil_pid=$!
+          trap 'kill -INT "$anvil_pid" 2>/dev/null; wait "$anvil_pid" 2>/dev/null || true' EXIT
+          for _ in $(seq 1 60); do
+            curl -sf -X POST -H 'Content-Type: application/json' \
+              --data '{"jsonrpc":"2.0","id":1,"method":"web3_clientVersion","params":[]}' http://127.0.0.1:8547 >/dev/null && break
+            sleep 1
+          done
+          MARKEE_SDK_FORK_RPC=http://127.0.0.1:8547 npm run test:sdk:fork
+
+      # Save warmed state even after test failures. Rotating keys allow later runs
+      # to improve the cache; the old fixed key permanently retained a tiny archive.
+      - name: Inspect fork cache
+        id: fork-cache
+        if: always() && steps.rpc.outputs.available == 'true'
+        run: |
+          bytes=$(find ~/.foundry/cache/rpc -name storage.json -type f -printf '%s\n' 2>/dev/null | awk '{sum += $1} END {print sum+0}')
+          echo "Fork cache bytes: ${bytes:-0}"
+          if [ "${bytes:-0}" -gt 4096 ]; then echo "useful=true" >> "$GITHUB_OUTPUT"
+          else echo "::warning::Anvil wrote no fork cache (${bytes:-0} bytes), so the next run forks cold from the RPC. Did Anvil shut down cleanly?"; fi
+      - name: Save Anvil fork state
+        if: always() && steps.fork-cache.outputs.useful == 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: ~/.foundry/cache/rpc
+          key: anvil-v1.5.0-v3-base-${{ env.E2E_FORK_BLOCK }}-${{ github.run_id }}-${{ github.run_attempt }}
