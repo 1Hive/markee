@@ -843,8 +843,10 @@ export function StreamSignModal({ isOpen, onClose, board, initialView, initialTa
   const fundReadsLoading = (paysFromWallet && !balancesLoaded) || (view === 'fund' && !(backsOther ? moveFlow.readsReady : openFlow.readsReady))
   const btnDisabled = busy || activeIsSuccess || blocksOnBalance || fundReadsLoading || !!boardBlockedReason || streamPaymentPending
   // On a board that requires approval, the main button asks for it until this message is approved.
-  const approvalStep = showAddFunds || busy ? null : messageModeration.approvalStep
-  const mainDisabled = showAddFunds ? false : approvalStep ? approvalStep.disabled : btnDisabled
+  // Requesting approval is free, so a draft that can be sent for approval comes before topping up the wallet.
+  const approvalStep = busy ? null : messageModeration.approvalStep
+  const mainAddFunds = showAddFunds && (!approvalStep || approvalStep.disabled)
+  const mainDisabled = mainAddFunds ? false : approvalStep ? approvalStep.disabled : btnDisabled
   const btnDisabledReason = busy ? 'Transaction in progress'
     : boardBlockedReason ? boardBlockedReason
     : streamPaymentPending ? PENDING_PAYMENT_REASON
@@ -1091,10 +1093,10 @@ export function StreamSignModal({ isOpen, onClose, board, initialView, initialTa
 
                     <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12, marginBottom: 8 }}>
                       <ReceiveCard monthly={monthly} />
-                      <BtnTooltip reason={showAddFunds || approvalStep ? null : btnDisabledReason}>
+                      <BtnTooltip reason={mainAddFunds || approvalStep ? null : btnDisabledReason}>
                         <button
-                          onClick={showAddFunds ? openAddFunds : approvalStep ? approvalStep.run : handleBuyNew}
-                          disabled={showAddFunds ? false : approvalStep ? approvalStep.disabled : btnDisabled}
+                          onClick={mainAddFunds ? openAddFunds : approvalStep ? approvalStep.run : handleBuyNew}
+                          disabled={mainDisabled}
                           style={{
                             width: '100%', height: '100%', boxSizing: 'border-box',
                             display: 'flex', alignItems: 'center', justifyContent: 'center', textAlign: 'center',
@@ -1104,7 +1106,7 @@ export function StreamSignModal({ isOpen, onClose, board, initialView, initialTa
                             opacity: mainDisabled ? 0.4 : 1, transition: 'opacity 140ms',
                           }}
                         >
-                          {showAddFunds ? 'Add funds' : approvalStep ? approvalStep.label : calc.value > DISPLAY_DUST_WEI ? `Deposit ${parseFloat(formatEther(calc.value)).toFixed(3)} ETH and Buy` : 'Buy Message'}
+                          {mainAddFunds ? 'Add funds' : approvalStep ? approvalStep.label : calc.value > DISPLAY_DUST_WEI ? `Deposit ${parseFloat(formatEther(calc.value)).toFixed(3)} ETH and Buy` : 'Buy Message'}
                         </button>
                       </BtnTooltip>
                     </div>

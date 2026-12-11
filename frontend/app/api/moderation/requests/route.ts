@@ -1,12 +1,13 @@
 // Pre-approval requests, for boards whose owner requires a moderator's approval before a message is paid for.
 //
-// GET  /api/moderation/requests?requester=0x...&board=0x...  → the wallet's requests (board optional)
+// GET  /api/moderation/requests?requester=0x...&board=0x...  → the wallet's requests (board optional). The message
+//      and name are returned only to a session of that wallet; anyone else gets hashes and states.
 // POST /api/moderation/requests                              → submit { board, message, name, requester, markee? }
 
 import { NextRequest, NextResponse } from 'next/server'
 import { authorizeWallet } from '@/lib/auth/wallet-session'
 import { approvalRouteDeps as deps } from '@/lib/moderation/approval-deps'
-import { MAX_OPEN_REQUESTS, MAX_REQUEST_BYTES, approvalHash, approvalRequestMessage } from '@/lib/moderation/approval-message'
+import { MAX_OPEN_REQUESTS, MAX_REQUEST_BYTES, approvalHash, approvalRequestMessage, type ListedApprovalRequest } from '@/lib/moderation/approval-message'
 import { ADDRESS_PATTERN } from '@/lib/moderation/queue'
 import { clientIp } from '@/lib/rate-limit'
 import { readLimitedJsonBody, RequestBodyTooLargeError } from '@/lib/sdk/gardens/body'
@@ -23,7 +24,9 @@ export async function GET(req: NextRequest) {
     return json({ error: 'Missing or invalid requester or board' }, 400)
   }
   try {
-    return json({ requests: await deps.requestsBy(requester, board ?? undefined) })
+    const [requests, wallets] = await Promise.all([deps.requestsBy(requester, board ?? undefined), deps.sessionWallets(req).catch(() => null)])
+    if (wallets?.includes(requester.toLowerCase())) return json({ requests })
+    return json({ requests: requests.map(({ message: _message, name: _name, ...listed }): ListedApprovalRequest => listed) })
   } catch (error) {
     console.error('[moderation/requests] GET error:', error)
     return json({ error: 'Approval requests unavailable' }, 503)

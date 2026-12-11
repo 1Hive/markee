@@ -158,8 +158,14 @@ async function withApprovedDisplay(observations: Observation[], results: Publish
     if (!verdict || verdict.status === 'approved' || result.state === 'manual-flagged' || result.state === 'unavailable') return result
     const { reason: _reason, reasonCodes: _codes, ...rest } = result
     if (verdict.status === 'substituted') return { ...rest, state: 'visible', siteState: result.siteState === 'manual-flagged' ? 'manual-flagged' : 'visible', shown: { message: verdict.message, name: verdict.name }, ...(verdict.standIn ? { standIn: true } : {}) }
-    return { ...rest, state: 'soft-flagged', siteState: result.siteState === 'manual-flagged' ? 'manual-flagged' : 'soft-flagged', reason: APPROVAL_REASON, reasonCodes: ['APPROVAL_REQUIRED'] }
+    return unapprovedVerdict(result)
   })
+}
+
+/** The verdict on a Markee's own text when nothing was approved for it, whatever is shown in its place. */
+export function unapprovedVerdict(result: PublishedModeration): PublishedModeration {
+  const { reason: _reason, reasonCodes: _codes, shown: _shown, standIn: _standIn, ...rest } = result
+  return { ...rest, state: 'soft-flagged', siteState: result.siteState === 'manual-flagged' ? 'manual-flagged' : 'soft-flagged', reason: APPROVAL_REASON, reasonCodes: ['APPROVAL_REQUIRED'] }
 }
 
 const unavailable = (markee: string): PublishedModeration => ({ markee: markee.toLowerCase(), contentHash: '', state: 'unavailable', siteState: 'unavailable', reason: 'Moderation check unavailable', policyVersion: AUTO_POLICY })

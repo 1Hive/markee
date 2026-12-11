@@ -60,10 +60,11 @@ export async function hideFlaggedTops<T extends Record<string, unknown>>(payload
     const markee = row.topMarkeeAddress.toLowerCase()
     if (state === null || state.hidden.has(flagKey(markee))) return withheld(row)
     if (!state.approved.has(markee)) return row
-    const record = state.approved.get(markee)
+    const board = (row.address as string).toLowerCase()
+    const record = state.approved.get(markee)?.board === board ? state.approved.get(markee) : null
     if (!record) {
       // The first-ranked Markee has nothing approved: the board keeps its last approved message.
-      const leader = state.leading.get((row.address as string).toLowerCase())
+      const leader = state.leading.get(board)
       return leader ? { ...row, topMessage: leader.message, topMessageOwner: authorName(leader.name) || null, topMessageMarkee: leader.markee } : withheld(row)
     }
     return record.message === row.topMessage ? row : { ...row, topMessage: record.message, topMessageOwner: authorName(record.name) || null }

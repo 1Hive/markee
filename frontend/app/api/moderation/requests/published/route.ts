@@ -36,6 +36,7 @@ export async function POST(req: NextRequest) {
     if (approvalHash(published.message, name) !== hash) return json({ error: 'The message changed. Refresh the queue and review it again.' }, 409)
 
     await deps.approvePublished({ board: published.board, markee, message: published.message, name })
+    await deps.settleQueueItem(markee).catch(error => console.error('[moderation/requests/published] queue item not settled:', error))
     return json({ approved: true })
   } catch (error) {
     if (error instanceof RequestBodyTooLargeError) return json({ error: 'Request body is too large.' }, 413)

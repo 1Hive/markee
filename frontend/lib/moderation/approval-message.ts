@@ -20,6 +20,9 @@ export interface ApprovalRequest {
   publishedAt?: number
 }
 
+// What anyone can learn about a wallet's requests. The text is only returned to that wallet.
+export type ListedApprovalRequest = Omit<ApprovalRequest, 'message' | 'name'> & { message?: string; name?: string }
+
 export const APPROVAL_CHAIN_ID = 8453
 export const REQUEST_TTL_SECONDS = 30 * 86_400
 export const REVIEWED_TTL_SECONDS = 7 * 86_400

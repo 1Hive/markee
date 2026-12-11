@@ -34,6 +34,10 @@ export async function POST(request: Request) {
       Math.abs(Math.floor(Date.now() / 1000) - timestamp) > 300) {
       return json({ error: 'Invalid or expired request' }, 400)
     }
+    // Any contract can answer `admin()`, so the board must be one of ours before its owner is asked.
+    const trusted = (await deps.trustedBoards([board])).get(board.toLowerCase())
+    if (trusted === null) return json({ error: 'Could not save the approval setting' }, 503)
+    if (!trusted) return json({ error: 'Unknown board' }, 404)
     const [owners] = await deps.readBoardOwners([board.toLowerCase()])
     if (!owners.includes(owner.toLowerCase())) return json({ error: 'Only a board owner can change this setting' }, 403)
     const auth = await authorizeWallet(request, owner, signature, () => approvalModeMessage(board, requireApproval, timestamp))

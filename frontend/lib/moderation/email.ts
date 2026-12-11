@@ -1,7 +1,7 @@
 import 'server-only'
 import { kv } from '@vercel/kv'
 import { pendingKey, readModeratorNotifyStates } from './server'
-import { approvalPendingKey } from './approval'
+import { approvalBoards, pendingRequests } from './approval'
 import type { ModeratedBoard } from './server'
 
 const BREVO_SMTP = 'https://api.brevo.com/v3/smtp/email'
@@ -157,10 +157,12 @@ export async function sendNewItemNotifications(
 export async function sendDailyDigest(boards: ModeratedBoard[]): Promise<NotificationResult> {
   if (boards.length === 0) return { sent: 0, errors: 0 }
 
+  // Requests are counted as the queue lists them: live ones, on boards that still require approval.
+  const requiring = await approvalBoards().catch(() => new Set<string>())
   const counts = await Promise.all(boards.map(async b => {
     const [messages, requests] = await Promise.all([
       kv.zcard(pendingKey('board', b.address)).catch(() => 0),
-      kv.zcard(approvalPendingKey(b.address)).catch(() => 0),
+      requiring.has(b.address.toLowerCase()) ? pendingRequests([b.address]).then(list => list.length, () => 0) : 0,
     ])
     return messages + requests
   }))

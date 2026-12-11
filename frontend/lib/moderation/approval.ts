@@ -7,7 +7,7 @@ import {
 } from './approval-message'
 import { isBlankMessage, type ModerationItem } from './queue'
 import { parseAbi, type Address } from 'viem'
-import { flagKey, getModerationClient } from './server'
+import { flagKey, getModerationClient, readFlagged } from './server'
 
 const PREFIX = `moderation:approval`
 export const APPROVAL_BOARDS_KEY = `${PREFIX}:boards:${APPROVAL_CHAIN_ID}`
@@ -71,6 +71,11 @@ async function readBoardMessages(board: string): Promise<{ top: string | null; m
   return { top: top ? top.toLowerCase() : null, messages }
 }
 
+async function readTop(board: string): Promise<string | null> {
+  const [[top]] = await getModerationClient().readContract({ address: board as Address, abi: BOARD_ABI, functionName: 'getTopMarkees', args: [1n] })
+  return top ? top.toLowerCase() : null
+}
+
 export const approvalDeps = {
   now: () => Math.floor(Date.now() / 1000),
   get: <T>(key: string) => kv.get<T>(key),
@@ -96,6 +101,8 @@ export const approvalDeps = {
     }
   },
   readBoardMessages,
+  readTop,
+  flagged: () => readFlagged('board'),
 }
 
 async function exclusive<T>(scope: string, ttlSeconds: number, run: () => Promise<T>): Promise<T | 'busy'> {
@@ -255,7 +262,8 @@ export async function approvedDisplay(entries: DisplayEntry[], { authoritative =
   if (subject.length === 0) return verdicts
   const now = approvalDeps.now()
   const hashes = subject.map(entry => approvalHash(entry.message, entry.name ?? ''))
-  const records = await approvalDeps.mget<ApprovedDisplay>(subject.map(entry => approvalDisplayKey(entry.markee)))
+  const stored = await approvalDeps.mget<ApprovedDisplay>(subject.map(entry => approvalDisplayKey(entry.markee)))
+  const records = stored.map((record, i) => (record?.board === subject[i].board.toLowerCase() ? record : null))
   const unmatched = subject.map((_, i) => i).filter(i => records[i]?.hash !== hashes[i])
   const owned = unmatched.filter(i => subject[i].owner)
   const requests = await readRequests(owned.map(i => ({ board: subject[i].board, requester: subject[i].owner!, hash: hashes[i] })))
@@ -269,9 +277,11 @@ export async function approvedDisplay(entries: DisplayEntry[], { authoritative =
       await approvalDeps.set(approvalDisplayKey(key), { board: request.board, message: request.message, name: request.name, hash: request.hash, at: now } satisfies ApprovedDisplay)
       if (!request.publishedAt) await approvalDeps.set(approvalRequestKey(request.board, request.requester, request.hash), { ...request, publishedAt: now }, Math.max(1, request.expiresAt - now))
       await approvalDeps.srem(approvalUnapprovedKey(request.board), flagKey(key))
-      // A freshly paid approved message is the board's last approved one until a surface that knows
-      // the ranking says another leads.
-      await approvalDeps.set(approvalTopKey(request.board), { markee: key, message: request.message, name: request.name } satisfies ApprovedTop)
+      // A freshly paid approved message becomes the board's last approved leader only if the chain
+      // ranks it first right now. A caller's view of the ranking can be cached, and a message paid
+      // for lower down must not take the sign.
+      const leads = entry.isTop !== false && await approvalDeps.readTop(request.board).then(top => top === key, () => false)
+      if (leads) await approvalDeps.set(approvalTopKey(request.board), { markee: key, message: request.message, name: request.name } satisfies ApprovedTop)
       verdicts.set(key, { status: 'approved' })
       return
     }
@@ -285,7 +295,7 @@ export async function approvedDisplay(entries: DisplayEntry[], { authoritative =
 
   const ranked = subject.filter(entry => entry.isTop === true || (entry.isTop === undefined && verdicts.get(entry.markee.toLowerCase())?.status === 'none'))
   if (ranked.length === 0) return verdicts
-  const leaders = await approvalDeps.mget<ApprovedTop>(ranked.map(entry => approvalTopKey(entry.board)))
+  const leaders = await approvedTopRecords(ranked.map(entry => entry.board))
   await Promise.all(ranked.map(async (entry, i) => {
     const key = entry.markee.toLowerCase()
     const verdict = verdicts.get(key)!
@@ -304,9 +314,16 @@ export async function approvedDisplay(entries: DisplayEntry[], { authoritative =
   return verdicts
 }
 
-/** The last approved message that led each board, for surfaces that know the board's first-ranked Markee. */
+/**
+ * The last approved message that led each board, for surfaces that know the board's first-ranked
+ * Markee. A message a moderator flagged since never stands in for another.
+ */
 export async function approvedTopRecords(boards: string[]): Promise<(ApprovedTop | null)[]> {
-  return boards.length ? approvalDeps.mget<ApprovedTop>(boards.map(approvalTopKey)) : []
+  if (boards.length === 0) return []
+  const records = await approvalDeps.mget<ApprovedTop>(boards.map(approvalTopKey))
+  if (!records.some(Boolean)) return records
+  const flagged = new Set(await approvalDeps.flagged())
+  return records.map(record => (record && !flagged.has(flagKey(record.markee)) ? record : null))
 }
 
 /** Records that the board's first-ranked Markee has nothing approved, so it shows the board's last approved message. */

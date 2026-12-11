@@ -48,9 +48,11 @@ export function useModerationQueue() {
           const item = (action === 'approve' ? queueQuery.data?.items : queueQuery.data?.flagged)?.find(it => it.markee === id.toLowerCase())
           if (!item || (action === 'false-positive' && !item.automatic)) throw new Error('Refresh the moderation queue and try again.')
           const timestamp = Math.floor(Date.now() / 1000)
-          // Published without a request on a board that requires approval: approving it makes this
-          // the Markee's approved text, which is what every surface shows.
-          if (action === 'approve' && item.approval === 'missing') {
+          // Published without a request on a board that requires approval: a board moderator's approval
+          // makes this the Markee's approved text, which is what every surface shows. A reviewer with
+          // only the site scope approves it for markee.xyz alone.
+          const moderatesBoard = !!queueQuery.data?.boards.some(b => b.address.toLowerCase() === item.board.toLowerCase() && b.scopes.includes('board'))
+          if (action === 'approve' && item.approval === 'missing' && moderatesBoard) {
             const published = approvalHash(item.message, item.name)
             const accepted = await walletFetch(`${MODERATION_API}/requests/published`, { method: 'POST', address: addr, body: { markee: id, hash: published, moderator: addr, timestamp }, message: () => approvalPublishedMessage(id, published, timestamp) })
             if (!accepted.ok) throw new Error((await accepted.json().catch(() => null))?.error || 'Unable to approve message')

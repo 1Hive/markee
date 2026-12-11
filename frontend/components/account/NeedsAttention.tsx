@@ -76,7 +76,7 @@ export function NeedsAttention({ modLoading, modItems, modBoards, onReview, mark
             pageSize={5}
             render={request => (
               <div key={`${request.board}:${request.hash}`} style={{ background: CARD_BG, border: '1px solid rgba(138,143,191,0.18)', borderRadius: 14, boxShadow: `inset 3px 0 0 ${AMBER}`, padding: '12px 16px 12px 18px', display: 'flex', alignItems: 'center', gap: 12 }}>
-                <span style={{ flex: 1, minWidth: 0, fontSize: 14, fontWeight: 600, color: TEXT, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{request.message}</span>
+                <span style={{ flex: 1, minWidth: 0, fontSize: 14, fontWeight: 600, color: TEXT, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{request.message ?? 'Approved message'}</span>
                 <a href={`/markee/${request.board}`} style={{ background: PINK, color: BG, borderRadius: 8, padding: '0 14px', height: 32, display: 'inline-flex', alignItems: 'center', fontSize: 12.5, fontWeight: 700, fontFamily: SANS, textDecoration: 'none', whiteSpace: 'nowrap' }}>Open the Markee</a>
               </div>
             )}

@@ -1,5 +1,5 @@
 import type { ModerationSeverity } from '../moderation/severity';
-import { automaticDeps, autoEnabled, checkDraft, evaluateObservedBatch } from '../moderation/automatic';
+import { automaticDeps, autoEnabled, checkDraft, evaluateObservedBatch, unapprovedVerdict } from '../moderation/automatic';
 import { impersonatesWallet } from '../moderation/author-name';
 import { flagKey } from '../moderation/server';
 import { getAddress, parseAbi, zeroAddress, type Abi, type Address, type PublicClient } from 'viem';
@@ -255,6 +255,12 @@ function approvedEntries(result: Snapshot) {
   return automaticDeps.approvedDisplay(result.entries.map(entry => ({ markee: entry.address, board: result.board!, message: entry.message, name: entry.name ?? '', owner: entry.owner?.toLowerCase(), isTop: entry.address.toLowerCase() === result.top?.toLowerCase() })));
 }
 
+// The first-ranked Markee has nothing approved: its own entry stays hidden and unapproved, and the
+// board's last approved leading message travels beside the entries for the sign to show.
+function lastApprovedOf(approved: Awaited<ReturnType<typeof approvedEntries>>): Snapshot['lastApproved'] {
+  for (const display of approved.values()) if (display.status === 'substituted' && display.standIn) return { message: display.message, name: display.name };
+}
+
 // Additive and optional: a client that does not know the field behaves as before, and a failed read
 // omits it. Unapproved text is hidden by moderation either way.
 async function withApprovalFlag(result: Snapshot): Promise<Snapshot> {
@@ -270,11 +276,13 @@ async function applyRetainedModeration(result: Snapshot, severity: ModerationSev
     const flags = await automaticDeps.flags();
     const boardFlags = new Set(flags.board);
     const approved = await approvedEntries(result);
-    result = { ...result, entries: result.entries.map(original => {
+    const lastApproved = lastApprovedOf(approved);
+    result = { ...result, ...(lastApproved ? { lastApproved } : {}), entries: result.entries.map(original => {
       const display = approved.get(original.address.toLowerCase());
-      const unapproved = display?.status === 'none' || (display?.status === 'substituted' && display.standIn);
-      const entry = { ...(display?.status === 'substituted' ? { ...original, message: display.message, name: display.name } : original), ...(unapproved ? { unapproved: true } : {}) };
-      const manuallyFlagged = boardFlags.has(flagKey(entry.address)) || display?.status === 'none';
+      const own = display?.status === 'substituted' && !display.standIn;
+      const unapproved = !!display && display.status !== 'approved' && !own;
+      const entry = { ...(own ? { ...original, message: display.message, name: display.name } : original), ...(unapproved ? { unapproved: true } : {}) };
+      const manuallyFlagged = boardFlags.has(flagKey(entry.address)) || unapproved;
       const verdict = enabled ? checkDraft(entry.message, severity, entry.name ?? '') : null;
       const unavailable = verdict?.state === 'unavailable';
       return { ...entry, moderated: manuallyFlagged ? true : unavailable ? null : verdict?.state === 'soft-flagged',
@@ -298,9 +306,10 @@ export async function applySnapshotModeration(result: Snapshot, severity: Modera
     try {
       const flags = await automaticDeps.flags();
       const moderation = await evaluateObservedBatch(result.entries.map(entry => ({ markee: entry.address, message: entry.message, name: entry.name ?? '', board: result.board!, owner: entry.owner?.toLowerCase(), isTop: entry.address.toLowerCase() === result.top?.toLowerCase() })), flags, severity);
-      result = { ...result, entries: result.entries.map((original, i) => {
-        const { shown, standIn, ...verdict } = moderation[i];
-        const unapproved = standIn || verdict.reasonCodes?.includes('APPROVAL_REQUIRED');
+      const lastApproved = moderation.find(verdict => verdict.standIn && verdict.shown)?.shown;
+      result = { ...result, ...(lastApproved ? { lastApproved } : {}), entries: result.entries.map((original, i) => {
+        const { shown, ...verdict } = moderation[i].standIn ? unapprovedVerdict(moderation[i]) : moderation[i];
+        const unapproved = verdict.reasonCodes?.includes('APPROVAL_REQUIRED');
         const entry = { ...(shown ? { ...original, message: shown.message, name: shown.name } : original), ...(unapproved ? { unapproved: true } : {}) };
         return { ...entry, moderation: verdict, moderated: verdict.state === 'unavailable' ? null : verdict.state !== 'visible' };
       }) };
@@ -316,10 +325,11 @@ export async function applySnapshotModeration(result: Snapshot, severity: Modera
     // Approval still decides the text when automatic moderation is switched off.
     try {
       const approved = await approvedEntries(result);
-      result = { ...result, entries: result.entries.map(entry => {
+      const lastApproved = lastApprovedOf(approved);
+      result = { ...result, ...(lastApproved ? { lastApproved } : {}), entries: result.entries.map(entry => {
         const display = approved.get(entry.address.toLowerCase());
-        return display?.status === 'substituted' ? { ...entry, message: display.message, name: display.name, ...(display.standIn ? { unapproved: true } : {}) }
-          : display?.status === 'none' ? { ...entry, moderated: true, unapproved: true } : entry;
+        if (!display || display.status === 'approved') return entry;
+        return display.status === 'substituted' && !display.standIn ? { ...entry, message: display.message, name: display.name } : { ...entry, moderated: true, unapproved: true };
       }) };
     } catch {
       result = { ...result, entries: result.entries.map(entry => ({ ...entry, moderated: null })), warnings: [...result.warnings, 'Moderation check unavailable'] };

@@ -11,9 +11,13 @@ import { observeMessage, type ModerationItem } from '../lib/moderation/queue'
 import { flagKey } from '../lib/moderation/server'
 import { HIDDEN_TOP_MESSAGE, hideFlaggedTops, listingModerationDeps } from '../lib/moderation/listing'
 import { POST as saveMode } from '../app/api/boards/approval/route'
-import { POST as submit } from '../app/api/moderation/requests/route'
+import { GET as listRequests, POST as submit } from '../app/api/moderation/requests/route'
 import { POST as review } from '../app/api/moderation/requests/review/route'
 import { POST as acceptPublished } from '../app/api/moderation/requests/published/route'
+import { automaticDeps, contentHash } from '../lib/moderation/automatic'
+import { embedModerationDeps, moderateEmbed } from '../lib/moderation/embed'
+import { applySnapshotModeration } from '../lib/sdk/snapshot'
+import type { Snapshot } from '../../packages/sdk/src/types'
 
 const owner = privateKeyToAccount(`0x${'11'.repeat(32)}`)
 const buyer = privateKeyToAccount(`0x${'22'.repeat(32)}`)
@@ -40,6 +44,7 @@ function memoryStore(t: any) {
   const live: { markee: string; message: string; name: string }[] = []
   const board = { top: null as string | null }
   t.mock.method(approvalDeps, 'readBoardMessages', async () => ({ top: board.top, messages: live }))
+  t.mock.method(approvalDeps, 'readTop', async () => board.top)
   t.mock.method(approvalDeps, 'del', async (key: string) => { sets.delete(key); values.delete(key); return 1 })
   t.mock.method(approvalDeps, 'lock', async (key: string, token: string) => { if (values.has(key)) return false; values.set(key, token); return true })
   t.mock.method(approvalDeps, 'unlock', async (key: string, token: string) => (values.get(key) === token && values.delete(key) ? 1 : 0))
@@ -52,7 +57,9 @@ function memoryStore(t: any) {
   })
   t.mock.method(approvalDeps, 'zscore', async (key: string, member: string) => sorted.get(key)?.get(member) ?? null)
   t.mock.method(approvalDeps, 'zrange', async (key: string) => [...(sorted.get(key) ?? new Map()).keys()])
-  return Object.assign(clock, { live, board })
+  const flagged: string[] = []
+  t.mock.method(approvalDeps, 'flagged', async () => flagged)
+  return Object.assign(clock, { live, board, flagged })
 }
 
 const observed = (message: string, prev: ModerationItem | null = null) =>
@@ -139,6 +146,45 @@ test('when the first-ranked Markee has nothing approved, the board keeps its las
   assert.equal((await approvedTopRecords([board]))[0]?.message, 'Leading text', 'a cached view of the ranking never changes the fallback message')
   await approvedDisplay([{ ...bypass, board, isTop: true }], { authoritative: true })
   assert.deepEqual((await approvedTopRecords([board]))[0], { markee: other, message: 'Bypass', name: 'Mallory' }, 'the scan, which just read the ranking, does')
+})
+
+test('text approved for a Markee on one board does not approve it on another', async t => {
+  const store = memoryStore(t)
+  const elsewhere = '0x8888888888888888888888888888888888888888'
+  await saveApprovalMode(board, true, owner.address, now())
+  store.live.push({ markee, message: 'Unapproved', name: 'Ann' })
+  await saveApprovalMode(elsewhere, true, stranger.address, now())
+  assert.deepEqual(await shown({ message: 'Unapproved' }), { status: 'none' })
+})
+
+test('a message a moderator flagged never stands in for the first-ranked Markee', async t => {
+  const store = memoryStore(t)
+  store.live.push({ markee, message: 'Leading text', name: 'Ann' })
+  store.board.top = markee
+  await saveApprovalMode(board, true, owner.address, now())
+  const bypass = { markee: other, message: 'Bypass', name: 'Mallory', owner: stranger.address.toLowerCase(), isTop: true }
+  store.flagged.push(flagKey(markee))
+  assert.deepEqual(await shown(bypass), { status: 'none' })
+  assert.deepEqual(await approvedTopRecords([board]), [null])
+  store.flagged.length = 0
+  assert.deepEqual(await shown(bypass), { status: 'substituted', message: 'Leading text', name: 'Ann', standIn: true }, 'it stands in again once the flag is lifted')
+})
+
+test('an approved message paid for below first place does not become the board\u2019s last approved leader', async t => {
+  const store = memoryStore(t)
+  const third = '0x9999999999999999999999999999999999999999'
+  store.live.push({ markee, message: 'Leading text', name: 'Ann' })
+  store.board.top = markee
+  await saveApprovalMode(board, true, owner.address, now())
+  for (const text of ['Low message', 'Top message']) {
+    await submitRequest({ board, message: text, name: 'Ann', requester: buyer.address })
+    await reviewRequest({ board, requester: buyer.address, hash: approvalHash(text, 'Ann') }, 'approve', owner.address)
+  }
+  assert.deepEqual(await shown({ markee: other, message: 'Low message', owner: buyer.address.toLowerCase(), isTop: true }), { status: 'approved' })
+  assert.equal((await approvedTopRecords([board]))[0]?.message, 'Leading text', 'a cached view that ranks it first is checked against the chain')
+  store.board.top = third
+  assert.deepEqual(await shown({ markee: third, message: 'Top message', owner: buyer.address.toLowerCase() }), { status: 'approved' })
+  assert.deepEqual((await approvedTopRecords([board]))[0], { markee: third, message: 'Top message', name: 'Ann' }, 'the message the chain ranks first becomes the last approved leader at once')
 })
 
 test('approved text shows once the wallet it was approved for publishes it, and only for that wallet', async t => {
@@ -230,12 +276,20 @@ const post = (path: string, body: object) => new NextRequest(`http://localhost${
 test('only the board owner can switch pre-approval on', async t => {
   memoryStore(t)
   t.mock.method(routeDeps, 'readBoardOwners', async () => [[owner.address.toLowerCase()]])
+  let recognized: boolean | null = true
+  t.mock.method(routeDeps, 'trustedBoards', async () => new Map([[board, recognized]]))
   const timestamp = now()
   const body = (account: typeof owner, signature: string) => ({ board, owner: account.address, requireApproval: true, timestamp, signature })
   const forged = await stranger.signMessage({ message: approvalModeMessage(board, true, timestamp) })
   assert.equal((await saveMode(post('/api/boards/approval', body(stranger, forged)))).status, 403)
   assert.equal((await saveMode(post('/api/boards/approval', body(owner, forged)))).status, 401)
   const signature = await owner.signMessage({ message: approvalModeMessage(board, true, timestamp) })
+  recognized = false
+  assert.equal((await saveMode(post('/api/boards/approval', body(owner, signature)))).status, 404, 'a contract that only claims an admin is not a board')
+  recognized = null
+  assert.equal((await saveMode(post('/api/boards/approval', body(owner, signature)))).status, 503)
+  assert.equal(await approvalDeps.sismember('moderation:approval:boards:8453', board), 0)
+  recognized = true
   assert.equal((await saveMode(post('/api/boards/approval', body(owner, signature)))).status, 200)
   assert.equal(await approvalDeps.sismember('moderation:approval:boards:8453', board), 1)
 })
@@ -296,6 +350,8 @@ test('a moderator can accept text that was published without a request, bound to
   t.mock.method(routeDeps, 'readBoardModerators', async () => [{ moderators: [], updatedAt: 0, updatedBy: '' }])
   let onChain = 'Bypass'
   t.mock.method(routeDeps, 'readPublished', async () => [{ markee, board, message: onChain, name: 'Ann' }])
+  const settled: string[] = []
+  t.mock.method(routeDeps, 'settleQueueItem', async (id: string) => { settled.push(id) })
   const timestamp = now()
   const hash = approvalHash('Bypass', 'Ann')
   const body = async (account: typeof owner) => ({ markee, hash, moderator: account.address, timestamp, signature: await account.signMessage({ message: approvalPublishedMessage(markee, hash, timestamp) }) })
@@ -306,6 +362,7 @@ test('a moderator can accept text that was published without a request, bound to
   onChain = 'Bypass'
   assert.equal((await acceptPublished(post('/api/moderation/requests/published', await body(owner)))).status, 200)
   assert.deepEqual(await shown({ message: 'Bypass' }), { status: 'approved' })
+  assert.deepEqual(settled, [markee], 'the queue item stops saying the text is unapproved')
 })
 
 test('listing responses show the approved top message and never an unapproved or flagged one', async t => {
@@ -346,4 +403,75 @@ test('listing responses show the approved top message and never an unapproved or
   t.mock.method(listingModerationDeps, 'hiddenKeys', async () => { throw new Error('KV down') })
   const closed = await hideFlaggedTops(payload)
   assert.deepEqual(closed.leaderboards.map(row => row.topMessage), [HIDDEN_TOP_MESSAGE, HIDDEN_TOP_MESSAGE, HIDDEN_TOP_MESSAGE, HIDDEN_TOP_MESSAGE, null], 'unknown state hides every message')
+})
+
+test('a wallet\u2019s request text is returned only to its own session', async t => {
+  memoryStore(t)
+  await submitRequest({ board, message: 'Private draft', name: 'Ann', requester: buyer.address })
+  let session: string[] | null = null
+  t.mock.method(routeDeps, 'sessionWallets', async () => session)
+  const list = async () => (await (await listRequests(new NextRequest(`http://localhost/api/moderation/requests?requester=${buyer.address}&board=${board}`))).json()).requests
+  const hash = approvalHash('Private draft', 'Ann')
+  for (const wallets of [null, [stranger.address.toLowerCase()]]) {
+    session = wallets
+    const [listed] = await list()
+    assert.equal(listed.hash, hash)
+    assert.equal(listed.state, 'requested')
+    assert.equal('message' in listed || 'name' in listed, false)
+  }
+  session = [buyer.address.toLowerCase()]
+  assert.equal((await list())[0].message, 'Private draft')
+})
+
+test('embeds show the approved text, never what was written straight to the contract', async t => {
+  const prior = process.env.FLAG_AUTO_MODERATION
+  t.after(() => prior === undefined ? delete process.env.FLAG_AUTO_MODERATION : process.env.FLAG_AUTO_MODERATION = prior)
+  const payload = { topMarkeeAddress: markee, topMarkeeOwner: buyer.address.toLowerCase(), message: 'Unapproved edit', name: 'Mallory', flagged: false }
+  t.mock.method(embedModerationDeps, 'flags', async () => ({ board: [], site: [] }))
+  const verdict = { markee, board, contentHash: contentHash('Unapproved edit'), state: 'visible' as const, siteState: 'visible' as const, policyVersion: 'test' }
+
+  process.env.FLAG_AUTO_MODERATION = 'true'
+  t.mock.method(embedModerationDeps, 'checkPublished', async () => [{ ...verdict, shown: { message: 'Approved text', name: 'Ann' } }])
+  assert.deepEqual(await moderateEmbed(payload, board), { ...payload, message: 'Approved text', name: 'Ann' })
+  t.mock.method(embedModerationDeps, 'checkPublished', async () => [{ ...verdict, shown: { message: 'Last leading text', name: 'Ann' }, standIn: true }])
+  assert.deepEqual(await moderateEmbed(payload, board), { ...payload, message: 'Last leading text', name: 'Ann', topMarkeeOwner: null }, 'a stand-in is not attributed to the first-ranked Markee\u2019s owner')
+
+  process.env.FLAG_AUTO_MODERATION = 'false'
+  let display: unknown = { status: 'substituted', message: 'Approved text', name: 'Ann' }
+  const asked: unknown[] = []
+  t.mock.method(embedModerationDeps, 'approvedDisplay', async (entries: unknown[]) => { asked.push(...entries); return new Map(display ? [[markee, display]] : []) })
+  assert.deepEqual(await moderateEmbed(payload, board), { ...payload, message: 'Approved text', name: 'Ann' }, 'approval still applies with automatic moderation off')
+  assert.deepEqual(asked[0], { markee, board, message: 'Unapproved edit', name: 'Mallory', owner: buyer.address.toLowerCase(), isTop: true })
+  display = { status: 'none' }
+  assert.deepEqual(await moderateEmbed(payload, board), { ...payload, flagged: true, message: '', name: '' })
+  display = null
+  assert.deepEqual(await moderateEmbed(payload, board), payload, 'a board without approval is shown as it is')
+})
+
+test('SDK snapshots keep an unapproved leader\u2019s own entry hidden and carry the last approved message beside it', async t => {
+  const prior = process.env.FLAG_AUTO_MODERATION
+  process.env.FLAG_AUTO_MODERATION = 'false'
+  t.after(() => prior === undefined ? delete process.env.FLAG_AUTO_MODERATION : process.env.FLAG_AUTO_MODERATION = prior)
+  t.mock.method(automaticDeps, 'requiresApproval', async () => true)
+  t.mock.method(automaticDeps, 'approvedDisplay', async () => new Map<string, unknown>([
+    [other, { status: 'substituted', message: 'Last leading text', name: 'Ann', standIn: true }],
+    [markee, { status: 'substituted', message: 'Approved text', name: 'Ann' }],
+  ]))
+  const entry = (address: string, message: string) => ({ address, owner: buyer.address, message, name: 'Mallory', moderated: false })
+  const snapshot = { chainId: 8453, board, top: other, entries: [entry(other, 'Bypass'), entry(markee, 'Unapproved edit')], warnings: [] } as unknown as Snapshot
+  const result = await applySnapshotModeration(snapshot)
+  assert.equal(result.requireApproval, true)
+  assert.deepEqual(result.lastApproved, { message: 'Last leading text', name: 'Ann' })
+  assert.deepEqual(result.entries[0], { ...entry(other, 'Bypass'), moderated: true, unapproved: true }, 'a client that predates the field hides the row instead of showing another Markee\u2019s text on it')
+  assert.deepEqual(result.entries[1], { ...entry(markee, 'Unapproved edit'), message: 'Approved text', name: 'Ann' })
+})
+
+test('a listing ignores an approved record that belongs to another board', async t => {
+  const row = { address: board, topMarkeeAddress: markee, topMessage: 'Unapproved', topMessageOwner: 'Mallory' }
+  t.mock.method(listingModerationDeps, 'hiddenKeys', async () => new Set<string>())
+  t.mock.method(listingModerationDeps, 'approvalBoards', async () => new Set([board]))
+  t.mock.method(listingModerationDeps, 'approvedRecords', async () => [{ board: '0x8888888888888888888888888888888888888888', message: 'Unapproved', name: 'Mallory', hash: approvalHash('Unapproved', 'Mallory'), at: 1 }])
+  t.mock.method(listingModerationDeps, 'approvedTopRecords', async () => [null])
+  const result = await hideFlaggedTops({ leaderboards: [row] })
+  assert.deepEqual(result.leaderboards[0], { ...row, topMessage: HIDDEN_TOP_MESSAGE, topMessageOwner: null, topMessageHidden: true })
 })
