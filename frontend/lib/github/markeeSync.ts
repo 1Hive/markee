@@ -226,17 +226,18 @@ export class ModerationUnavailableError extends Error {
 
 // A README is a public embed, so it shows exactly what the embed API would. With no verdict yet the
 // sync fails and the file keeps its last content, rather than publishing unchecked text or churning
-// the README with a placeholder.
-async function moderationHides(topMarkee: string, message: string): Promise<boolean> {
+// the README with a placeholder. Returns the text to show, which on a board that requires approval is
+// the approved text, or null when moderation hides the message.
+async function moderatedMessage(board: string, topMarkee: string, message: string): Promise<string | null> {
   // Imported here so this module stays loadable outside the server (the footer tests import it).
   const { moderateEmbed } = await import('@/lib/moderation/embed')
   // The verdict judges the display name too, so it is checked against the live name even though a
   // README never shows it. A Markee whose name can't be read is judged with an empty name, as it is by
   // the moderation scan.
   const name = await client.readContract({ address: topMarkee as `0x${string}`, abi: MARKEE_ABI, functionName: 'name' }).catch(() => '')
-  const result = await moderateEmbed({ topMarkeeAddress: topMarkee, message, name, flagged: false })
+  const result = await moderateEmbed({ topMarkeeAddress: topMarkee, message, name, flagged: false }, board)
   if ('moderationUnavailable' in result && result.moderationUnavailable) throw new ModerationUnavailableError()
-  return result.flagged
+  return result.flagged ? null : result.message
 }
 
 export async function readBillboardState(board: `0x${string}`): Promise<BillboardState> {
@@ -251,8 +252,9 @@ export async function readBillboardState(board: `0x${string}`): Promise<Billboar
     ])
     const message = top && !/^0x0{40}$/i.test(top) ? await client.readContract({ address: top, abi: MARKEE_ABI, functionName: 'message' }) : ''
     const hasMessage = !!billboardLine(message) && topRate > 0n
-    const hidden = hasMessage && await moderationHides(top, message)
-    return { message: hasMessage && !hidden ? message : '', footer: streamingFooter(topRate, minimumMonthlyRate, hasMessage), ...(hidden ? { hidden } : {}) }
+    const shown = hasMessage ? await moderatedMessage(board, top, message) : ''
+    const hidden = shown === null
+    return { message: shown ?? '', footer: streamingFooter(topRate, minimumMonthlyRate, hasMessage), ...(hidden ? { hidden } : {}) }
   }
   const [[topAddresses, topFunds], minimumPrice] = await Promise.all([
     client.readContract({ address: board, abi: LEADERBOARD_ABI, functionName: 'getTopMarkees', args: [1n] }),
@@ -261,8 +263,9 @@ export async function readBillboardState(board: `0x${string}`): Promise<Billboar
   const topAddr = topAddresses[0]
   const message = topAddr ? await client.readContract({ address: topAddr as `0x${string}`, abi: MARKEE_ABI, functionName: 'message' }) : ''
   const hasMessage = !!billboardLine(message)
-  const hidden = hasMessage && await moderationHides(topAddr, message)
-  return { message: hasMessage && !hidden ? message : '', footer: fixedFooter(topFunds[0] ?? 0n, minimumPrice, hasMessage), ...(hidden ? { hidden } : {}) }
+  const shown = hasMessage ? await moderatedMessage(board, topAddr, message) : ''
+  const hidden = shown === null
+  return { message: shown ?? '', footer: fixedFooter(topFunds[0] ?? 0n, minimumPrice, hasMessage), ...(hidden ? { hidden } : {}) }
 }
 
 export function billboardFor(board: string, state: BillboardState, leaderboardUrl: string): string {

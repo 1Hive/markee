@@ -270,6 +270,8 @@ test('an RPC outage serves a saved board without wallet values and applies curre
   const db = database()
   t.mock.method(snapshotStorage, 'get', () => db.store)
   const flagReader = t.mock.method(automaticDeps, 'flags', async () => ({ board: ['8453:0x3333333333333333333333333333333333333333'], site: [] }))
+  t.mock.method(automaticDeps, 'approvedDisplay', async () => new Map())
+  t.mock.method(automaticDeps, 'requiresApproval', async () => false)
   t.mock.method(getEnvPublicClient(8453), 'getBlockNumber', async () => { throw new Error('RPC unavailable') })
   const previous = { KV_REST_API_URL: process.env.KV_REST_API_URL, KV_REST_API_TOKEN: process.env.KV_REST_API_TOKEN, FLAG_AUTO_MODERATION: process.env.FLAG_AUTO_MODERATION }
   process.env.KV_REST_API_URL = 'https://unused.example'
@@ -363,6 +365,9 @@ test('SDK snapshots preserve both sale and rent and reuse cached on-chain reads'
   const db = database()
   t.mock.method(snapshotStorage, 'get', () => db.store)
   t.mock.method(snapshotReaders, 'presentation', async () => ({ flags: [], views: [], metadata: null }))
+  const { automaticDeps } = await import('../lib/moderation/automatic')
+  t.mock.method(automaticDeps, 'approvedDisplay', async () => new Map())
+  t.mock.method(automaticDeps, 'requiresApproval', async () => false)
   const previous = { KV_REST_API_URL: process.env.KV_REST_API_URL, KV_REST_API_TOKEN: process.env.KV_REST_API_TOKEN }
   process.env.KV_REST_API_URL = 'https://unused.example'
   process.env.KV_REST_API_TOKEN = 'test'
@@ -788,6 +793,9 @@ test('legacy board and Markee addresses prepare on the successor while echoing t
   t.mock.method(migrationDeps, 'boardSuccessor', async (board: string) => ({ [legacySale]: successorSale, [legacyRent]: successorRent } as Record<string, string>)[board] ?? null)
   t.mock.method(migrationDeps, 'markeeSuccessor', async (markee: string) => ({ [legacyMarkee]: successorMarkee, [legacyRentMarkee]: successorRentMarkee } as Record<string, string>)[markee] ?? null)
   t.mock.method(snapshotReaders, 'presentation', async () => ({ flags: [], views: [], metadata: null }))
+  const { automaticDeps } = await import('../lib/moderation/automatic')
+  t.mock.method(automaticDeps, 'approvedDisplay', async () => new Map())
+  t.mock.method(automaticDeps, 'requiresApproval', async () => false)
   const client = getEnvPublicClient(8453)
   t.mock.method(client, 'getBalance', async () => 10n ** 18n)
   t.mock.method(client, 'getBlockNumber', async () => 100n)

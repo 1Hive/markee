@@ -13,7 +13,7 @@ import { PENDING_SITE_KEY, flagKey, isGlobalAdmin, markeeOfFlagKey, pendingKey }
 
 export const dynamic = 'force-dynamic'
 
-const EMPTY: QueueResponse = { boards: [], items: [], flagged: [] }
+const EMPTY: QueueResponse = { boards: [], items: [], flagged: [], requests: [] }
 
 export async function GET(req: NextRequest) {
   const moderator = req.nextUrl.searchParams.get('moderator')?.toLowerCase()
@@ -89,7 +89,10 @@ export async function GET(req: NextRequest) {
     items.sort((a, b) => b.at - a.at)
     flagged.sort((a, b) => b.at - a.at)
 
-    const response: QueueResponse = { boards, items, flagged }
+    const approvalBoards = await queueDeps.approvalBoards()
+    const requests = await queueDeps.pendingRequests(boardScoped.map(b => b.address).filter(address => approvalBoards.has(address)))
+
+    const response: QueueResponse = { boards, items, flagged, requests }
     return NextResponse.json(response, { headers: { 'Cache-Control': 'private, no-store' } })
   } catch (error) {
     console.error('[moderation/queue] GET error:', error)

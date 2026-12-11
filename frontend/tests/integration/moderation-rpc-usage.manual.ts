@@ -113,6 +113,8 @@ function installStorage() {
   mock.method(scanDeps, 'notifyLowBudgets', async () => 0)
   mock.method(scanDeps, 'notifyStatusChanges', async () => 0)
   mock.method(scanDeps, 'updateTopHistories', async () => {})
+  mock.method(scanDeps, 'enforceApproval', async () => {})
+  mock.method(scanDeps, 'approvedDisplay', async () => new Map())
 }
 
 async function main() {

@@ -10,7 +10,7 @@ import { createPortal } from 'react-dom'
 import { formatEther } from 'viem'
 import { ratePerSecToMonthly } from '@/lib/superfluid/streaming'
 import { Eye, EyeOff, ExternalLink, ChevronDown, ChevronRight, Coins, Loader2, MessageSquare, RefreshCw, User, Zap } from 'lucide-react'
-import { ModeratedContent, FlagButton, ModeratedAuthor } from '@/components/moderation'
+import { ModeratedContent, FlagButton, ModeratedAuthor, useBoardSign } from '@/components/moderation'
 import { CANONICAL_CHAIN_ID } from '@/lib/contracts/addresses'
 import { registerFileMessage } from '@/lib/github/unlink'
 import { getAddressUrl, getTxUrl } from '@/lib/explorer'
@@ -609,16 +609,15 @@ export function FeaturedCard({ markeeAddress, message, displayName, ownerAddress
   strategy: 'fixed' | 'streaming'
 }) {
   const [hover, setHover] = useState(false)
-
-  return (
-    <div style={{ maxWidth: 920, margin: '0 auto', position: 'relative', zIndex: 1 }}>
-      <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 16 }}>
-        <span style={{ width: 8, height: 8, borderRadius: 99, background: PINK, boxShadow: `0 0 12px ${PINK}`, flexShrink: 0 }} />
-        <StrategyBadge strategy={strategy} size="md" />
-        <span style={{ flex: 1, height: 1, background: BORDER, marginLeft: 8 }} />
-      </div>
-
-      <ModeratedContent chainId={CANONICAL_CHAIN_ID} message={message ?? ''} markeeId={markeeAddress}>
+  // On a board that requires approval the sign draws the approved text: this Markee's own, or the
+  // board's last approved message while this Markee has nothing approved.
+  const sign = useBoardSign(CANONICAL_CHAIN_ID, markeeAddress, message ?? '')
+  if (sign) {
+    message = sign.message
+    displayName = authorName(sign.name) || undefined
+    if (sign.standIn) ownerAddress = undefined
+  }
+  const card = (
         <button
           onClick={onClick}
           onMouseEnter={() => setHover(true)}
@@ -668,7 +667,16 @@ export function FeaturedCard({ markeeAddress, message, displayName, ownerAddress
             </span>
           )}
         </button>
-      </ModeratedContent>
+  )
+
+  return (
+    <div style={{ maxWidth: 920, margin: '0 auto', position: 'relative', zIndex: 1 }}>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 16 }}>
+        <span style={{ width: 8, height: 8, borderRadius: 99, background: PINK, boxShadow: `0 0 12px ${PINK}`, flexShrink: 0 }} />
+        <StrategyBadge strategy={strategy} size="md" />
+        <span style={{ flex: 1, height: 1, background: BORDER, marginLeft: 8 }} />
+      </div>
+      {sign ? card : <ModeratedContent boardFallback chainId={CANONICAL_CHAIN_ID} message={message ?? ''} markeeId={markeeAddress}>{card}</ModeratedContent>}
     </div>
   )
 }

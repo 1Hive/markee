@@ -198,6 +198,7 @@ async function loadListing(request: Request) {
     )
     const featuredMessage = migrationEntry?.topMessage ? {
       message: migrationEntry.topMessage,
+      markee: migrationEntry.topMarkeeAddress,
       owner: migrationEntry.topMessageOwner ?? '',
       totalFundsAdded: migrationEntry.topFundsAddedRaw,
       totalFunds: migrationEntry.totalFundsRaw,

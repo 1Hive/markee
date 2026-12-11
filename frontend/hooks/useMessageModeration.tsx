@@ -2,6 +2,7 @@
 import { useEffect, useRef, useState } from 'react'
 import type { MessageCheck } from '../../packages/sdk/src/types'
 import type { ModerationSeverity } from '@/lib/moderation/severity'
+import { useApprovalGate, type ApprovalGateOptions } from '@/hooks/useApprovalGate'
 
 // `name` is the author's display name, judged with the same rules as the message.
 export async function requestMessageCheck(message: string, signal?: AbortSignal, severity?: ModerationSeverity, name?: string): Promise<MessageCheck> {
@@ -11,7 +12,8 @@ export async function requestMessageCheck(message: string, signal?: AbortSignal,
   if (typeof result.enabled !== 'boolean' || !['pass', 'soft-flagged', 'unavailable'].includes(result.state)) throw new Error('Moderation check unavailable')
   return result
 }
-export function useMessageModeration(message: string, enabled = true, { checkWhileTyping = true, severity, name = '', inlineChecking = false }: { checkWhileTyping?: boolean; severity?: ModerationSeverity; name?: string; inlineChecking?: boolean } = {}) {
+export function useMessageModeration(message: string, enabled = true, { checkWhileTyping = true, severity, name = '', inlineChecking = false, approval }: { checkWhileTyping?: boolean; severity?: ModerationSeverity; name?: string; inlineChecking?: boolean; approval?: ApprovalGateOptions } = {}) {
+  const approvalGate = useApprovalGate(message, name, enabled, approval)
   const [verdict, setVerdict] = useState<MessageCheck | null>(null)
   const [checking, setChecking] = useState(false)
   const [confirming, setConfirming] = useState(false)
@@ -39,6 +41,7 @@ export function useMessageModeration(message: string, enabled = true, { checkWhi
   }, [message, name, enabled, checkWhileTyping, severity])
   const finish = (result: boolean) => { pending.current?.(result); pending.current = null; setConfirming(false) }
   async function guard(text: string): Promise<boolean> {
+    if (!await approvalGate.allows(text)) return false
     const token = ++generation.current
     const checkedName = currentName.current
     setChecking(true)
@@ -72,11 +75,12 @@ export function useMessageModeration(message: string, enabled = true, { checkWhi
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [confirming, message, name, reason, severity])
   const ui = <>
+    {approvalGate.ui}
     {checking && !inlineChecking && <p role="status" style={{ fontSize: 12 }}>Checking message…</p>}
     {verdict?.enabled && verdict.state !== 'pass' && <p role="status" style={{ color: 'var(--markee-warning, #c78b25)', fontSize: 12 }}>{reason} {verdict.state === 'soft-flagged' ? 'Your published message may be hidden. Edit it or continue anyway.' : 'Your message will stay hidden until moderation can be checked.'}</p>}
   </>
   const checkingLabel = inlineChecking
     ? <span role="status" style={{ minWidth: 0, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{checking ? 'Checking…' : ''}</span>
     : null
-  return { guard, ui, checking, checkingLabel }
+  return { guard, ui, checking, checkingLabel, approvalRequired: approvalGate.required, approved: approvalGate.approved, approvalStep: approvalGate.step }
 }

@@ -1,5 +1,5 @@
 import type { ModerationSeverity } from '../moderation/severity';
-import { automaticDeps, autoEnabled, checkDraft, evaluateObservedBatch } from '../moderation/automatic';
+import { automaticDeps, autoEnabled, checkDraft, evaluateObservedBatch, unapprovedVerdict } from '../moderation/automatic';
 import { impersonatesWallet } from '../moderation/author-name';
 import { flagKey } from '../moderation/server';
 import { getAddress, parseAbi, zeroAddress, type Abi, type Address, type PublicClient } from 'viem';
@@ -248,14 +248,41 @@ export function withholdImpersonatingNames(result: Snapshot): Snapshot {
   return { ...result, entries: result.entries.map(entry => withheld(entry) ? { ...entry, name: '', nameWithheld: true } : entry) };
 }
 
+// On a board that requires approval the entry text comes from what a moderator approved, never
+// straight from the contract.
+function approvedEntries(result: Snapshot) {
+  if (result.chainId !== 8453 || !result.board) return Promise.resolve(new Map() as Awaited<ReturnType<typeof automaticDeps.approvedDisplay>>);
+  return automaticDeps.approvedDisplay(result.entries.map(entry => ({ markee: entry.address, board: result.board!, message: entry.message, name: entry.name ?? '', owner: entry.owner?.toLowerCase(), isTop: entry.address.toLowerCase() === result.top?.toLowerCase() })));
+}
+
+// The first-ranked Markee has nothing approved: its own entry stays hidden and unapproved, and the
+// board's last approved leading message travels beside the entries for the sign to show.
+function lastApprovedOf(approved: Awaited<ReturnType<typeof approvedEntries>>): Snapshot['lastApproved'] {
+  for (const display of approved.values()) if (display.status === 'substituted' && display.standIn) return { message: display.message, name: display.name };
+}
+
+// Additive and optional: a client that does not know the field behaves as before, and a failed read
+// omits it. Unapproved text is hidden by moderation either way.
+async function withApprovalFlag(result: Snapshot): Promise<Snapshot> {
+  if (result.chainId !== 8453 || !result.board) return result;
+  const required = await automaticDeps.requiresApproval(result.board).catch(() => false);
+  return required ? { ...result, requireApproval: true } : result;
+}
+
 async function applyRetainedModeration(result: Snapshot, severity: ModerationSeverity): Promise<Snapshot> {
   const enabled = autoEnabled() && result.chainId === 8453;
-  result = { ...result, autoModerationEnabled: enabled };
+  result = await withApprovalFlag({ ...result, autoModerationEnabled: enabled });
   try {
     const flags = await automaticDeps.flags();
     const boardFlags = new Set(flags.board);
-    result = { ...result, entries: result.entries.map(entry => {
-      const manuallyFlagged = boardFlags.has(flagKey(entry.address));
+    const approved = await approvedEntries(result);
+    const lastApproved = lastApprovedOf(approved);
+    result = { ...result, ...(lastApproved ? { lastApproved } : {}), entries: result.entries.map(original => {
+      const display = approved.get(original.address.toLowerCase());
+      const own = display?.status === 'substituted' && !display.standIn;
+      const unapproved = !!display && display.status !== 'approved' && !own;
+      const entry = { ...(own ? { ...original, message: display.message, name: display.name } : original), ...(unapproved ? { unapproved: true } : {}) };
+      const manuallyFlagged = boardFlags.has(flagKey(entry.address)) || unapproved;
       const verdict = enabled ? checkDraft(entry.message, severity, entry.name ?? '') : null;
       const unavailable = verdict?.state === 'unavailable';
       return { ...entry, moderated: manuallyFlagged ? true : unavailable ? null : verdict?.state === 'soft-flagged',
@@ -274,13 +301,16 @@ async function applyRetainedModeration(result: Snapshot, severity: ModerationSev
 }
 
 export async function applySnapshotModeration(result: Snapshot, severity: ModerationSeverity = 'standard'): Promise<Snapshot> {
-  result = { ...result, autoModerationEnabled: autoEnabled() && result.chainId === 8453 };
+  result = await withApprovalFlag({ ...result, autoModerationEnabled: autoEnabled() && result.chainId === 8453 });
   if (autoEnabled() && result.chainId === 8453 && result.board) {
     try {
       const flags = await automaticDeps.flags();
-      const moderation = await evaluateObservedBatch(result.entries.map(entry => ({ markee: entry.address, message: entry.message, name: entry.name ?? '', board: result.board! })), flags, severity);
-      result = { ...result, entries: result.entries.map((entry, i) => {
-        const verdict = moderation[i];
+      const moderation = await evaluateObservedBatch(result.entries.map(entry => ({ markee: entry.address, message: entry.message, name: entry.name ?? '', board: result.board!, owner: entry.owner?.toLowerCase(), isTop: entry.address.toLowerCase() === result.top?.toLowerCase() })), flags, severity);
+      const lastApproved = moderation.find(verdict => verdict.standIn && verdict.shown)?.shown;
+      result = { ...result, ...(lastApproved ? { lastApproved } : {}), entries: result.entries.map((original, i) => {
+        const { shown, ...verdict } = moderation[i].standIn ? unapprovedVerdict(moderation[i]) : moderation[i];
+        const unapproved = verdict.reasonCodes?.includes('APPROVAL_REQUIRED');
+        const entry = { ...(shown ? { ...original, message: shown.message, name: shown.name } : original), ...(unapproved ? { unapproved: true } : {}) };
         return { ...entry, moderation: verdict, moderated: verdict.state === 'unavailable' ? null : verdict.state !== 'visible' };
       }) };
     } catch (error) {
@@ -289,6 +319,19 @@ export async function applySnapshotModeration(result: Snapshot, severity: Modera
         code: typeof error === 'object' && error !== null && 'code' in error ? String(error.code) : undefined,
         status: typeof error === 'object' && error !== null && 'status' in error ? String(error.status) : undefined,
       });
+      result = { ...result, entries: result.entries.map(entry => ({ ...entry, moderated: null })), warnings: [...result.warnings, 'Moderation check unavailable'] };
+    }
+  } else if (result.requireApproval) {
+    // Approval still decides the text when automatic moderation is switched off.
+    try {
+      const approved = await approvedEntries(result);
+      const lastApproved = lastApprovedOf(approved);
+      result = { ...result, ...(lastApproved ? { lastApproved } : {}), entries: result.entries.map(entry => {
+        const display = approved.get(entry.address.toLowerCase());
+        if (!display || display.status === 'approved') return entry;
+        return display.status === 'substituted' && !display.standIn ? { ...entry, message: display.message, name: display.name } : { ...entry, moderated: true, unapproved: true };
+      }) };
+    } catch {
       result = { ...result, entries: result.entries.map(entry => ({ ...entry, moderated: null })), warnings: [...result.warnings, 'Moderation check unavailable'] };
     }
   }

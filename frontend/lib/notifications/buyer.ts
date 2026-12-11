@@ -5,6 +5,7 @@ import { escHtml, sendEmail, FROM } from '@/lib/moderation/email'
 import { getModerationClient, notifyStateKey, type ModeratorNotifyState } from '@/lib/moderation/server'
 import { notifyEventsOf } from '@/lib/moderation/queue'
 import type { ActivityEvent } from '@/lib/activity/events'
+import type { ApprovalRequest } from '@/lib/moderation/approval-message'
 import { StreamingLeaderboardABI } from '@/lib/contracts/abis'
 import { STREAMING_BASE, CFA_FORWARDER_ABI, runwaySeconds } from '@/lib/superfluid/streaming'
 
@@ -105,6 +106,19 @@ export async function notifyStatusChanges(byWallet: Map<string, ActivityEvent[]>
     }
   }
   return sent
+}
+
+// Tells a buyer the outcome of a pre-approval request, with a link back to the board to pay for it.
+export async function notifyApprovalDecision(request: ApprovalRequest): Promise<number> {
+  if (request.state === 'requested') return 0
+  const [r] = await recipients([request.requester], 'status')
+  if (!r) return 0
+  const quoted = `&ldquo;${escHtml(request.message)}&rdquo;`
+  const approved = request.state === 'approved'
+  const html = approved
+    ? `${quoted} was approved. <a href="https://markee.xyz/markee/${escHtml(request.board)}" style="color:#7C9CFF">Open the board</a> within 7 days to complete your purchase.`
+    : `${quoted} was not approved by the board's moderators. You were not charged.`
+  return deliver(r, approved ? 'Your message was approved' : 'Your message was not approved', { kind: 'status', html, at: request.reviewedAt ?? Math.floor(Date.now() / 1000) })
 }
 
 // ETHx runway for each subscribed wallet at its winning streams' rate (the same rule as the

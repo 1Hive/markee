@@ -496,7 +496,7 @@ function SuperfluidLeaderboard({ leaderboardAddress }: { leaderboardAddress: `0x
                 <div className="flex-1 min-w-0">
                   <div className="text-[#8A8FBF] text-xs uppercase tracking-wider mb-2">Top Message</div>
                   <div className="flex items-start gap-2">
-                    <ModeratedContent chainId={CANONICAL_CHAIN_ID} message={topMarkee.message ?? ''} markeeId={topMarkee.address} boardAdmin={boardAdmin} className="min-w-0 flex-1">
+                    <ModeratedContent boardFallback chainId={CANONICAL_CHAIN_ID} message={topMarkee.message ?? ''} markeeId={topMarkee.address} boardAdmin={boardAdmin} className="min-w-0 flex-1">
                       <p className="text-[#EDEEFF] font-mono text-base leading-relaxed">
                         {topMarkee.message || <span className="opacity-40 italic">No message set</span>}
                       </p>
@@ -505,7 +505,7 @@ function SuperfluidLeaderboard({ leaderboardAddress }: { leaderboardAddress: `0x
                   </div>
                   <div className="flex items-center gap-4 mt-3">
                     {topAuthor && (
-                      <span className="text-[#8A8FBF] text-xs">by <ModeratedAuthor chainId={CANONICAL_CHAIN_ID} name={topMarkee.name ?? ''} message={topMarkee.message ?? ''} markeeId={topMarkee.address} boardAdmin={boardAdmin}>{topAuthor}</ModeratedAuthor></span>
+                      <span className="text-[#8A8FBF] text-xs">by <ModeratedAuthor boardFallback chainId={CANONICAL_CHAIN_ID} name={topMarkee.name ?? ''} message={topMarkee.message ?? ''} markeeId={topMarkee.address} boardAdmin={boardAdmin}>{topAuthor}</ModeratedAuthor></span>
                     )}
                     <span className="text-[#F897FE] text-xs font-semibold">{formatFunds(topMarkee.totalFundsAdded)}</span>
                     {!NETWORK_PAUSED && !isLegacyContract && (
