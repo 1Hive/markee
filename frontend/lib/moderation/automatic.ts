@@ -8,6 +8,7 @@ import { parseAbi, type Address } from 'viem'
 import { underRateLimit } from '../rate-limit'
 import { trustedMembership } from './membership'
 import { getModerationClient, readAllFlagged, flagKey, authorizedScopes, readItems } from './server'
+import { approvedDisplay, requiresApproval } from './approval'
 
 // `+names-v1`: the same rules also judge the author's display name, so records judged on the message alone
 // get rechecked.
@@ -23,7 +24,11 @@ export const contentHash = (message: string) => createHash('sha256').update(mess
 // `nameFlagged` is set when the display name matched a rule, so an approval must cover that exact name too.
 export type AutoVerdict = { enabled: boolean; state: 'pass' | 'soft-flagged' | 'unavailable'; contentHash: string; engine: string; policyVersion: string; reason?: string; reasonCodes?: string[]; nameFlagged?: boolean }
 export type Visibility = 'visible' | 'manual-flagged' | 'soft-flagged' | 'unavailable'
-export type PublishedModeration = { markee: string; board?: string; contentHash: string; nameHash?: string; state: Visibility; siteState: Visibility; reason?: string; reasonCodes?: string[]; policyVersion: string }
+// `shown` is set on boards that require approval when the published text is not the approved one: it
+// carries the approved text to display instead. With `standIn` that text is the board's last approved
+// leading message, shown only where the Markee appears as the board's sign; its own row says the
+// message is not approved.
+export type PublishedModeration = { markee: string; board?: string; contentHash: string; nameHash?: string; state: Visibility; siteState: Visibility; reason?: string; reasonCodes?: string[]; policyVersion: string; shown?: { message: string; name: string }; standIn?: boolean }
 export interface ModerationEngine { check(message: string): boolean }
 let filter: Profanity | undefined
 export const automaticAuthDeps = { authorizedScopes, underRateLimit, readItems }
@@ -34,6 +39,8 @@ export const automaticDeps = {
   set: (key: string, value: unknown) => kv.set(key, value),
   pipeline: () => kv.pipeline(),
   flags: readAllFlagged,
+  approvedDisplay,
+  requiresApproval,
   membership: trustedMembership,
   readMembershipCache: async (keys: string[]) => kv.mget<(boolean | null)[]>(...keys),
   writeMembershipCache: async (keys: string[]) => {
@@ -52,20 +59,22 @@ export const automaticDeps = {
   },
   read: async (ids: string[]): Promise<Observation[]> => {
     const client = automaticDeps.client()
-    const abi = parseAbi(['function message() view returns (string)', 'function pricingStrategy() view returns (address)', 'function name() view returns (string)'])
+    const abi = parseAbi(['function message() view returns (string)', 'function pricingStrategy() view returns (address)', 'function name() view returns (string)', 'function owner() view returns (address)'])
     const blockNumber = await client.getBlockNumber({ cacheTime: 0 })
     const reads = await client.multicall({ blockNumber, contracts: ids.flatMap(id => [
       { address: id as Address, abi, functionName: 'message' as const },
       { address: id as Address, abi, functionName: 'pricingStrategy' as const },
       { address: id as Address, abi, functionName: 'name' as const },
+      { address: id as Address, abi, functionName: 'owner' as const },
     ]) })
     // A failed name read is judged as an empty name, so the message is still moderated; the verdict's
     // nameHash then covers '' and a surface that did read a name waits for the next check.
     const observations = ids.flatMap((markee, i) => {
-      const message = reads[i * 3], board = reads[i * 3 + 1], read = reads[i * 3 + 2]
+      const message = reads[i * 4], board = reads[i * 4 + 1], read = reads[i * 4 + 2], ownerRead = reads[i * 4 + 3]
       if (message.status !== 'success' || board.status !== 'success' || typeof message.result !== 'string' || typeof board.result !== 'string') return []
       const name = read.status === 'success' && typeof read.result === 'string' ? read.result : undefined
-      return [{ markee: markee.toLowerCase(), message: message.result, name, board: board.result.toLowerCase(), blockNumber: blockNumber.toString() }]
+      const owner = ownerRead.status === 'success' && typeof ownerRead.result === 'string' ? ownerRead.result.toLowerCase() : undefined
+      return [{ markee: markee.toLowerCase(), message: message.result, name, board: board.result.toLowerCase(), blockNumber: blockNumber.toString(), ...(owner ? { owner } : {}) }]
     })
     const members = await automaticDeps.membership(observations, client, blockNumber)
     return observations.filter((_, i) => members[i] === true)
@@ -136,8 +145,22 @@ export const sharedOverrideKey = (id: string, hash: string) => `moderation:auto:
 export const SOFT_INDEX = 'moderation:auto:soft:8453'
 
 // Call only with text read by our server (never a browser-provided published message).
-type Observation = { markee: string; message: string; name?: string; board: string; blockNumber?: string }
+type Observation = { markee: string; message: string; name?: string; board: string; blockNumber?: string; owner?: string; isTop?: boolean }
 const displayObservationKey = (id: string) => `moderation:display-observation:v1:8453:${id.toLowerCase()}`
+
+export const APPROVAL_REASON = 'This message has not been approved by the board\u2019s moderators.'
+// Applied to verdicts only, never stored. A moderator's own flag and an unavailable check stand.
+async function withApprovedDisplay(observations: Observation[], results: PublishedModeration[]): Promise<PublishedModeration[]> {
+  const verdicts = await automaticDeps.approvedDisplay(observations)
+  if (verdicts.size === 0) return results
+  return results.map(result => {
+    const verdict = verdicts.get(result.markee.toLowerCase())
+    if (!verdict || verdict.status === 'approved' || result.state === 'manual-flagged' || result.state === 'unavailable') return result
+    const { reason: _reason, reasonCodes: _codes, ...rest } = result
+    if (verdict.status === 'substituted') return { ...rest, state: 'visible', siteState: result.siteState === 'manual-flagged' ? 'manual-flagged' : 'visible', shown: { message: verdict.message, name: verdict.name }, ...(verdict.standIn ? { standIn: true } : {}) }
+    return { ...rest, state: 'soft-flagged', siteState: result.siteState === 'manual-flagged' ? 'manual-flagged' : 'soft-flagged', reason: APPROVAL_REASON, reasonCodes: ['APPROVAL_REQUIRED'] }
+  })
+}
 
 const unavailable = (markee: string): PublishedModeration => ({ markee: markee.toLowerCase(), contentHash: '', state: 'unavailable', siteState: 'unavailable', reason: 'Moderation check unavailable', policyVersion: AUTO_POLICY })
 
@@ -166,7 +189,7 @@ export async function evaluateObservedBatch(
       ? evaluateTrusted(o.markee, o.message, o.board, { board: boardFlags.has(flagKey(o.markee)), site: siteFlags.has(flagKey(o.markee)) }, severity, o.name ?? '')
       : unavailable(o.markee))))
   }
-  return results
+  return context ? results : withApprovedDisplay(observations, results)
 }
 type Override = { contentHash?: string; nameHash?: string; scope?: string }
 async function evaluateTrusted(id: string, message: string, board: string, manual: { board: boolean; site: boolean }, severity: ModerationSeverity = 'standard', name = '', publish = true): Promise<PublishedModeration> {
@@ -228,10 +251,10 @@ export async function checkPublished(ids: string[], severity: ModerationSeverity
   ])
   const boardFlags = new Set(flags.board), siteFlags = new Set(flags.site)
   const byId = new Map(observations.map(o => [o.markee.toLowerCase(), o]))
-  return Promise.all(ids.map(async id => {
+  return withApprovedDisplay(observations, await Promise.all(ids.map(async id => {
     const o = byId.get(id.toLowerCase())
     return o ? evaluateTrusted(o.markee, o.message, o.board, { board: boardFlags.has(flagKey(o.markee)), site: siteFlags.has(flagKey(o.markee)) }, typeof severity === 'function' ? await severity(o.board) : severity, o.name ?? '', !cachedIds.has(o.markee)) : unavailable(id)
-  }))
+  })))
 }
 export async function softRecords(): Promise<PublishedModeration[]> {
   if (!autoEnabled()) return []

@@ -78,7 +78,7 @@ export function FixedPriceModal({ isOpen, onClose, fixedMarkee, onSuccess }: Fix
 
   const [newMessage, setNewMessage] = useState('')
   const [name, setName] = useState('')
-  const messageModeration = useMessageModeration(newMessage, isOpen, { name })
+  const messageModeration = useMessageModeration(newMessage, isOpen, { name, approval: { board: fixedMarkee?.strategyAddress, onUse: (m, n) => { setNewMessage(m); setName(n) } } })
   const [error, setError] = useState<string | null>(null)
   const [hasUserEdited, setHasUserEdited] = useState(false)
   const [reviewOpen, setReviewOpen] = useState(false)

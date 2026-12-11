@@ -1,6 +1,7 @@
 import 'server-only'
 import { kv } from '@vercel/kv'
 import { pendingKey, readModeratorNotifyStates } from './server'
+import { approvalPendingKey } from './approval'
 import type { ModeratedBoard } from './server'
 
 const BREVO_SMTP = 'https://api.brevo.com/v3/smtp/email'
@@ -156,9 +157,13 @@ export async function sendNewItemNotifications(
 export async function sendDailyDigest(boards: ModeratedBoard[]): Promise<NotificationResult> {
   if (boards.length === 0) return { sent: 0, errors: 0 }
 
-  const counts = await Promise.all(
-    boards.map(b => kv.zcard(pendingKey('board', b.address)).catch(() => 0)),
-  )
+  const counts = await Promise.all(boards.map(async b => {
+    const [messages, requests] = await Promise.all([
+      kv.zcard(pendingKey('board', b.address)).catch(() => 0),
+      kv.zcard(approvalPendingKey(b.address)).catch(() => 0),
+    ])
+    return messages + requests
+  }))
   const boardsWithItems = boards.map((board, i) => ({ board, count: counts[i] ?? 0 })).filter(b => b.count > 0)
   if (boardsWithItems.length === 0) return { sent: 0, errors: 0 }
 

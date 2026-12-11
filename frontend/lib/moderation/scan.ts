@@ -8,6 +8,7 @@ import { MIGRATION_FINISHED } from '@/lib/contracts/migration'
 import { COPIED_BOARDS_KEY } from '@/lib/migration/boardKv'
 import { SCOPES, isPendingIn, observeMessage, type MessageObservation } from '@/lib/moderation/queue'
 import { BASELINE_KEY, flagKey, getModerationClient, itemKey, pendingKey, readAllFlagged, readItems } from '@/lib/moderation/server'
+import { approvedDisplay, enforceApproval } from '@/lib/moderation/approval'
 import { recordActivity, type BoardTop } from '@/lib/activity/server'
 import { notifyLowBudgets, notifyStatusChanges } from '@/lib/notifications/buyer'
 import { updateTopHistories } from '@/lib/leaderboard/topHistory'
@@ -66,7 +67,7 @@ const WRITE_CHUNK = 500
 const ZERO_ADDRESS = '0x0000000000000000000000000000000000000000'
 
 export const scanDeps = {
-  client: getModerationClient, membership: trustedMembership, recordActivity, notifyLowBudgets, notifyStatusChanges, updateTopHistories,
+  client: getModerationClient, membership: trustedMembership, enforceApproval, approvedDisplay, recordActivity, notifyLowBudgets, notifyStatusChanges, updateTopHistories,
   get: <T>(key: string) => kv.get<T>(key),
   set: (key: string, value: unknown) => kv.set(key, value),
   mget: <T extends unknown[]>(...keys: string[]) => kv.mget<T>(...keys),
@@ -354,6 +355,16 @@ export async function runModerationScan(): Promise<ScanReport> {
     })
     return next ? [next] : []
   })
+  if (!isBaseline) {
+    await scanDeps.enforceApproval(changed)
+    // The scan just read the ranking from the chain, so it keeps each board's last approved leading
+    // message current.
+    const byMarkee = new Map(observations.map((obs, i) => [obs.markee, { ...obs, name: obs.name || prevs[i]?.name || '' }]))
+    await scanDeps.approvedDisplay([...tops].flatMap(([board, top]) => {
+      const leader = byMarkee.get(top.markee)
+      return leader ? [{ markee: leader.markee, board, message: leader.message, name: leader.name, owner: leader.author || undefined, isTop: true }] : []
+    }), { authoritative: true })
+  }
   // Upstash caps a request body, and a baseline run writes every markee at once.
   for (const batch of chunk(changed, WRITE_CHUNK)) {
     const pipeline = scanDeps.pipeline()

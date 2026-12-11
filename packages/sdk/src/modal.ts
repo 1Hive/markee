@@ -722,6 +722,7 @@ export class MarkeeModal {
     return entry.moderated === false ? entry.message : entry.moderation?.state === 'soft-flagged' ? entry.moderation?.reason || 'This message is hidden by automatic moderation.' : 'This message is hidden by moderation.';
   }
   private entryMessageHtml(entry: Entry) {
+    if (entry.unapproved) return '<p class="message moderation-placeholder" role="status">Message not approved.</p>';
     if (entry.moderated === null || entry.moderated === undefined) return '<p class="message moderation-placeholder" role="status">Message unavailable. Moderation could not be checked.</p>';
     return `<p class="message${entry.moderated === false ? '' : ' moderation-placeholder'}">${e(this.entryMessage(entry))}</p>`;
   }
@@ -762,8 +763,9 @@ export class MarkeeModal {
   }
   private formHtml() {
     const s = this.snapshot!, form = this.form;
-    if (form?.kind === 'edit') return `<form id="markee-action" data-form="entry"><section class="message-card editor-card"><div class="eyebrow">Your Message</div>${this.field('message', 'Your Message', form.entry.message, '', true)}${this.field('name', 'Display Name (optional)', form.entry.name, 'Show people who wrote this.')}</section></form>`;
-    return `<form id="markee-action" data-form="${form ? 'entry' : 'create'}">${form ? this.selectedMessageHtml(form.entry) : `<section class="message-card editor-card">${this.field('message', 'Your Message', '', '', true)}${this.field('name', 'Display Name (optional)', '', 'Show people who wrote this.')}</section>`}${this.fundingHtml(form?.entry)}</form>`;
+    const approvalHint = s.requireApproval ? 'This Markee reviews messages before purchase. Request approval on markee.xyz first, or your message will stay hidden.' : '';
+    if (form?.kind === 'edit') return `<form id="markee-action" data-form="entry"><section class="message-card editor-card"><div class="eyebrow">Your Message</div>${this.field('message', 'Your Message', form.entry.message, approvalHint, true)}${this.field('name', 'Display Name (optional)', form.entry.name, 'Show people who wrote this.')}</section></form>`;
+    return `<form id="markee-action" data-form="${form ? 'entry' : 'create'}">${form ? this.selectedMessageHtml(form.entry) : `<section class="message-card editor-card">${this.field('message', 'Your Message', '', approvalHint, true)}${this.field('name', 'Display Name (optional)', '', 'Show people who wrote this.')}</section>`}${this.fundingHtml(form?.entry)}</form>`;
   }
   private updateFields() {
     const beneficiary = this.root.querySelector<HTMLInputElement>('#base-beneficiary');

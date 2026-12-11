@@ -795,7 +795,9 @@ While flagged is null (loading or failed), hide all message text and authors and
 
 If the current top message is flagged, show "Content unavailable" instead of the text **and hide its author** (the name, or the wallet address when there's no name) -- names are free text too. Still let the modal open so visitors can buy a new top message. In any message-picker list, omit flagged entries entirely.
 
-To show who moderates the board (e.g. a "Report to moderators" link), \`GET https://markee.xyz/api/moderation/moderators?board=<board address>\` returns \`{ owners: string[], moderators: string[] }\` (lowercase addresses, CORS-open). Moderators review and flag on markee.xyz; your site only reads the result.`
+To show who moderates the board (e.g. a "Report to moderators" link), \`GET https://markee.xyz/api/moderation/moderators?board=<board address>\` returns \`{ owners: string[], moderators: string[] }\` (lowercase addresses, CORS-open). Moderators review and flag on markee.xyz; your site only reads the result.
+
+Some boards require approval before purchase. \`GET https://markee.xyz/api/boards/approval?board=<board address>\` returns \`{ requireApproval: boolean }\` (proxy it like the flag list). When it is true, tell the buyer up front that a moderator reviews messages before purchase, and send them to \`https://markee.xyz/markee/<board address>\` to request approval and pay there instead of opening your own buy form. A message written to the contract without approval is added to \`flagged\` automatically, so the check above already hides it. If the request fails, treat the board as requiring approval.`
 }
 
 // ── Health endpoint ─────────────────────────────────────────────────────────
