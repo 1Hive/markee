@@ -109,7 +109,7 @@ Contract addresses and ABIs are in `lib/contracts/addresses.ts` and `lib/contrac
 | `moderation:approval:mode:8453:{board}` | `{ required, updatedAt, updatedBy }` behind the set above, kept so a replayed older signature is refused | none |
 | `moderation:approval:request:8453:{board}:{requester}:{hash}` | One pre-approval request, keyed by the wallet that signed it and the hash of its exact message and name (`approvalHash`), with state `requested`, `approved` or `rejected` | 30 days while requested, 7 days once reviewed |
 | `moderation:approval:pending:8453:{board}` | Sorted set of `{requester}:{hash}` waiting for a moderator on the board | none |
-| `moderation:approval:approved:8453:{board}` | Sorted set of approved hashes scored by expiry, used when a surface does not know a Markee's owner yet | none |
+| `moderation:approval:approved:8453:{board}` | Sorted set of approved hashes scored by expiry, used when a surface does not know a Markee's owner yet. Each new approval drops the expired ones | none |
 | `moderation:approval:display:8453:{markee}` | The approved text a Markee shows on a board that requires approval: `{ board, message, name, hash, at }` | none |
 | `moderation:approval:top:8453:{board}` | The last approved message that led the board, `{ markee, message, name, heldBy? }`. `heldBy` is the first-ranked Markee that has nothing approved and shows this message in its place | none |
 | `moderation:approval:unapproved:8453:{board}` | Set of `8453:{markee}` whose published text is unapproved, merged into `flagged` in `GET /api/moderation` while the board requires approval | none |

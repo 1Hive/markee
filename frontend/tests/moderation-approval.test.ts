@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { NextRequest } from 'next/server'
 import { privateKeyToAccount } from 'viem/accounts'
-import { approvalDeps, approvalLockKey, approvePublished, approvedDisplay, approvedTopRecords, enforceApproval, pendingRequests, requestsBy, reviewRequest, saveApprovalMode, submitRequest, unapprovedKeys } from '../lib/moderation/approval'
+import { approvalApprovedKey, approvalDeps, approvalLockKey, approvePublished, approvedDisplay, approvedTopRecords, enforceApproval, pendingRequests, requestsBy, reviewRequest, saveApprovalMode, submitRequest, unapprovedKeys } from '../lib/moderation/approval'
 import { approvalRouteDeps as routeDeps } from '../lib/moderation/approval-deps'
 import {
   MAX_OPEN_REQUESTS, REVIEWED_TTL_SECONDS, approvalHash, approvalModeMessage, approvalPublishedMessage, approvalRequestMessage, approvalReviewMessage,
@@ -44,6 +44,12 @@ function memoryStore(t: any) {
   t.mock.method(approvalDeps, 'lock', async (key: string, token: string) => { if (values.has(key)) return false; values.set(key, token); return true })
   t.mock.method(approvalDeps, 'unlock', async (key: string, token: string) => (values.get(key) === token && values.delete(key) ? 1 : 0))
   t.mock.method(approvalDeps, 'setMany', async (entries: [string, unknown][]) => { entries.forEach(([key, value]) => values.set(key, structuredClone(value))) })
+  t.mock.method(approvalDeps, 'zremrangebyscore', async (key: string, min: number, max: number) => {
+    const members = sorted.get(key) ?? new Map<string, number>()
+    const expired = [...members].filter(([, score]) => score >= min && score <= max)
+    expired.forEach(([member]) => members.delete(member))
+    return expired.length
+  })
   t.mock.method(approvalDeps, 'zscore', async (key: string, member: string) => sorted.get(key)?.get(member) ?? null)
   t.mock.method(approvalDeps, 'zrange', async (key: string) => [...(sorted.get(key) ?? new Map()).keys()])
   return Object.assign(clock, { live, board })
@@ -85,6 +91,10 @@ test('a review settles the request, clears it from the queue, and expires after 
   clock.at += REVIEWED_TTL_SECONDS + 1
   assert.deepEqual(await requestsBy(buyer.address), [])
   assert.equal(await reviewRequest({ board, requester: buyer.address, hash }, 'reject', owner.address), null)
+  await submitRequest({ board, message: 'Later', name: 'Ann', requester: buyer.address })
+  await reviewRequest({ board, requester: buyer.address, hash: approvalHash('Later', 'Ann') }, 'approve', owner.address)
+  assert.equal(await approvalDeps.zscore(approvalApprovedKey(board), hash), null, 'a later approval drops expired hashes')
+  assert.ok(await approvalDeps.zscore(approvalApprovedKey(board), approvalHash('Later', 'Ann')))
 })
 
 const other = '0x5555555555555555555555555555555555555555'

@@ -84,6 +84,7 @@ export const approvalDeps = {
   zrem: (key: string, members: string[]) => kv.zrem(key, ...members),
   zrange: (key: string) => kv.zrange<string[]>(key, 0, -1),
   zscore: (key: string, member: string) => kv.zscore(key, member),
+  zremrangebyscore: (key: string, min: number, max: number) => kv.zremrangebyscore(key, min, max),
   del: (key: string) => kv.del(key),
   lock: async (key: string, token: string, ttlSeconds: number) => (await kv.set(key, token, { nx: true, ex: ttlSeconds })) === 'OK',
   unlock: (key: string, token: string): Promise<unknown> => kv.eval('if redis.call("GET", KEYS[1]) == ARGV[1] then return redis.call("DEL", KEYS[1]) else return 0 end', [key], [token]),
@@ -227,8 +228,10 @@ export async function reviewRequest(ref: RequestRef, action: ApprovalReviewActio
   }
   await approvalDeps.set(approvalRequestKey(board, requester, hash), reviewed, REVIEWED_TTL_SECONDS)
   await approvalDeps.zrem(approvalPendingKey(board), [joined(requester, hash)])
-  if (action === 'approve') await approvalDeps.zadd(approvalApprovedKey(board), reviewed.expiresAt, hash)
-  else await approvalDeps.zrem(approvalApprovedKey(board), [hash])
+  if (action === 'approve') {
+    await approvalDeps.zremrangebyscore(approvalApprovedKey(board), 0, now)
+    await approvalDeps.zadd(approvalApprovedKey(board), reviewed.expiresAt, hash)
+  } else await approvalDeps.zrem(approvalApprovedKey(board), [hash])
   return reviewed
 }
 
