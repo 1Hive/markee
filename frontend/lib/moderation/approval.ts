@@ -1,4 +1,5 @@
 import 'server-only'
+import { randomUUID } from 'node:crypto'
 import { kv } from '@vercel/kv'
 import {
   APPROVAL_CHAIN_ID, MAX_OPEN_REQUESTS, REQUEST_TTL_SECONDS, REVIEWED_TTL_SECONDS, approvalHash,
@@ -84,7 +85,8 @@ export const approvalDeps = {
   zrange: (key: string) => kv.zrange<string[]>(key, 0, -1),
   zscore: (key: string, member: string) => kv.zscore(key, member),
   del: (key: string) => kv.del(key),
-  lock: async (key: string, ttlSeconds: number) => (await kv.set(key, 1, { nx: true, ex: ttlSeconds })) === 'OK',
+  lock: async (key: string, token: string, ttlSeconds: number) => (await kv.set(key, token, { nx: true, ex: ttlSeconds })) === 'OK',
+  unlock: (key: string, token: string): Promise<unknown> => kv.eval('if redis.call("GET", KEYS[1]) == ARGV[1] then return redis.call("DEL", KEYS[1]) else return 0 end', [key], [token]),
   setMany: async (entries: [string, unknown][]) => {
     for (let start = 0; start < entries.length; start += 500) {
       const pipeline = kv.pipeline()
@@ -95,14 +97,14 @@ export const approvalDeps = {
   readBoardMessages,
 }
 
-// The lock outlives the longest holder, so releasing it never drops another holder's lock.
 async function exclusive<T>(scope: string, ttlSeconds: number, run: () => Promise<T>): Promise<T | 'busy'> {
   const key = approvalLockKey(scope)
-  if (!await approvalDeps.lock(key, ttlSeconds)) return 'busy'
+  const token = randomUUID()
+  if (!await approvalDeps.lock(key, token, ttlSeconds)) return 'busy'
   try {
     return await run()
   } finally {
-    await approvalDeps.del(key).catch(() => {})
+    await approvalDeps.unlock(key, token).catch(() => {})
   }
 }
 

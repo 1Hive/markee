@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { NextRequest } from 'next/server'
 import { privateKeyToAccount } from 'viem/accounts'
-import { approvalDeps, approvePublished, approvedDisplay, approvedTopRecords, enforceApproval, pendingRequests, requestsBy, reviewRequest, saveApprovalMode, submitRequest, unapprovedKeys } from '../lib/moderation/approval'
+import { approvalDeps, approvalLockKey, approvePublished, approvedDisplay, approvedTopRecords, enforceApproval, pendingRequests, requestsBy, reviewRequest, saveApprovalMode, submitRequest, unapprovedKeys } from '../lib/moderation/approval'
 import { approvalRouteDeps as routeDeps } from '../lib/moderation/approval-deps'
 import {
   MAX_OPEN_REQUESTS, REVIEWED_TTL_SECONDS, approvalHash, approvalModeMessage, approvalPublishedMessage, approvalRequestMessage, approvalReviewMessage,
@@ -41,7 +41,8 @@ function memoryStore(t: any) {
   const board = { top: null as string | null }
   t.mock.method(approvalDeps, 'readBoardMessages', async () => ({ top: board.top, messages: live }))
   t.mock.method(approvalDeps, 'del', async (key: string) => { sets.delete(key); values.delete(key); return 1 })
-  t.mock.method(approvalDeps, 'lock', async (key: string) => { if (values.has(key)) return false; values.set(key, 1); return true })
+  t.mock.method(approvalDeps, 'lock', async (key: string, token: string) => { if (values.has(key)) return false; values.set(key, token); return true })
+  t.mock.method(approvalDeps, 'unlock', async (key: string, token: string) => (values.get(key) === token && values.delete(key) ? 1 : 0))
   t.mock.method(approvalDeps, 'setMany', async (entries: [string, unknown][]) => { entries.forEach(([key, value]) => values.set(key, structuredClone(value))) })
   t.mock.method(approvalDeps, 'zscore', async (key: string, member: string) => sorted.get(key)?.get(member) ?? null)
   t.mock.method(approvalDeps, 'zrange', async (key: string) => [...(sorted.get(key) ?? new Map()).keys()])
@@ -193,6 +194,25 @@ test('a toggle that arrives while the snapshot is still running is refused, so i
   assert.equal(await approvalDeps.sismember('moderation:approval:boards:8453', board), 1)
   assert.equal(await saveApprovalMode(board, false, owner.address, at + 1), 'saved')
   assert.equal(await approvalDeps.sismember('moderation:approval:boards:8453', board), 0)
+})
+
+test('a holder whose lock expired does not release the lock of the next holder', async t => {
+  memoryStore(t)
+  const at = now()
+  const snapshots: (() => void)[] = []
+  t.mock.method(approvalDeps, 'readBoardMessages', () => new Promise(resolve => snapshots.push(() => resolve({ top: null, messages: [] }))))
+  const tick = () => new Promise(resolve => setImmediate(resolve))
+  const first = saveApprovalMode(board, true, owner.address, at)
+  await tick()
+  await approvalDeps.del(approvalLockKey(`mode:${board}`))
+  const second = saveApprovalMode(board, true, owner.address, at + 1)
+  await tick()
+  snapshots[0]()
+  assert.equal(await first, 'saved')
+  assert.equal(await saveApprovalMode(board, false, owner.address, at + 2), 'busy')
+  snapshots[1]()
+  assert.equal(await second, 'saved')
+  assert.equal(await saveApprovalMode(board, false, owner.address, at + 2), 'saved')
 })
 
 const post = (path: string, body: object) => new NextRequest(`http://localhost${path}`, { method: 'POST', body: JSON.stringify(body), headers: { 'Content-Type': 'application/json' } })
