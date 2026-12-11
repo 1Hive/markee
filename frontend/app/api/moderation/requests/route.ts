@@ -53,6 +53,7 @@ export async function POST(req: NextRequest) {
     if (verdict.state === 'soft-flagged') return json({ error: verdict.reason ?? 'This message matched an automatic moderation rule.', reasonCodes: verdict.reasonCodes }, 422)
 
     const result = await deps.submitRequest({ board, message, name, requester, markee })
+    if (result.status === 'busy') return json({ error: 'Another request from this wallet is being submitted. Try again shortly.' }, 409)
     if (result.status === 'too-many') return json({ error: `You already have ${MAX_OPEN_REQUESTS} requests waiting on this board.` }, 429)
     if (result.status === 'created') {
       try {

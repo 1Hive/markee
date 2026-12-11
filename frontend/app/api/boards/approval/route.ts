@@ -38,7 +38,9 @@ export async function POST(request: Request) {
     if (!owners.includes(owner.toLowerCase())) return json({ error: 'Only a board owner can change this setting' }, 403)
     const auth = await authorizeWallet(request, owner, signature, () => approvalModeMessage(board, requireApproval, timestamp))
     if (!auth.ok) return json(auth.body, auth.status)
-    if (await deps.saveApprovalMode(board, requireApproval, owner, timestamp) === 'stale') return json({ error: 'This update is stale' }, 409)
+    const saved = await deps.saveApprovalMode(board, requireApproval, owner, timestamp)
+    if (saved === 'busy') return json({ error: 'Another update to this setting is in progress. Try again shortly.' }, 409)
+    if (saved === 'stale') return json({ error: 'This update is stale' }, 409)
     return json({ requireApproval })
   } catch {
     return json({ error: 'Could not save the approval setting' }, 503)

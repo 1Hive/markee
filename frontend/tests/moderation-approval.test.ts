@@ -41,6 +41,7 @@ function memoryStore(t: any) {
   const board = { top: null as string | null }
   t.mock.method(approvalDeps, 'readBoardMessages', async () => ({ top: board.top, messages: live }))
   t.mock.method(approvalDeps, 'del', async (key: string) => { sets.delete(key); values.delete(key); return 1 })
+  t.mock.method(approvalDeps, 'lock', async (key: string) => { if (values.has(key)) return false; values.set(key, 1); return true })
   t.mock.method(approvalDeps, 'setMany', async (entries: [string, unknown][]) => { entries.forEach(([key, value]) => values.set(key, structuredClone(value))) })
   t.mock.method(approvalDeps, 'zscore', async (key: string, member: string) => sorted.get(key)?.get(member) ?? null)
   t.mock.method(approvalDeps, 'zrange', async (key: string) => [...(sorted.get(key) ?? new Map()).keys()])
@@ -61,6 +62,14 @@ test('a request is stored once, listed for its requester and moderators, and cap
   assert.deepEqual((await pendingRequests([board])).map(request => request.requester).sort(), [buyer.address, stranger.address].map(a => a.toLowerCase()).sort())
   for (let i = 1; i < MAX_OPEN_REQUESTS; i++) assert.equal((await submitRequest({ board, message: `Hello ${i}`, name: 'Ann', requester: buyer.address })).status, 'created')
   assert.equal((await submitRequest({ board, message: 'One more', name: 'Ann', requester: buyer.address })).status, 'too-many')
+})
+
+test('submissions racing from one wallet cannot pass the cap together', async t => {
+  memoryStore(t)
+  const results = await Promise.all(Array.from({ length: MAX_OPEN_REQUESTS + 2 }, (_, i) => submitRequest({ board, message: `Race ${i}`, name: 'Ann', requester: buyer.address })))
+  assert.deepEqual(results.map(result => result.status).sort(), ['created', ...Array(MAX_OPEN_REQUESTS + 1).fill('busy')].sort())
+  assert.equal((await requestsBy(buyer.address, board)).length, 1)
+  assert.equal((await submitRequest({ board, message: 'After the race', name: 'Ann', requester: buyer.address })).status, 'created')
 })
 
 test('a review settles the request, clears it from the queue, and expires after a week', async t => {
@@ -170,6 +179,22 @@ test('turning the mode off stops everything, and a replayed older update is refu
   assert.deepEqual(await unapprovedKeys(), [])
 })
 
+test('a toggle that arrives while the snapshot is still running is refused, so it cannot be overwritten', async t => {
+  memoryStore(t)
+  const at = now()
+  let finishSnapshot = () => {}
+  const snapshot = new Promise<void>(resolve => { finishSnapshot = resolve })
+  t.mock.method(approvalDeps, 'readBoardMessages', async () => { await snapshot; return { top: null, messages: [] } })
+  const switchingOn = saveApprovalMode(board.toUpperCase().replace('0X', '0x'), true, owner.address, at)
+  await new Promise(resolve => setImmediate(resolve))
+  assert.equal(await saveApprovalMode(board, false, owner.address, at + 1), 'busy')
+  finishSnapshot()
+  assert.equal(await switchingOn, 'saved')
+  assert.equal(await approvalDeps.sismember('moderation:approval:boards:8453', board), 1)
+  assert.equal(await saveApprovalMode(board, false, owner.address, at + 1), 'saved')
+  assert.equal(await approvalDeps.sismember('moderation:approval:boards:8453', board), 0)
+})
+
 const post = (path: string, body: object) => new NextRequest(`http://localhost${path}`, { method: 'POST', body: JSON.stringify(body), headers: { 'Content-Type': 'application/json' } })
 
 test('only the board owner can switch pre-approval on', async t => {
@@ -263,7 +288,7 @@ test('listing responses show the approved top message and never an unapproved or
     { address: flaggedBoard, topMarkeeAddress: flaggedBoard, topMessage: 'Fine', topMessageOwner: 'Ann' },
     { address: flaggedBoard, topMarkeeAddress: null, topMessage: null, topMessageOwner: null },
   ]
-  const payload = { leaderboards: rows, boostedLeaderboards: [{ address: board, leaderboard: rows[0] }], featuredMessage: { message: 'Never approved' } }
+  const payload = { leaderboards: rows, boostedLeaderboards: [{ address: board, leaderboard: rows[0] }], featuredMessage: { message: 'Never approved', markee: other } }
   t.mock.method(listingModerationDeps, 'hiddenKeys', async () => new Set([flagKey(flaggedMarkee)]))
   t.mock.method(listingModerationDeps, 'approvalBoards', async () => new Set([board]))
   t.mock.method(listingModerationDeps, 'approvedRecords', async (ids: string[]) => ids.map(id => id === markee ? { board, message: 'Approved text', name: 'Ann', hash: approvalHash('Approved text', 'Ann'), at: 1 } : null))
@@ -278,6 +303,9 @@ test('listing responses show the approved top message and never an unapproved or
   assert.deepEqual(result.leaderboards.slice(3), rows.slice(3))
   assert.equal((result.boostedLeaderboards[0].leaderboard as { topMessage: string }).topMessage, 'Approved text')
   assert.equal(result.featuredMessage, null)
+  const sameText = { message: 'Never approved', markee: flaggedBoard }
+  assert.deepEqual((await hideFlaggedTops({ ...payload, featuredMessage: sameText })).featuredMessage, sameText, 'a featured message on another board is kept when only its text matches a hidden one')
+  assert.equal((await hideFlaggedTops({ ...payload, featuredMessage: { message: 'Never approved' } })).featuredMessage, null, 'without its Markee the featured message is matched by text')
   assert.equal(rows[0].topMessage, 'Unapproved edit', 'the cached payload is not mutated')
 
   leader = { markee, message: 'Last leading text', name: 'Ann' }

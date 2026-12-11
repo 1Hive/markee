@@ -114,6 +114,8 @@ Contract addresses and ABIs are in `lib/contracts/addresses.ts` and `lib/contrac
 | `moderation:approval:top:8453:{board}` | The last approved message that led the board, `{ markee, message, name, heldBy? }`. `heldBy` is the first-ranked Markee that has nothing approved and shows this message in its place | none |
 | `moderation:approval:unapproved:8453:{board}` | Set of `8453:{markee}` whose published text is unapproved, merged into `flagged` in `GET /api/moderation` while the board requires approval | none |
 | `moderation:approval:by:8453:{wallet}` | Sorted set of `{board}:{hash}` for the requests a wallet submitted | none |
+| `moderation:approval:lock:8453:mode:{board}` | Held while a board's approval mode is being saved, so a second toggle cannot interleave with the snapshot. The route answers 409 while it is held | 65 s |
+| `moderation:approval:lock:8453:request:{board}:{wallet}` | Held while a wallet's request on a board is being stored, so concurrent submissions cannot pass the open-request cap together. The route answers 409 while it is held | 30 s |
 | `cache:superfluid:leaderboards` | Cached Superfluid leaderboard API response | 60 s |
 | `cache:github:leaderboards` | Cached GitHub leaderboard API response | 60 s |
 | `cache:revnet:inflow` | All-time ETH into the Markee Revnet (v5 + v6, all chains) from Bendystraw, for the revenue metric (`lib/revenue/revnet.ts`). Holds the last good value for 60 s after a failed read | 10 min |

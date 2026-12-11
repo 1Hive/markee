@@ -68,8 +68,13 @@ export async function hideFlaggedTops<T extends Record<string, unknown>>(payload
     }
     return record.message === row.topMessage ? row : { ...row, topMessage: record.message, topMessageOwner: authorName(record.name) || null }
   }
-  const changedTexts = new Set(rows.filter(row => mask(row) !== row).map(row => row.topMessage))
-  const featured = payload.featuredMessage as { message?: unknown } | null | undefined
+  const changed = rows.filter(row => mask(row) !== row)
+  const featured = payload.featuredMessage as { message?: unknown; markee?: unknown } | null | undefined
+  // A featured message that does not name its Markee is matched by text.
+  const featuredMarkee = typeof featured?.markee === 'string' ? featured.markee.toLowerCase() : null
+  const featuredChanged = !!featured && changed.some(row => featuredMarkee
+    ? (row.topMarkeeAddress as string).toLowerCase() === featuredMarkee
+    : row.topMessage === featured.message)
   return {
     ...payload,
     ...(Array.isArray(payload.leaderboards) ? { leaderboards: payload.leaderboards.map(row => isRow(row) ? mask(row) : row) } : {}),
@@ -79,6 +84,6 @@ export async function hideFlaggedTops<T extends Record<string, unknown>>(payload
         return isRow(inner) ? { ...(entry as object), leaderboard: mask(inner) } : entry
       }),
     } : {}),
-    ...(featured && changedTexts.has(featured.message) ? { featuredMessage: null } : {}),
+    ...(featuredChanged ? { featuredMessage: null } : {}),
   }
 }

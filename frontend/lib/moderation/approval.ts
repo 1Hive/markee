@@ -18,6 +18,7 @@ export const approvalApprovedKey = (board: string) => `${PREFIX}:approved:${APPR
 export const approvalDisplayKey = (markee: string) => `${PREFIX}:display:${APPROVAL_CHAIN_ID}:${markee.toLowerCase()}`
 export const approvalUnapprovedKey = (board: string) => `${PREFIX}:unapproved:${APPROVAL_CHAIN_ID}:${board.toLowerCase()}`
 export const approvalTopKey = (board: string) => `${PREFIX}:top:${APPROVAL_CHAIN_ID}:${board.toLowerCase()}`
+export const approvalLockKey = (scope: string) => `${PREFIX}:lock:${APPROVAL_CHAIN_ID}:${scope.toLowerCase()}`
 
 export interface ApprovalMode { required: boolean; updatedAt: number; updatedBy: string }
 // The text a Markee shows on a board that requires approval: the last text approved for it.
@@ -83,6 +84,7 @@ export const approvalDeps = {
   zrange: (key: string) => kv.zrange<string[]>(key, 0, -1),
   zscore: (key: string, member: string) => kv.zscore(key, member),
   del: (key: string) => kv.del(key),
+  lock: async (key: string, ttlSeconds: number) => (await kv.set(key, 1, { nx: true, ex: ttlSeconds })) === 'OK',
   setMany: async (entries: [string, unknown][]) => {
     for (let start = 0; start < entries.length; start += 500) {
       const pipeline = kv.pipeline()
@@ -93,6 +95,17 @@ export const approvalDeps = {
   readBoardMessages,
 }
 
+// The lock outlives the longest holder, so releasing it never drops another holder's lock.
+async function exclusive<T>(scope: string, ttlSeconds: number, run: () => Promise<T>): Promise<T | 'busy'> {
+  const key = approvalLockKey(scope)
+  if (!await approvalDeps.lock(key, ttlSeconds)) return 'busy'
+  try {
+    return await run()
+  } finally {
+    await approvalDeps.del(key).catch(() => {})
+  }
+}
+
 export async function approvalBoards(): Promise<Set<string>> {
   return new Set(((await approvalDeps.smembers(APPROVAL_BOARDS_KEY)) ?? []).map(board => board.toLowerCase()))
 }
@@ -101,24 +114,29 @@ export async function requiresApproval(board: string): Promise<boolean> {
   return !!await approvalDeps.sismember(APPROVAL_BOARDS_KEY, board.toLowerCase())
 }
 
-export async function saveApprovalMode(board: string, required: boolean, updatedBy: string, timestamp: number): Promise<'saved' | 'stale'> {
-  const previous = await approvalDeps.get<ApprovalMode>(approvalModeKey(board))
-  if (previous && previous.updatedAt >= timestamp) return 'stale'
-  if (required) {
-    const now = approvalDeps.now()
-    const { top, messages } = await approvalDeps.readBoardMessages(board)
-    const live = messages.filter(entry => !isBlankMessage(entry))
-    const leader = live.find(entry => entry.markee === top)
-    if (leader) await approvalDeps.set(approvalTopKey(board), { markee: leader.markee, message: leader.message, name: leader.name } satisfies ApprovedTop)
-    await approvalDeps.setMany(live.map(entry => [approvalDisplayKey(entry.markee), {
-      board: board.toLowerCase(), message: entry.message, name: entry.name, hash: approvalHash(entry.message, entry.name), at: now,
-    } satisfies ApprovedDisplay]))
-    await approvalDeps.del(approvalUnapprovedKey(board))
-  }
-  await approvalDeps.set(approvalModeKey(board), { required, updatedAt: timestamp, updatedBy: updatedBy.toLowerCase() } satisfies ApprovalMode)
-  if (required) await approvalDeps.sadd(APPROVAL_BOARDS_KEY, board.toLowerCase())
-  else await approvalDeps.srem(APPROVAL_BOARDS_KEY, board.toLowerCase())
-  return 'saved'
+const MODE_LOCK_SECONDS = 65
+
+export function saveApprovalMode(rawBoard: string, required: boolean, updatedBy: string, timestamp: number): Promise<'saved' | 'stale' | 'busy'> {
+  const board = rawBoard.toLowerCase()
+  return exclusive(`mode:${board}`, MODE_LOCK_SECONDS, async () => {
+    const previous = await approvalDeps.get<ApprovalMode>(approvalModeKey(board))
+    if (previous && previous.updatedAt >= timestamp) return 'stale'
+    if (required) {
+      const now = approvalDeps.now()
+      const { top, messages } = await approvalDeps.readBoardMessages(board)
+      const live = messages.filter(entry => !isBlankMessage(entry))
+      const leader = live.find(entry => entry.markee === top)
+      if (leader) await approvalDeps.set(approvalTopKey(board), { markee: leader.markee, message: leader.message, name: leader.name } satisfies ApprovedTop)
+      await approvalDeps.setMany(live.map(entry => [approvalDisplayKey(entry.markee), {
+        board, message: entry.message, name: entry.name, hash: approvalHash(entry.message, entry.name), at: now,
+      } satisfies ApprovedDisplay]))
+      await approvalDeps.del(approvalUnapprovedKey(board))
+    }
+    await approvalDeps.set(approvalModeKey(board), { required, updatedAt: timestamp, updatedBy: updatedBy.toLowerCase() } satisfies ApprovalMode)
+    if (required) await approvalDeps.sadd(APPROVAL_BOARDS_KEY, board)
+    else await approvalDeps.srem(APPROVAL_BOARDS_KEY, board)
+    return 'saved'
+  })
 }
 
 export interface RequestRef { board: string; requester: string; hash: string }
@@ -166,27 +184,33 @@ export async function pendingRequests(boards: string[]): Promise<ApprovalRequest
 export type SubmitResult =
   | { status: 'created' | 'existing'; request: ApprovalRequest }
   | { status: 'too-many' }
+  | { status: 'busy' }
+
+const SUBMIT_LOCK_SECONDS = 30
 
 export async function submitRequest(input: { board: string; message: string; name: string; requester: string; markee?: string }): Promise<SubmitResult> {
   const board = input.board.toLowerCase()
   const requester = input.requester.toLowerCase()
   const hash = approvalHash(input.message, input.name)
-  const [existing] = await readRequests([{ board, requester, hash }])
-  if (existing) return { status: 'existing', request: existing }
-  const open = (await requestsBy(requester, board)).filter(request => request.state === 'requested')
-  if (open.length >= MAX_OPEN_REQUESTS) return { status: 'too-many' }
-  const now = approvalDeps.now()
-  const request: ApprovalRequest = {
-    board, hash, message: input.message, name: input.name, requester,
-    ...(input.markee ? { markee: input.markee.toLowerCase() } : {}),
-    state: 'requested', requestedAt: now, reviewedBy: null, reviewedAt: null, expiresAt: now + REQUEST_TTL_SECONDS,
-  }
-  await approvalDeps.set(approvalRequestKey(board, requester, hash), request, REQUEST_TTL_SECONDS)
-  await Promise.all([
-    approvalDeps.zadd(approvalPendingKey(board), now, joined(requester, hash)),
-    approvalDeps.zadd(approvalRequesterKey(requester), now, joined(board, hash)),
-  ])
-  return { status: 'created', request }
+  const result = await exclusive<SubmitResult>(`request:${board}:${requester}`, SUBMIT_LOCK_SECONDS, async () => {
+    const [existing] = await readRequests([{ board, requester, hash }])
+    if (existing) return { status: 'existing', request: existing }
+    const open = (await requestsBy(requester, board)).filter(request => request.state === 'requested')
+    if (open.length >= MAX_OPEN_REQUESTS) return { status: 'too-many' }
+    const now = approvalDeps.now()
+    const request: ApprovalRequest = {
+      board, hash, message: input.message, name: input.name, requester,
+      ...(input.markee ? { markee: input.markee.toLowerCase() } : {}),
+      state: 'requested', requestedAt: now, reviewedBy: null, reviewedAt: null, expiresAt: now + REQUEST_TTL_SECONDS,
+    }
+    await approvalDeps.set(approvalRequestKey(board, requester, hash), request, REQUEST_TTL_SECONDS)
+    await Promise.all([
+      approvalDeps.zadd(approvalPendingKey(board), now, joined(requester, hash)),
+      approvalDeps.zadd(approvalRequesterKey(requester), now, joined(board, hash)),
+    ])
+    return { status: 'created', request }
+  })
+  return result === 'busy' ? { status: 'busy' } : result
 }
 
 export async function reviewRequest(ref: RequestRef, action: ApprovalReviewAction, reviewer: string): Promise<ApprovalRequest | null> {
