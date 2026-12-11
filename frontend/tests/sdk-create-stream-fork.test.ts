@@ -48,7 +48,10 @@ test('Base fork: new SDK batches creation, plain EOAs use two transactions, publ
     const hash = await rpc('eth_sendTransaction', [{ from: admin, to: beacon, data: encodeFunctionData({ abi: beaconABI, functionName, ...(functionName === 'scheduleUpgrade' ? { args: [implementation] } : {}) } as never), gas: '0x1e8480' }]);
     assert.equal((await publicClient.waitForTransactionReceipt({ hash })).status, 'success');
   };
-  await sendAdmin('scheduleUpgrade'); await rpc('evm_increaseTime', [172801]); await rpc('evm_mine'); await sendAdmin('executeUpgrade');
+  // The pinned block ages, and batch verification refuses a block older than the preparation it settles,
+  // so the fork's clock is first caught up with the wall clock.
+  const behind = Math.max(0, Math.floor(Date.now() / 1000) - Number((await publicClient.getBlock()).timestamp));
+  await sendAdmin('scheduleUpgrade'); await rpc('evm_increaseTime', [172801 + behind]); await rpc('evm_mine'); await sendAdmin('executeUpgrade');
   assert.equal((await boardContext(8453, board)).version, 'streaming-1.2.0');
   const apiFetch: typeof fetch = async (input, init) => {
     const request = new NextRequest(new Request(String(input), init));
