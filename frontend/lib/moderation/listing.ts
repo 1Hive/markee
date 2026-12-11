@@ -68,20 +68,22 @@ export async function hideFlaggedTops<T extends Record<string, unknown>>(payload
     }
     return record.message === row.topMessage ? row : { ...row, topMessage: record.message, topMessageOwner: authorName(record.name) || null }
   }
-  const changed = rows.filter(row => mask(row) !== row)
+  const masked = new Map<unknown, Row>(rows.map(row => [row, mask(row)]))
+  const shown = (row: Row) => masked.get(row) ?? row
+  const changed = rows.filter(row => shown(row) !== row)
   const featured = payload.featuredMessage as { message?: unknown; markee?: unknown } | null | undefined
-  // A featured message that does not name its Markee is matched by text.
+  // A featured message that does not name its Markee is matched by text, which errs towards hiding it.
   const featuredMarkee = typeof featured?.markee === 'string' ? featured.markee.toLowerCase() : null
   const featuredChanged = !!featured && changed.some(row => featuredMarkee
     ? (row.topMarkeeAddress as string).toLowerCase() === featuredMarkee
     : row.topMessage === featured.message)
   return {
     ...payload,
-    ...(Array.isArray(payload.leaderboards) ? { leaderboards: payload.leaderboards.map(row => isRow(row) ? mask(row) : row) } : {}),
+    ...(Array.isArray(payload.leaderboards) ? { leaderboards: payload.leaderboards.map(row => isRow(row) ? shown(row) : row) } : {}),
     ...(Array.isArray(payload.boostedLeaderboards) ? {
       boostedLeaderboards: payload.boostedLeaderboards.map(entry => {
         const inner = nested(entry)
-        return isRow(inner) ? { ...(entry as object), leaderboard: mask(inner) } : entry
+        return isRow(inner) ? { ...(entry as object), leaderboard: shown(inner) } : entry
       }),
     } : {}),
     ...(featuredChanged ? { featuredMessage: null } : {}),
