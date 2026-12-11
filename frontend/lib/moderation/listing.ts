@@ -72,10 +72,10 @@ export async function hideFlaggedTops<T extends Record<string, unknown>>(payload
   const shown = (row: Row) => masked.get(row) ?? row
   const changed = rows.filter(row => shown(row) !== row)
   const featured = payload.featuredMessage as { message?: unknown; markee?: unknown } | null | undefined
-  // A featured message that does not name its Markee is matched by text, which errs towards hiding it.
   const featuredMarkee = typeof featured?.markee === 'string' ? featured.markee.toLowerCase() : null
   const featuredChanged = !!featured && changed.some(row => featuredMarkee
     ? (row.topMarkeeAddress as string).toLowerCase() === featuredMarkee
+    // A stored payload may not name the featured Markee. Matching its text instead can only hide more.
     : row.topMessage === featured.message)
   return {
     ...payload,
