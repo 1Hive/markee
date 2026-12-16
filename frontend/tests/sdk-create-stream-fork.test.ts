@@ -50,6 +50,10 @@ test('Base fork: new SDK batches creation, plain EOAs use two transactions, publ
   };
   await sendAdmin('scheduleUpgrade'); await rpc('evm_increaseTime', [172801]); await rpc('evm_mine'); await sendAdmin('executeUpgrade');
   assert.equal((await boardContext(8453, board)).version, 'streaming-1.2.0');
+  // The pinned fork block falls further behind wall-clock time every day. Batch verification rejects a
+  // receipt whose block predates the review's issuedAt (Date.now()), so bring the chain up to now.
+  const now = Math.floor(Date.now() / 1000);
+  if ((await publicClient.getBlock()).timestamp < BigInt(now)) { await rpc('evm_setNextBlockTimestamp', [now]); await rpc('evm_mine'); }
   const apiFetch: typeof fetch = async (input, init) => {
     const request = new NextRequest(new Request(String(input), init));
     const path = new URL(String(input)).pathname.split('/api/sdk/v1/')[1].split('/');
