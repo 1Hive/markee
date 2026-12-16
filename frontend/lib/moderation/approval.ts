@@ -2,7 +2,7 @@ import 'server-only'
 import { randomUUID } from 'node:crypto'
 import { kv } from '@vercel/kv'
 import {
-  APPROVAL_CHAIN_ID, MAX_OPEN_REQUESTS, REQUEST_TTL_SECONDS, REVIEWED_TTL_SECONDS, approvalHash,
+  APPROVAL_CHAIN_ID, APPROVED_TTL_SECONDS, MAX_OPEN_REQUESTS, REJECTED_TTL_SECONDS, REQUEST_TTL_SECONDS, approvalHash,
   type ApprovalRequest, type ApprovalReviewAction,
 } from './approval-message'
 import { isBlankMessage, type ModerationItem } from './queue'
@@ -228,12 +228,13 @@ export async function reviewRequest(ref: RequestRef, action: ApprovalReviewActio
   const [existing] = await readRequests([ref])
   if (!existing) return null
   const now = approvalDeps.now()
+  const ttl = action === 'approve' ? APPROVED_TTL_SECONDS : REJECTED_TTL_SECONDS
   const reviewed: ApprovalRequest = {
     ...existing,
     state: action === 'approve' ? 'approved' : 'rejected',
-    reviewedBy: reviewer.toLowerCase(), reviewedAt: now, expiresAt: now + REVIEWED_TTL_SECONDS,
+    reviewedBy: reviewer.toLowerCase(), reviewedAt: now, expiresAt: now + ttl,
   }
-  await approvalDeps.set(approvalRequestKey(board, requester, hash), reviewed, REVIEWED_TTL_SECONDS)
+  await approvalDeps.set(approvalRequestKey(board, requester, hash), reviewed, ttl)
   await approvalDeps.zrem(approvalPendingKey(board), [joined(requester, hash)])
   if (action === 'approve') {
     await approvalDeps.zremrangebyscore(approvalApprovedKey(board), 0, now)

@@ -25,7 +25,9 @@ export type ListedApprovalRequest = Omit<ApprovalRequest, 'message' | 'name'> & 
 
 export const APPROVAL_CHAIN_ID = 8453
 export const REQUEST_TTL_SECONDS = 30 * 86_400
-export const REVIEWED_TTL_SECONDS = 7 * 86_400
+export const APPROVED_TTL_DAYS = 30
+export const APPROVED_TTL_SECONDS = APPROVED_TTL_DAYS * 86_400
+export const REJECTED_TTL_SECONDS = 7 * 86_400
 export const MAX_OPEN_REQUESTS = 3
 export const MAX_REQUEST_BYTES = 4096
 

@@ -5,7 +5,7 @@ import { escHtml, sendEmail, FROM } from '@/lib/moderation/email'
 import { getModerationClient, notifyStateKey, type ModeratorNotifyState } from '@/lib/moderation/server'
 import { notifyEventsOf } from '@/lib/moderation/queue'
 import type { ActivityEvent } from '@/lib/activity/events'
-import type { ApprovalRequest } from '@/lib/moderation/approval-message'
+import { APPROVED_TTL_DAYS, type ApprovalRequest } from '@/lib/moderation/approval-message'
 import { StreamingLeaderboardABI } from '@/lib/contracts/abis'
 import { STREAMING_BASE, CFA_FORWARDER_ABI, runwaySeconds } from '@/lib/superfluid/streaming'
 
@@ -116,7 +116,7 @@ export async function notifyApprovalDecision(request: ApprovalRequest): Promise<
   const quoted = `&ldquo;${escHtml(request.message)}&rdquo;`
   const approved = request.state === 'approved'
   const html = approved
-    ? `${quoted} was approved. <a href="https://markee.xyz/markee/${escHtml(request.board)}" style="color:#7C9CFF">Open the board</a> within 7 days to complete your purchase.`
+    ? `${quoted} was approved. <a href="https://markee.xyz/markee/${escHtml(request.board)}" style="color:#7C9CFF">Open the board</a> within ${APPROVED_TTL_DAYS} days to complete your purchase.`
     : `${quoted} was not approved by the board's moderators. You were not charged.`
   return deliver(r, approved ? 'Your message was approved' : 'Your message was not approved', { kind: 'status', html, at: request.reviewedAt ?? Math.floor(Date.now() / 1000) })
 }

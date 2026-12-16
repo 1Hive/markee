@@ -5,7 +5,7 @@ import { privateKeyToAccount } from 'viem/accounts'
 import { approvalApprovedKey, approvalDeps, approvalLockKey, approvePublished, approvedDisplay, approvedTopRecords, enforceApproval, pendingRequests, requestsBy, reviewRequest, saveApprovalMode, submitRequest, unapprovedKeys } from '../lib/moderation/approval'
 import { approvalRouteDeps as routeDeps } from '../lib/moderation/approval-deps'
 import {
-  MAX_OPEN_REQUESTS, REVIEWED_TTL_SECONDS, approvalHash, approvalModeMessage, approvalPublishedMessage, approvalRequestMessage, approvalReviewMessage,
+  APPROVED_TTL_SECONDS, MAX_OPEN_REQUESTS, REJECTED_TTL_SECONDS, approvalHash, approvalModeMessage, approvalPublishedMessage, approvalRequestMessage, approvalReviewMessage,
 } from '../lib/moderation/approval-message'
 import { observeMessage, type ModerationItem } from '../lib/moderation/queue'
 import { flagKey } from '../lib/moderation/server'
@@ -86,7 +86,7 @@ test('submissions racing from one wallet cannot pass the cap together', async t 
   assert.equal((await submitRequest({ board, message: 'After the race', name: 'Ann', requester: buyer.address })).status, 'created')
 })
 
-test('a review settles the request, clears it from the queue, and expires after a week', async t => {
+test('a review settles the request, clears it from the queue, and expires after 30 days', async t => {
   const clock = memoryStore(t)
   await submitRequest({ board, message: 'Hello', name: 'Ann', requester: buyer.address })
   const hash = approvalHash('Hello', 'Ann')
@@ -95,13 +95,26 @@ test('a review settles the request, clears it from the queue, and expires after 
   assert.equal(approved?.reviewedBy, owner.address.toLowerCase())
   assert.deepEqual(await pendingRequests([board]), [])
   assert.equal((await requestsBy(buyer.address))[0].state, 'approved')
-  clock.at += REVIEWED_TTL_SECONDS + 1
+  clock.at += APPROVED_TTL_SECONDS - 1
+  assert.equal((await requestsBy(buyer.address))[0].state, 'approved')
+  clock.at += 2
   assert.deepEqual(await requestsBy(buyer.address), [])
   assert.equal(await reviewRequest({ board, requester: buyer.address, hash }, 'reject', owner.address), null)
   await submitRequest({ board, message: 'Later', name: 'Ann', requester: buyer.address })
   await reviewRequest({ board, requester: buyer.address, hash: approvalHash('Later', 'Ann') }, 'approve', owner.address)
   assert.equal(await approvalDeps.zscore(approvalApprovedKey(board), hash), null, 'a later approval drops expired hashes')
   assert.ok(await approvalDeps.zscore(approvalApprovedKey(board), approvalHash('Later', 'Ann')))
+})
+
+test('a rejected text can be sent again after a week', async t => {
+  const clock = memoryStore(t)
+  const request = { board, message: 'Hello', name: 'Ann', requester: buyer.address }
+  await submitRequest(request)
+  await reviewRequest({ board, requester: buyer.address, hash: approvalHash('Hello', 'Ann') }, 'reject', owner.address)
+  clock.at += REJECTED_TTL_SECONDS - 1
+  assert.equal((await submitRequest(request)).status, 'existing')
+  clock.at += 2
+  assert.equal((await submitRequest(request)).status, 'created')
 })
 
 const other = '0x5555555555555555555555555555555555555555'
