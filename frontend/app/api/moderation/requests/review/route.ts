@@ -31,6 +31,7 @@ export async function POST(req: NextRequest) {
     if (!owners.includes(wallet) && !added.moderators.some(entry => entry.wallet === wallet)) return json({ error: 'Unauthorized' }, 403)
 
     const request = await deps.reviewRequest({ board, requester, hash }, action, wallet)
+    if (request === 'busy') return json({ error: 'Another review of this request is in progress. Try again shortly.' }, 409)
     if (!request) return json({ error: 'This request no longer exists' }, 404)
     try {
       await deps.notifyApprovalDecision(request)

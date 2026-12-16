@@ -223,24 +223,28 @@ export async function submitRequest(input: { board: string; message: string; nam
   return result === 'busy' ? { status: 'busy' } : result
 }
 
-export async function reviewRequest(ref: RequestRef, action: ApprovalReviewAction, reviewer: string): Promise<ApprovalRequest | null> {
+const REVIEW_LOCK_SECONDS = 30
+
+export function reviewRequest(ref: RequestRef, action: ApprovalReviewAction, reviewer: string): Promise<ApprovalRequest | null | 'busy'> {
   const { board, requester, hash } = ref
-  const [existing] = await readRequests([ref])
-  if (!existing) return null
-  const now = approvalDeps.now()
-  const ttl = action === 'approve' ? APPROVED_TTL_SECONDS : REJECTED_TTL_SECONDS
-  const reviewed: ApprovalRequest = {
-    ...existing,
-    state: action === 'approve' ? 'approved' : 'rejected',
-    reviewedBy: reviewer.toLowerCase(), reviewedAt: now, expiresAt: now + ttl,
-  }
-  await approvalDeps.set(approvalRequestKey(board, requester, hash), reviewed, ttl)
-  await approvalDeps.zrem(approvalPendingKey(board), [joined(requester, hash)])
-  if (action === 'approve') {
-    await approvalDeps.zremrangebyscore(approvalApprovedKey(board), 0, now)
-    await approvalDeps.zadd(approvalApprovedKey(board), reviewed.expiresAt, hash)
-  } else await approvalDeps.zrem(approvalApprovedKey(board), [hash])
-  return reviewed
+  return exclusive(`review:${board}:${requester}:${hash}`, REVIEW_LOCK_SECONDS, async () => {
+    const [existing] = await readRequests([ref])
+    if (!existing) return null
+    const now = approvalDeps.now()
+    const ttl = action === 'approve' ? APPROVED_TTL_SECONDS : REJECTED_TTL_SECONDS
+    const reviewed: ApprovalRequest = {
+      ...existing,
+      state: action === 'approve' ? 'approved' : 'rejected',
+      reviewedBy: reviewer.toLowerCase(), reviewedAt: now, expiresAt: now + ttl,
+    }
+    await approvalDeps.set(approvalRequestKey(board, requester, hash), reviewed, ttl)
+    await approvalDeps.zrem(approvalPendingKey(board), [joined(requester, hash)])
+    if (action === 'approve') {
+      await approvalDeps.zremrangebyscore(approvalApprovedKey(board), 0, now)
+      await approvalDeps.zadd(approvalApprovedKey(board), reviewed.expiresAt, hash)
+    } else await approvalDeps.zrem(approvalApprovedKey(board), [hash])
+    return reviewed
+  })
 }
 
 // `isTop` says whether the contract ranks this Markee first on its board, when the caller knows.

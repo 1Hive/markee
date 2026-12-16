@@ -91,8 +91,9 @@ test('a review settles the request, clears it from the queue, and expires after 
   await submitRequest({ board, message: 'Hello', name: 'Ann', requester: buyer.address })
   const hash = approvalHash('Hello', 'Ann')
   const approved = await reviewRequest({ board, requester: buyer.address, hash }, 'approve', owner.address)
-  assert.equal(approved?.state, 'approved')
-  assert.equal(approved?.reviewedBy, owner.address.toLowerCase())
+  assert.ok(approved && approved !== 'busy')
+  assert.equal(approved.state, 'approved')
+  assert.equal(approved.reviewedBy, owner.address.toLowerCase())
   assert.deepEqual(await pendingRequests([board]), [])
   assert.equal((await requestsBy(buyer.address))[0].state, 'approved')
   clock.at += APPROVED_TTL_SECONDS - 1
@@ -104,6 +105,16 @@ test('a review settles the request, clears it from the queue, and expires after 
   await reviewRequest({ board, requester: buyer.address, hash: approvalHash('Later', 'Ann') }, 'approve', owner.address)
   assert.equal(await approvalDeps.zscore(approvalApprovedKey(board), hash), null, 'a later approval drops expired hashes')
   assert.ok(await approvalDeps.zscore(approvalApprovedKey(board), approvalHash('Later', 'Ann')))
+})
+
+test('two moderators deciding at once cannot leave a rejected text approved', async t => {
+  memoryStore(t)
+  await submitRequest({ board, message: 'Hello', name: 'Ann', requester: buyer.address })
+  const ref = { board, requester: buyer.address, hash: approvalHash('Hello', 'Ann') }
+  const [first, second] = await Promise.all([reviewRequest(ref, 'reject', owner.address), reviewRequest(ref, 'approve', stranger.address)])
+  assert.ok(first && first !== 'busy' && first.state === 'rejected')
+  assert.equal(second, 'busy')
+  assert.equal(await approvalDeps.zscore(approvalApprovedKey(board), ref.hash), null)
 })
 
 test('a rejected text can be sent again after a week', async t => {
