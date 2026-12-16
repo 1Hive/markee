@@ -93,13 +93,20 @@ export function useCreateStreamFlow(board: Address, isOpen: boolean) {
   // minting a second orphan one. Cleared with the rest of the state when the modal closes.
   const createdRef = useRef<CreatedMarkee | null>(null)
 
+  // Bumped by each purchase attempt and by closing the modal. A wallet request that settles after
+  // the modal was closed and reopened (e.g. a pending Rabby Safe proposal) then cannot write its
+  // result, or clear the Rabby note, on the attempt that replaced it.
+  const attemptRef = useRef(0)
+
   useEffect(() => {
     if (isSuccess && address) clearCreated(board, address)
   }, [isSuccess, address, board])
 
   useEffect(() => {
     if (!isOpen) {
-      setPhase('idle'); setMode(null); setCombined(false); setPermissionStep(false); setProposingToSafe(false); setError(null); setNotice(null); setTxHash(undefined); createdRef.current = null; reset()
+      attemptRef.current++
+      setPhase('idle'); setMode(null); setCombined(false); setPermissionStep(false); setProposingToSafe(false); setMultiSendPreview(false)
+      setError(null); setNotice(null); setTxHash(undefined); createdRef.current = null; reset()
     }
   }, [isOpen, reset])
 
@@ -127,11 +134,16 @@ export function useCreateStreamFlow(board: Address, isOpen: boolean) {
     opts: { maxLen: number; maxNameLen: number; belowMin: boolean; minMonthlyEth: string },
     name = '',
   ) {
+    const attempt = ++attemptRef.current
+    // False once the modal closes or a newer attempt starts: a late result must not land on it.
+    const isCurrent = () => mountedRef.current && attemptRef.current === attempt
     setError(null)
     setNotice(null)
     setMode(null)
     setCombined(false)
     setPermissionStep(false)
+    setProposingToSafe(false)
+    setMultiSendPreview(false)
     if (!address || !publicClient) return
     if (!message.trim()) { setError('Enter a message.'); return }
     const textError = textLimitError('Message', message, opts.maxLen) ?? textLimitError('Name', name, opts.maxNameLen)
@@ -206,7 +218,7 @@ export function useCreateStreamFlow(board: Address, isOpen: boolean) {
           ])
           const depositTopUp = calc.buffer > heldDeposit ? calc.buffer - heldDeposit : 0n
           const permission = createStreamPermissionCall(ETHX, board, calc.ratePerSec, operator[0], operator[1], CANONICAL_CHAIN.id)
-          if (!mountedRef.current) return
+          if (!isCurrent()) return
           const streamCall: ContractCall = {
             address: board, abi: StreamingLeaderboardABI, functionName: 'createMarkeeAndStream',
             args: [message, name, calc.ratePerSec], value: calc.value, chainId: CANONICAL_CHAIN.id,
@@ -216,18 +228,18 @@ export function useCreateStreamFlow(board: Address, isOpen: boolean) {
             { onMode: m => { setMode(m); setCombined(true); setPhase('streaming') } },
           )
           if (batch.kind === 'proposed') {
-            if (!mountedRef.current) return
+            if (!isCurrent()) return
             setPhase('idle')
             setNotice(BATCH_PROPOSED_NOTICE)
             return
           }
           if (batch.kind === 'submitted') {
             recordSubmitted(batch.hash, stepCtx)
-            if (!mountedRef.current) return
+            if (!isCurrent()) return
             setTxHash(batch.hash)
             return
           }
-          if (!mountedRef.current) return
+          if (!isCurrent()) return
           setMode(null)
           setCombined(false)
 
@@ -240,8 +252,12 @@ export function useCreateStreamFlow(board: Address, isOpen: boolean) {
               ...(needsApproval(allowance, depositTopUp) ? [approveCall(ETHX, board, depositTopUp, CANONICAL_CHAIN.id)] : []),
               streamCall,
             ]
-            if (!mountedRef.current) return
-            setMode('batch'); setCombined(true); setPhase('streaming'); setProposingToSafe(true); setMultiSendPreview(calls.length > 1)
+            if (!isCurrent()) return
+            setMode('batch')
+            setCombined(true)
+            setPhase('streaming')
+            setProposingToSafe(true)
+            setMultiSendPreview(calls.length > 1)
             // Written before the prompt; only a definite refusal proves nothing was proposed.
             writeSafeProposal(browserSafeProposalStore, CANONICAL_CHAIN.id, address, board, { at: Date.now(), warned: false })
             let returned: unknown
@@ -254,7 +270,7 @@ export function useCreateStreamFlow(board: Address, isOpen: boolean) {
                 && await isOnChainTransaction(publicClient, returned as Hex)) {
                 clearSafeProposal(browserSafeProposalStore, CANONICAL_CHAIN.id, address, board)
                 recordSubmitted(returned as Hex, stepCtx)
-                if (!mountedRef.current) return
+                if (!isCurrent()) return
                 setTxHash(returned as Hex)
                 return
               }
@@ -262,9 +278,12 @@ export function useCreateStreamFlow(board: Address, isOpen: boolean) {
               if (isDefinitelyNotSubmitted(e)) clearSafeProposal(browserSafeProposalStore, CANONICAL_CHAIN.id, address, board)
               throw e
             } finally {
-              setProposingToSafe(false); setMultiSendPreview(false)
+              if (attemptRef.current === attempt) {
+                setProposingToSafe(false)
+                setMultiSendPreview(false)
+              }
             }
-            if (!mountedRef.current) return
+            if (!isCurrent()) return
             setPhase('idle')
             setNotice(SAFE_PROPOSED_NOTICE)
             return
@@ -280,19 +299,19 @@ export function useCreateStreamFlow(board: Address, isOpen: boolean) {
           ])
           const approvals = buildCreateStreamAuthorizationOps({ token: ETHX, board, cfaAgreement, rate: calc.ratePerSec,
             permissions: operator[0], flowAllowance: operator[1], approvalAmount: needsApproval(allowance, depositTopUp) ? depositTopUp : 0n })
-          if (!mountedRef.current) return
+          if (!isCurrent()) return
           if (approvals.length) {
             setPermissionStep(true)
             setPhase('authorizing')
             const hash = await writeContractAsync({ address: HOST, abi: SUPERFLUID_HOST_ABI, functionName: 'batchCall', args: [approvals], chainId: CANONICAL_CHAIN.id })
             const receipt = await waitForStep(publicClient, hash, { ...stepCtx, label: 'Authorize stream and buffer' })
             if (receipt.status !== 'success') throw new Error('The stream authorization transaction reverted.')
-            if (!mountedRef.current) return
+            if (!isCurrent()) return
           }
           setPhase('streaming')
           const hash = await writeContractAsync({ address: board, abi: StreamingLeaderboardABI, functionName: 'createMarkeeAndStream', args: [message, name, calc.ratePerSec], value: calc.value, chainId: CANONICAL_CHAIN.id })
           recordSubmitted(hash, stepCtx)
-          if (mountedRef.current) setTxHash(hash)
+          if (isCurrent()) setTxHash(hash)
           return
         }
       }
@@ -303,7 +322,7 @@ export function useCreateStreamFlow(board: Address, isOpen: boolean) {
         const heldDeposit = await publicClient.readContract({ address: board, abi: StreamingLeaderboardABI, functionName: 'backerDeposit', args: [address] }) as bigint
         const topUp = calc.buffer > heldDeposit ? calc.buffer - heldDeposit : 0n
         const predicted = await previewMode(address, ETHX, board, topUp, CANONICAL_CHAIN.id).catch(() => null)
-        if (!mountedRef.current) return
+        if (!isCurrent()) return
         setMode(predicted)
       }
 
@@ -321,7 +340,7 @@ export function useCreateStreamFlow(board: Address, isOpen: boolean) {
         if (editReceipt.status !== 'success') throw new Error('Updating the message reverted.')
         createdRef.current = { ...createdRef.current, message }
         saveCreated(board, createdRef.current)
-        if (!mountedRef.current) return
+        if (!isCurrent()) return
       }
       if (!createdRef.current) {
         setPhase('creating')
@@ -353,7 +372,7 @@ export function useCreateStreamFlow(board: Address, isOpen: boolean) {
         )
         createdRef.current = { markee: created, pool: createdPool, owner, message }
         saveCreated(board, createdRef.current)
-        if (!mountedRef.current) return
+        if (!isCurrent()) return
       }
       const { markee: markeeAddress, pool } = createdRef.current
 
@@ -363,7 +382,7 @@ export function useCreateStreamFlow(board: Address, isOpen: boolean) {
         publicClient.readContract({ address: board, abi: StreamingLeaderboardABI, functionName: 'backerDeposit', args: [address] }),
       ])
       const depositTopUp = calc.buffer > (heldDeposit as bigint) ? calc.buffer - (heldDeposit as bigint) : 0n
-      if (!mountedRef.current) return
+      if (!isCurrent()) return
 
       // ── Tx 2 + 3: approve (if needed) and open the stream, as one batch when the wallet can ──
       setPhase('streaming')
@@ -396,12 +415,12 @@ export function useCreateStreamFlow(board: Address, isOpen: boolean) {
           onMode: setMode,
           onApproving: () => setPhase('approving'),
           onApproved: () => setPhase('streaming'),
-          isActive: () => mountedRef.current,
+          isActive: () => isCurrent(),
         },
       )
       if (result.kind === 'aborted') return
       if (result.kind === 'proposed') {
-        if (!mountedRef.current) return
+        if (!isCurrent()) return
         setPhase('idle')
         setNotice(BATCH_PROPOSED_NOTICE)
         return
@@ -410,11 +429,11 @@ export function useCreateStreamFlow(board: Address, isOpen: boolean) {
       recordSubmitted(streamHash, stepCtx)
       createdRef.current = { ...createdRef.current, streamHash }
       saveCreated(board, createdRef.current)
-      if (!mountedRef.current) return
+      if (!isCurrent()) return
       setTxHash(streamHash)
 
     } catch (e: unknown) {
-      if (!mountedRef.current) return
+      if (!isCurrent()) return
       setPhase('idle')
       logTransactionError(e, 'useCreateStreamFlow')
       setError(formatTransactionError(e))
