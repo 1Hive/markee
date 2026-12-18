@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { parseEthInput, sanitizeDecimalInput } from '../components/modals/StreamUI'
+import { parseEthInput, sanitizeDecimalInput } from '../lib/amountInput'
 
 test('a decimal comma is a decimal point, never dropped', () => {
   assert.equal(sanitizeDecimalInput('1,5'), '1.5')

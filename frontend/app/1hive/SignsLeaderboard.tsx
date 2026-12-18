@@ -1,8 +1,8 @@
 'use client'
 
-import { useEffect, useState } from 'react'
+import { Fragment, useEffect, useState } from 'react'
 import Link from 'next/link'
-import { Plus } from 'lucide-react'
+import { Eye, Plus } from 'lucide-react'
 import { ModeratedContent } from '@/components/moderation'
 import { StrategyBadge } from '@/components/StrategyBadge'
 import { LiveDot } from '@/components/ui/LiveDot'
@@ -10,7 +10,7 @@ import { fmtWeiUsd } from '@/components/account/primitives'
 import useFlowingAmount from '@/hooks/useFlowingAmount'
 import { CANONICAL_CHAIN_ID } from '@/lib/contracts/addresses'
 import { SECONDS_IN_MONTH } from '@/lib/strategy'
-import { MONO, PINK, GREEN, TEXT, TEXT2, MUTED } from '@/lib/design-tokens'
+import { MONO, PINK, GREEN, TEXT, TEXT2, MUTED, BORDER, LAVENDER, PURPLE } from '@/lib/design-tokens'
 import { CAMPAIGN_1HIVE_MIN_VIEWS, type Campaign1HiveSign } from '@/lib/campaigns/1hive'
 import { CAMPAIGN_CARD } from './styles'
 
@@ -25,14 +25,18 @@ function SignRow({ sign, rank, ethPrice }: { sign: Campaign1HiveSign; rank: numb
   // For Rent totals tick forward from the listing snapshot, the same as the marketplace.
   const total = useFlowingAmount(BigInt(sign.totalFundsRaw), sign.streamedAt, streaming ? BigInt(sign.streamedRateRaw) : 0n)
   const none = <span style={{ color: MUTED }}>-</span>
+  // Below the view minimum: listed but not earning a bonus yet. Dimmed like a For Rent message with no
+  // active bid; one tag above the group (UnqualifiedDivider) gives the reason.
+  const qualifies = sign.views >= CAMPAIGN_1HIVE_MIN_VIEWS
+  const dim = qualifies ? undefined : 0.5
 
   return (
     <tr className="border-b border-[#8A8FBF]/15 last:border-b-0">
-      <td className="px-6 py-5" style={{ color: MUTED }}>#{rank}</td>
-      <td className="px-4 py-5" style={{ color: TEXT }}>
+      <td className="px-6 py-5" style={{ color: MUTED, opacity: dim }}>#{rank}</td>
+      <td className="px-4 py-5" style={{ color: TEXT, opacity: dim }}>
         <Link href={`/markee/${sign.address}`} className="hover:text-[#F897FE]">{sign.site}</Link>
       </td>
-      <td className="max-w-[320px] px-4 py-5" style={{ color: TEXT }}>
+      <td className="max-w-[320px] px-4 py-5" style={{ color: TEXT, opacity: dim }}>
         <div className="flex items-center gap-3">
           {/* No current #1 (e.g. every stream has stopped): nothing to moderate, so skip the check. */}
           {sign.topMessage && sign.topMarkeeAddress ? (
@@ -46,26 +50,39 @@ function SignRow({ sign, rank, ethPrice }: { sign: Campaign1HiveSign; rank: numb
         </div>
       </td>
       <td className="px-4 py-5 text-right tabular-nums" style={{ color: TEXT }}>
-        {sign.views.toLocaleString('en-US')}
-        {/* Listed so the sign can see where it stands, but not funded until it reaches the minimum. */}
-        {sign.views < CAMPAIGN_1HIVE_MIN_VIEWS && (
-          <span
-            className="mt-1.5 block whitespace-nowrap text-[10px] uppercase tracking-[1px]"
-            style={{ color: MUTED }}
-            title={`Signs need at least ${CAMPAIGN_1HIVE_MIN_VIEWS} views to earn a bonus`}
-          >
-            Needs {CAMPAIGN_1HIVE_MIN_VIEWS}+ views
-          </span>
-        )}
+        <span style={{ opacity: dim }}>{sign.views.toLocaleString('en-US')}</span>
       </td>
-      <td className="px-4 py-5 text-right font-bold tabular-nums" style={{ color: PINK }}>
+      <td className="px-4 py-5 text-right font-bold tabular-nums" style={{ color: PINK, opacity: dim }}>
         {streaming
           ? rate > 0n
             ? <span className="inline-flex items-center justify-end gap-2"><LiveDot color={GREEN} size={7} />{fmtWeiUsd(rate * SECONDS_IN_MONTH, ethPrice)}/mo</span>
             : none
           : bid > 0n ? fmtWeiUsd(bid, ethPrice) : none}
       </td>
-      <td className="px-6 py-5 text-right tabular-nums" style={{ color: TEXT }}>{total > 0n ? fmtWeiUsd(total, ethPrice) : none}</td>
+      <td className="px-6 py-5 text-right tabular-nums" style={{ color: TEXT, opacity: dim }}>{total > 0n ? fmtWeiUsd(total, ethPrice) : none}</td>
+    </tr>
+  )
+}
+
+/** Heads the signs below the view minimum. The API ranks by views, so they always sit together at the bottom. */
+function UnqualifiedDivider() {
+  return (
+    <tr className="border-b border-[#8A8FBF]/15">
+      <td colSpan={COLS} className="px-6 py-5">
+        {/* Listed so signs can see where they stand, but not funded until they reach the minimum. */}
+        <div className="flex items-center gap-5">
+          <span className="h-px flex-1" style={{ background: BORDER }} />
+          <span
+            className="inline-flex items-center gap-2 whitespace-nowrap rounded-full px-4 py-1.5 text-[11px] uppercase tracking-[2px]"
+            style={{ color: LAVENDER, background: `${PURPLE}26`, border: `1px solid ${PURPLE}99`, fontFamily: MONO }}
+            title={`Signs need at least ${CAMPAIGN_1HIVE_MIN_VIEWS} views to earn a bonus`}
+          >
+            <Eye size={13} aria-hidden />
+            Eligible, needs {CAMPAIGN_1HIVE_MIN_VIEWS}+ views
+          </span>
+          <span className="h-px flex-1" style={{ background: BORDER }} />
+        </div>
+      </td>
     </tr>
   )
 }
@@ -117,6 +134,7 @@ export function SignsLeaderboard({ createHref }: { createHref: string }) {
   const retry = () => { setFailed(false); setRound(r => r + 1) }
 
   const empty = signs !== null && signs.length === 0
+  const firstUnqualified = signs?.findIndex(s => s.views < CAMPAIGN_1HIVE_MIN_VIEWS) ?? -1
 
   return (
     <div className={`${CAMPAIGN_CARD} overflow-hidden`}>
@@ -134,7 +152,12 @@ export function SignsLeaderboard({ createHref }: { createHref: string }) {
           </thead>
           <tbody>
             {signs === null && !failed && <SkeletonRows />}
-            {signs?.map((s, i) => <SignRow key={s.address} sign={s} rank={i + 1} ethPrice={ethPrice} />)}
+            {signs?.map((s, i) => (
+              <Fragment key={s.address}>
+                {i === firstUnqualified && <UnqualifiedDivider />}
+                <SignRow sign={s} rank={i + 1} ethPrice={ethPrice} />
+              </Fragment>
+            ))}
           </tbody>
         </table>
       </div>

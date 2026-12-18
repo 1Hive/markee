@@ -21,6 +21,7 @@ import { DEFAULT_MAX_MESSAGE_BYTES, DEFAULT_MAX_NAME_BYTES, textLimitError, trun
 import { formatUsd } from '@/lib/utils'
 import { useEthPrice } from '@/hooks/useEthPrice'
 import { useCreateStreamFlow } from '@/hooks/useCreateStreamFlow'
+import { RABBY_MULTISEND_PREVIEW_NOTE } from '@/lib/tx/safeMultiSend'
 import { useBoardTrust } from '@/lib/contracts/boardRegistry'
 import { usePendingTxsFor } from '@/hooks/usePendingTxs'
 import { PendingPaymentNotice, PENDING_PAYMENT_REASON } from '@/components/tx/PendingPaymentNotice'
@@ -104,7 +105,7 @@ export function StreamActivateModal({
   const [depositManagerOpen, setDepositManagerOpen] = useState(false)
   const [reviewOpen, setReviewOpen] = useState(false)
 
-  const { phase, mode, combined, permissionStep, error, setError, notice, isPending, isConfirming, isSuccess, activate } = useCreateStreamFlow(board, isOpen)
+  const { phase, mode, combined, permissionStep, error, setError, notice, isPending, multiSendPreview, isConfirming, isSuccess, activate } = useCreateStreamFlow(board, isOpen)
 
   const { data: balanceData, refetch: refetchBalance } = useBalance({ address: activeAddress as Address | undefined, chainId: CANONICAL_CHAIN.id })
   const { fundWallet } = useFundWallet({ onUserExited: () => refetchBalance() })
@@ -255,6 +256,8 @@ export function StreamActivateModal({
         ? 'Allow this board to create your stream at the requested rate.'
       : phase === 'approving'
         ? 'A quick approval so the stream can pull the deposit.'
+        : multiSendPreview
+          ? RABBY_MULTISEND_PREVIEW_NOTE
         : isPending && combined
           ? 'One transaction creates your message and starts the stream.'
         : isPending

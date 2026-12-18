@@ -46,6 +46,12 @@ beside your normal `npm run dev`.
   `/api/account/messages` and `/funded`) read as zero/missing for anything created in a test.
 - Bumping `E2E_FORK_BLOCK` can change which boards exist and who is winning; the boards in
   `buyer-hub.spec.ts` are chosen for the default block.
+- **The streaming beacon runs the live implementation.** The pinned block predates the v1.4 beacons,
+  which `global-setup.ts` replays from `board-beacons.json`, and then points the streaming beacon at the
+  implementation recorded in `streaming-upgrade.json`. New For Rent boards therefore behave like
+  production (`creator-rent.spec.ts` checks activation uses `createMarkeeAndStream`); the legacy v1.3
+  boards in `support.ts` keep their own code. After each streaming beacon upgrade, re-record it with
+  `node tests/e2e/fork/record-streaming-upgrade.mjs`.
 
 
 ## RPC usage and cache lifecycle

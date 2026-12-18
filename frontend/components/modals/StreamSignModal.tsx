@@ -39,6 +39,7 @@ import { TxProgress, InfoTip, sanitizeDecimalInput, parseEthInput, retryUntilLoa
 import { useStreamingMarkees, type StreamingMarkee } from '@/lib/contracts/useStreamingMarkees'
 import { ModeratedContent, ModeratedAuthor, FlagButton } from '@/components/moderation'
 import { useCreateStreamFlow, type CreateStreamCalc } from '@/hooks/useCreateStreamFlow'
+import { RABBY_MULTISEND_PREVIEW_NOTE } from '@/lib/tx/safeMultiSend'
 import { RefundConnectionNotice } from '@/components/modals/RefundConnectionNotice'
 import { useOpenStreamFlow } from '@/hooks/useOpenStreamFlow'
 import { useMoveStreamFlow } from '@/hooks/useMoveStreamFlow'
@@ -900,6 +901,7 @@ export function StreamSignModal({ isOpen, onClose, board, initialView, initialTa
   const activeFlow = view === 'list' ? createFlow : view === 'fund' ? (backsOther ? moveFlow : openFlow) : rateFlow
   const txDetail = activeIsSuccess ? 'The sign will refresh in a moment.'
     : !activeFlow.isPending ? 'Usually under 2 seconds on Base.'
+    : view === 'list' && createFlow.multiSendPreview ? RABBY_MULTISEND_PREVIEW_NOTE
     : view === 'list' && createFlow.phase === 'authorizing' ? 'Allow this board to create your stream at the requested rate.'
     : view === 'list' && createFlow.phase === 'approving' ? 'Approve the refundable stream deposit.'
     : view === 'list' && createFlow.combined ? 'One transaction creates your message and starts the stream.'

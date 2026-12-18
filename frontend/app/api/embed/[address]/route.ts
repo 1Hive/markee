@@ -91,7 +91,6 @@ export async function GET(
   let name            = ''
   let totalFundsAdded = '0'
   let owner: string | null = null
-  let flagged         = false
 
   const ZERO = '0x0000000000000000000000000000000000000000'
   if (topMarkeeAddress && topMarkeeAddress !== ZERO) {
@@ -103,8 +102,8 @@ export async function GET(
       // The author, for display: a name that looks like another wallet is withheld in favor of it.
       rpc.readContract({ address: mAddr, abi: MARKEE_ABI, functionName: 'owner'           }).catch(() => null),
     ])
-    message         = flagged ? '' : msg as string
-    name            = flagged ? '' : nm  as string
+    message         = msg as string
+    name            = nm  as string
     totalFundsAdded = (funds as bigint).toString()
     owner           = own ? (own as string).toLowerCase() : null
   }
@@ -117,7 +116,8 @@ export async function GET(
     topFundsRaw,
     message,
     name,
-    flagged,
+    // Cached unflagged; moderateEmbed applies the board's flags on every response.
+    flagged: false,
     totalFundsAdded,
     updatedAt: new Date().toISOString(),
   }

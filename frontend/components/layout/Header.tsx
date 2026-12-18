@@ -45,6 +45,8 @@ export function Header({ activePage = 'home', useRegularLinks = false }: HeaderP
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false)
 
   const LogoLink = useRegularLinks
+    // A full page load on purpose: useRegularLinks pages opt out of client-side navigation.
+    // eslint-disable-next-line @next/next/no-html-link-for-pages
     ? <a href="/" aria-label="Markee home" className="flex-shrink-0"><img src="/markee-logo-purple.png" alt="Markee" className="w-[30px] h-[30px] rounded-[7px] block" /></a>
     : <Link href="/" aria-label="Markee home" className="flex-shrink-0"><img src="/markee-logo-purple.png" alt="Markee" className="w-[30px] h-[30px] rounded-[7px] block" /></Link>
 

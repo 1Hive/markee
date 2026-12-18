@@ -41,7 +41,9 @@ export const FOR_SALE_V13_BOARDS_BEFORE_V14 = 18
  * Signs rejected from the campaign: board address (any case) -> why it was removed. Add an entry and
  * deploy to take a sign off the leaderboard.
  */
-export const CAMPAIGN_1HIVE_EXCLUDED_BOARDS: Record<string, string> = {}
+export const CAMPAIGN_1HIVE_EXCLUDED_BOARDS: Record<string, string> = {
+  '0x004fb79ac3c477e637930e450fb144f4210eddfc': 'paulburg.com: run by Markee growth lead (team board)',
+}
 
 /** The subset of an /api/ecosystem/leaderboards row the campaign reads. */
 export interface CampaignListingRow {
