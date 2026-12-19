@@ -126,8 +126,8 @@ async function handle(request: NextRequest, context: { params: Promise<{ path: s
       if (path === 'sites/verify') return cors(NextResponse.json(await verifySite(placement(body.placement), body.siteUrl, request.headers.get('origin'), { userAgent: request.headers.get('user-agent'), country: request.headers.get('x-vercel-ip-country') })), request);
       if (path === 'prepare') {
         const p = placement(body.placement);
-        const prepared = await prepare(p, address(body.account), parseAction(body.action), await severity(p, body.policy, body.severity, body.rules));
         const marker = search.get('client');
+        const prepared = await prepare(p, address(body.account), parseAction(body.action), await severity(p, body.policy, body.severity, body.rules), marker);
         if (prepared.transaction.chainId === 8453 && clientLabel(marker) !== 'unattributed') {
           try {
             const { board } = verifyEnvelope(prepared.id);
