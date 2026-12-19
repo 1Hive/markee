@@ -2,13 +2,16 @@
 
 // Shared purchase flow for activation and message creation. New boards create the Markee and
 // stream atomically after the required approvals; older boards retain their resumable sequence.
+// The atomic path cannot connect the backer to the new Markee's refund pool (the pool does not exist
+// before the transaction), so it relies on createMarkee's autoconnect and, when Superfluid skips it,
+// adds a Connect Refunds step that prompts the wallet right after the purchase confirms.
 
 import { useState, useEffect, useRef } from 'react'
 import { useAccount, usePublicClient } from 'wagmi'
 import { useApproveAndCall } from '@/hooks/useApproveAndCall'
 import { useTrackedReceipt } from '@/hooks/useTrackedReceipt'
 import { recordSubmitted, waitForStep } from '@/lib/tx/stepReceipt'
-import { isOnChainTransaction } from '@/lib/tx/onChain'
+import { isOnChainTransaction, isSafeAccount } from '@/lib/tx/onChain'
 import { isPendingTxTracked } from '@/lib/tx/pendingStore'
 import {
   BATCH_PROPOSED_NOTICE, approveCall, isDefinitelyNotSubmitted, needsApproval, type ApproveAndCallMode, type ContractCall,
@@ -24,7 +27,8 @@ import {
   STREAMING_BASE, SUPERFLUID_HOST_ABI, CFA_AGREEMENT_ID, GDA_AGREEMENT_ID,
   CFA_FORWARDER_ABI, CFA_FLOW_OPERATOR_ABI, createStreamPermissionCall, buildCreateStreamAuthorizationOps, buildOpenStreamOps, supportsCreateAndStreamBatch,
 } from '@/lib/superfluid/streaming'
-import { formatTransactionError, formatReceiptError, logTransactionError } from '@/lib/transactionErrors'
+import { formatTransactionError, formatReceiptError, isUserRejectedError, logTransactionError } from '@/lib/transactionErrors'
+import { GDA_FORWARDER, GDA_FORWARDER_ABI, REFUND_PROPOSED_NOTICE, autoconnectWillFail, refundPoolStatus, type RefundPoolStatus } from '@/lib/superfluid/refundPool'
 import { classifyPriorStream, clearCreated, loadCreated, planCreateStep, saveCreated, type CreatedMarkee } from '@/lib/superfluid/createResume'
 import { textLimitError } from '@/lib/leaderboard/textBytes'
 
@@ -60,7 +64,25 @@ const MARKEE_CREATED_ABI = [
   },
 ] as const
 
-export type CreateStreamPhase = 'idle' | 'creating' | 'authorizing' | 'approving' | 'streaming' | 'done'
+export type CreateStreamPhase = 'idle' | 'creating' | 'authorizing' | 'approving' | 'streaming' | 'connecting' | 'done'
+export type RefundConnectState = 'none' | 'checking' | 'needed' | 'connecting' | 'connected' | 'proposed' | 'skipped' | 'unknown'
+const REFUND_SETTLED: RefundConnectState[] = ['connected', 'proposed', 'skipped', 'unknown']
+export const REFUND_AFTER_PROPOSAL = 'Once it executes, connect refunds from your account page so they reach your wallet.'
+const REFUND_STATUS_ATTEMPTS = 4
+
+// backerMarkee can lag the confirmation on the RPC node, so "backs nothing" is retried a few times.
+async function confirmedRefundStatus(read: () => Promise<RefundPoolStatus | null>): Promise<RefundPoolStatus | null | undefined> {
+  let known = false
+  for (let i = 0; i < REFUND_STATUS_ATTEMPTS; i++) {
+    if (i > 0) await new Promise<void>(r => setTimeout(r, 1500))
+    try {
+      const status = await read()
+      known = true
+      if (status) return status
+    } catch { /* retried below */ }
+  }
+  return known ? null : undefined
+}
 export type CreateStreamCalc = { monthlyWei: bigint; ratePerSec: bigint; buffer: bigint; prefund: bigint; value: bigint }
 
 export function useCreateStreamFlow(board: Address, isOpen: boolean) {
@@ -80,10 +102,17 @@ export function useCreateStreamFlow(board: Address, isOpen: boolean) {
   const [error, setError] = useState<string | null>(null)
   const [notice, setNotice] = useState<string | null>(null)
   const [txHash, setTxHash] = useState<Hex | undefined>(undefined)
+  const [refundStep, setRefundStep] = useState(false)
+  const [refund, setRefund] = useState<RefundConnectState>('none')
+  const [refundError, setRefundError] = useState<string | null>(null)
+  const [refundPool, setRefundPool] = useState<Address | null>(null)
+  const [connectHash, setConnectHash] = useState<Hex | undefined>(undefined)
 
   const { approveAndCall, batchWithApproval, previewMode, writeContractAsync, isPending, reset } = useApproveAndCall()
   const { isLoading: isConfirming, isSuccess, isError: txReverted, error: receiptError } =
     useTrackedReceipt({ marksListings: true, hash: txHash, chainId: CANONICAL_CHAIN.id })
+  const { isSuccess: connectConfirmed, isError: connectReverted, error: connectReceiptError } =
+    useTrackedReceipt({ hash: connectHash, chainId: CANONICAL_CHAIN.id })
 
   const mountedRef = useRef(isOpen)
   mountedRef.current = isOpen
@@ -107,6 +136,7 @@ export function useCreateStreamFlow(board: Address, isOpen: boolean) {
       attemptRef.current++
       setPhase('idle'); setMode(null); setCombined(false); setPermissionStep(false); setProposingToSafe(false); setMultiSendPreview(false)
       setError(null); setNotice(null); setTxHash(undefined); createdRef.current = null; reset()
+      setRefundStep(false); setRefund('none'); setRefundError(null); setRefundPool(null); setConnectHash(undefined)
     }
   }, [isOpen, reset])
 
@@ -116,6 +146,66 @@ export function useCreateStreamFlow(board: Address, isOpen: boolean) {
       setError(formatReceiptError(receiptError, 'useCreateStreamFlow.receipt'))
     }
   }, [txReverted, txHash, isOpen, receiptError])
+
+  // The buyer may skip while the wallet prompt is still open; its late answer must not undo that.
+  const keepSkipped = (next: RefundConnectState) => (prev: RefundConnectState) => prev === 'skipped' ? prev : next
+
+  async function connectRefunds(pool: Address | null = refundPool) {
+    if (!pool || !publicClient || !address) return
+    const attempt = attemptRef.current
+    const isCurrent = () => mountedRef.current && attemptRef.current === attempt
+    setRefund('connecting')
+    setRefundError(null)
+    setPhase('connecting')
+    try {
+      const hash = await writeContractAsync({
+        address: GDA_FORWARDER, abi: GDA_FORWARDER_ABI, functionName: 'connectPool', args: [pool, '0x'], chainId: CANONICAL_CHAIN.id,
+      }) as Hex
+      // Only a Safe can hand back a proposal hash that never reaches the chain.
+      const tracked = !await isSafeAccount(publicClient, address) || await isOnChainTransaction(publicClient, hash)
+      if (!isCurrent()) return
+      if (tracked) setConnectHash(hash)
+      else setRefund(keepSkipped('proposed'))
+    } catch (e) {
+      if (!isCurrent()) return
+      setRefund(keepSkipped('needed'))
+      if (isUserRejectedError(e)) {
+        setRefundError('Refunds are not connected yet.')
+      } else {
+        logTransactionError(e, 'useCreateStreamFlow.connectPool')
+        setRefundError(formatTransactionError(e))
+      }
+    }
+  }
+
+  // Once the purchase confirms: connected (autoconnect worked, or the stream batch connected) ends the
+  // flow; otherwise the wallet is asked to connect straight away.
+  useEffect(() => {
+    if (!isSuccess || !isOpen || !address || !publicClient || refund !== 'none') return
+    const attempt = attemptRef.current
+    const account = address
+    setRefund('checking')
+    void confirmedRefundStatus(() => refundPoolStatus(publicClient, board, account)).then(status => {
+      if (!mountedRef.current || attemptRef.current !== attempt) return
+      if (!status) { setRefund('unknown'); return }
+      if (status.connected) { setRefund('connected'); return }
+      setRefundPool(status.pool)
+      setRefundStep(true)
+      void connectRefunds(status.pool)
+    })
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isSuccess, isOpen, address, publicClient, board, refund])
+
+  useEffect(() => {
+    if (connectConfirmed) setRefund('connected')
+  }, [connectConfirmed])
+
+  useEffect(() => {
+    if (!connectReverted || !connectHash) return
+    setRefund(keepSkipped('needed'))
+    setRefundError(formatReceiptError(connectReceiptError, 'useCreateStreamFlow.connectReceipt'))
+    setConnectHash(undefined)
+  }, [connectReverted, connectHash, connectReceiptError])
 
   // A Safe connected through Rabby. Only Rabby honours the Safe `operation` field (safeMultiSend.ts).
   async function isSafeViaRabby(account: Address): Promise<boolean> {
@@ -144,6 +234,7 @@ export function useCreateStreamFlow(board: Address, isOpen: boolean) {
     setPermissionStep(false)
     setProposingToSafe(false)
     setMultiSendPreview(false)
+    setRefundStep(false)
     if (!address || !publicClient) return
     if (!message.trim()) { setError('Enter a message.'); return }
     const textError = textLimitError('Message', message, opts.maxLen) ?? textLimitError('Name', name, opts.maxNameLen)
@@ -212,13 +303,16 @@ export function useCreateStreamFlow(board: Address, isOpen: boolean) {
         const version = await publicClient.readContract({ address: board, abi: StreamingLeaderboardABI, functionName: 'VERSION' })
           .catch(() => undefined) as string | undefined
         if (supportsCreateAndStreamBatch(version)) {
-          const [operator, heldDeposit] = await Promise.all([
+          const [operator, heldDeposit, connectWillBeNeeded] = await Promise.all([
             publicClient.readContract({ address: CFA_FORWARDER, abi: CFA_FLOW_OPERATOR_ABI, functionName: 'getFlowOperatorPermissions', args: [ETHX, address, board] }),
             publicClient.readContract({ address: board, abi: StreamingLeaderboardABI, functionName: 'backerDeposit', args: [address] }),
+            autoconnectWillFail(publicClient, address),
           ])
+          const proposedNotice = (base: string) => connectWillBeNeeded ? `${base} ${REFUND_AFTER_PROPOSAL}` : base
           const depositTopUp = calc.buffer > heldDeposit ? calc.buffer - heldDeposit : 0n
           const permission = createStreamPermissionCall(ETHX, board, calc.ratePerSec, operator[0], operator[1], CANONICAL_CHAIN.id)
           if (!isCurrent()) return
+          setRefundStep(connectWillBeNeeded === true)
           const streamCall: ContractCall = {
             address: board, abi: StreamingLeaderboardABI, functionName: 'createMarkeeAndStream',
             args: [message, name, calc.ratePerSec], value: calc.value, chainId: CANONICAL_CHAIN.id,
@@ -230,7 +324,7 @@ export function useCreateStreamFlow(board: Address, isOpen: boolean) {
           if (batch.kind === 'proposed') {
             if (!isCurrent()) return
             setPhase('idle')
-            setNotice(BATCH_PROPOSED_NOTICE)
+            setNotice(proposedNotice(BATCH_PROPOSED_NOTICE))
             return
           }
           if (batch.kind === 'submitted') {
@@ -285,7 +379,7 @@ export function useCreateStreamFlow(board: Address, isOpen: boolean) {
             }
             if (!isCurrent()) return
             setPhase('idle')
-            setNotice(SAFE_PROPOSED_NOTICE)
+            setNotice(proposedNotice(SAFE_PROPOSED_NOTICE))
             return
           }
 
@@ -440,5 +534,18 @@ export function useCreateStreamFlow(board: Address, isOpen: boolean) {
     }
   }
 
-  return { phase, mode, combined, permissionStep, error, setError, notice, txHash, isPending: isPending || proposingToSafe, multiSendPreview, isConfirming, isSuccess, activate }
+  return {
+    phase, mode, combined, permissionStep, error, setError, notice, txHash, isPending: isPending || proposingToSafe, multiSendPreview, isConfirming, activate,
+    purchaseConfirmed: isSuccess,
+    isSuccess: isSuccess && REFUND_SETTLED.includes(refund),
+    refund: {
+      state: refund,
+      step: refundStep,
+      error: refundError,
+      outstanding: isSuccess && !REFUND_SETTLED.includes(refund),
+      connect: () => { void connectRefunds() },
+      skip: () => setRefund('skipped'),
+      proposedNotice: refund === 'proposed' ? REFUND_PROPOSED_NOTICE : null,
+    },
+  }
 }

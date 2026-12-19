@@ -425,20 +425,28 @@ function openStreamOps(p: CreateAndStreamParams, userData: Hex, pool: Address | 
   })
 
   if (!pool) return ops
+  ops.push(connectPoolOp(p.gdaAgreement, pool))
+  return ops
+}
 
+// op 201 straight to the GDA class keeps the batch sender as the member; a 301 through the
+// GDAv1Forwarder would connect SimpleForwarder instead. Connecting an already connected pool no-ops.
+function connectPoolOp(gdaAgreement: Address, pool: Address): Operation {
   const connectData = encodeFunctionData({
     abi: GDA_CONNECT_POOL_ABI,
     functionName: 'connectPool',
     args: [pool, '0x'],
   })
-
-  ops.push({
+  return {
     operationType: OP_CALL_AGREEMENT,
-    target: p.gdaAgreement,
+    target: gdaAgreement,
     data: encodeAbiParameters([{ type: 'bytes' }, { type: 'bytes' }], [connectData, '0x']),
-  })
+  }
+}
 
-  return ops
+// One host batch that connects the sender to every given refund pool.
+export function buildConnectPoolsOps(gdaAgreement: Address, pools: Address[]): Operation[] {
+  return pools.map(pool => connectPoolOp(gdaAgreement, pool))
 }
 
 export interface MoveStreamOpsParams extends OpenStreamParams {
@@ -493,17 +501,7 @@ export function buildMoveStreamOps(p: MoveStreamOpsParams): Operation[] {
     data: encodeAbiParameters([{ type: 'bytes' }, { type: 'bytes' }], [createCallData, userData]),
   })
 
-  const connectData = encodeFunctionData({
-    abi: GDA_CONNECT_POOL_ABI,
-    functionName: 'connectPool',
-    args: [p.pool, '0x'],
-  })
-  ops.push({
-    operationType: OP_CALL_AGREEMENT,
-    target: p.gdaAgreement,
-    data: encodeAbiParameters([{ type: 'bytes' }, { type: 'bytes' }], [connectData, '0x']),
-  })
-
+  ops.push(connectPoolOp(p.gdaAgreement, p.pool))
   return ops
 }
 
