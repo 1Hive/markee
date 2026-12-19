@@ -64,7 +64,7 @@ const MARKEE_CREATED_ABI = [
   },
 ] as const
 
-export type CreateStreamPhase = 'idle' | 'creating' | 'authorizing' | 'approving' | 'streaming' | 'connecting' | 'done'
+export type CreateStreamPhase = 'idle' | 'creating' | 'authorizing' | 'approving' | 'streaming' | 'done'
 export type RefundConnectState = 'none' | 'checking' | 'needed' | 'connecting' | 'connected' | 'proposed' | 'skipped' | 'unknown'
 const REFUND_SETTLED: RefundConnectState[] = ['connected', 'proposed', 'skipped', 'unknown']
 export const REFUND_AFTER_PROPOSAL = 'Once it executes, connect refunds from your account page so they reach your wallet.'
@@ -83,6 +83,7 @@ async function confirmedRefundStatus(read: () => Promise<RefundPoolStatus | null
   }
   return known ? null : undefined
 }
+
 export type CreateStreamCalc = { monthlyWei: bigint; ratePerSec: bigint; buffer: bigint; prefund: bigint; value: bigint }
 
 export function useCreateStreamFlow(board: Address, isOpen: boolean) {
@@ -156,7 +157,6 @@ export function useCreateStreamFlow(board: Address, isOpen: boolean) {
     const isCurrent = () => mountedRef.current && attemptRef.current === attempt
     setRefund('connecting')
     setRefundError(null)
-    setPhase('connecting')
     try {
       const hash = await writeContractAsync({
         address: GDA_FORWARDER, abi: GDA_FORWARDER_ABI, functionName: 'connectPool', args: [pool, '0x'], chainId: CANONICAL_CHAIN.id,
