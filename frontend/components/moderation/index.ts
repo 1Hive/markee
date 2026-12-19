@@ -6,7 +6,8 @@
  */
 
 export { ModerationProvider, useModeration } from './ModerationProvider'
-export { ModeratedContent, ModeratedAuthor } from './ModeratedContent'
+export { ModeratedContent, ModeratedAuthor, useBoardSign } from './ModeratedContent'
 export { FlagButton } from './FlagButton'
 export { ModerationQueue, ModerationItemRow, ModerationToast } from './ModerationQueue'
 export { BoardModerators } from './BoardModerators'
+export { BoardApprovalMode } from './BoardApprovalMode'

@@ -9,6 +9,7 @@ import { useModerationQueue } from '@/hooks/useModerationQueue'
 import { ensTarget, impersonatesWallet, ruleText } from '@/lib/moderation/author-name'
 import { MONO, PINK, BG2, TEXT2, TEXT, MUTED, BORDER, SANS, AMBER, DANGER, CARD_BG } from '@/lib/design-tokens'
 import { type QueueAction, type ModerationItem, type QueueBoard, type VisibleMessage } from '@/lib/moderation/queue'
+import type { ApprovalRequest, ApprovalReviewAction } from '@/lib/moderation/approval-message'
 import { AttnGroup, Pager, PanelHead, SegToggle, WalletPending, fmtAddr, isUserRejection } from '@/components/account/primitives'
 import { useToast } from '@/components/account/Toast'
 
@@ -42,6 +43,61 @@ function SignLink({ board, style, children }: { board: string; style: React.CSSP
 
 function BoardTag({ item, board }: { item: { board: string }; board: { name?: string } | undefined }) {
   return <span style={{ fontFamily: MONO, fontSize: 11.5, color: TEXT2 }}>{board?.name || fmtAddr(item.board)}</span>
+}
+
+function ApprovalTag() {
+  return <span style={{ fontFamily: MONO, fontSize: 10, fontWeight: 700, letterSpacing: 0.8, textTransform: 'uppercase', color: AMBER, border: `1px solid ${AMBER}66`, borderRadius: 99, padding: '1px 7px', whiteSpace: 'nowrap' }}>Approval Required</span>
+}
+
+const requestId = (request: ApprovalRequest) => `${request.board}:${request.requester}:${request.hash}`
+
+// A message a buyer wants to publish on a board that requires approval. Nothing is paid until it is approved.
+function ApprovalRequestRow({ request, board, onReview }: {
+  request: ApprovalRequest
+  board: QueueBoard | undefined
+  onReview: (request: ApprovalRequest, action: ApprovalReviewAction) => Promise<void>
+}) {
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  const toast = useToast()
+
+  const go = async (action: ApprovalReviewAction) => {
+    setBusy(true)
+    setError(null)
+    try {
+      await onReview(request, action)
+      toast(action === 'approve' ? 'Request approved. The buyer can now pay for it.' : 'Request rejected')
+    } catch (e) {
+      if (!isUserRejection(e)) setError('That review did not go through. Try again.')
+      setBusy(false)
+    }
+  }
+
+  return (
+    <div style={{ background: CARD_BG, border: '1px solid rgba(138,143,191,0.18)', borderRadius: 14, boxShadow: `inset 3px 0 0 ${AMBER}`, padding: '12px 16px 12px 18px', display: 'grid', gridTemplateColumns: 'minmax(0,1fr) auto', gap: 16, alignItems: 'center' }}>
+      <div style={{ minWidth: 0 }}>
+        <div style={{ fontSize: 14.5, fontWeight: 600, color: TEXT, lineHeight: 1.4, overflowWrap: 'anywhere' }}>
+          {request.message}
+          <QueueName name={request.name} author={request.requester} />
+        </div>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap', marginTop: 5, fontSize: 12, color: MUTED }}>
+          <ApprovalTag />
+          <span>{request.markee ? 'Edit' : 'New message'} from <span style={{ fontFamily: MONO }}>{fmtAddr(request.requester)}</span></span>
+          <span>{formatDistanceToNow(request.requestedAt * 1000, { addSuffix: true })}</span>
+          <BoardTag item={request} board={board} />
+        </div>
+        {error && <div style={{ marginTop: 6, fontSize: 12, color: DANGER }}>{error}</div>}
+      </div>
+      <div style={{ display: 'flex', gap: 6 }}>
+        {busy ? <WalletPending /> : (
+          <>
+            <button onClick={() => go('reject')} style={{ ...ghost, color: DANGER, border: '1px solid rgba(255,138,155,0.45)' }}>Reject</button>
+            <button onClick={() => go('approve')} style={{ ...ghost, color: TEXT, border: '1px solid rgba(237,238,255,0.55)' }}>Approve</button>
+          </>
+        )}
+      </div>
+    </div>
+  )
 }
 
 // One message awaiting review, used by both the Activity Feed and the Creator Hub Moderation panel.
@@ -97,6 +153,7 @@ export function ModerationItemRow({ item, board, onReview, selected, onSelect }:
           </div>
         )}
         <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap', marginTop: 5, fontSize: 12, color: MUTED }}>
+          {item.approval === 'missing' && <><ApprovalTag /><span>Published without approval. Not shown until you approve it.</span></>}
           {ago(item) && <span>{ago(item)}</span>}
           <BoardTag item={item} board={board} />
         </div>
@@ -245,7 +302,7 @@ const LIST_PAGE = 10
 // toggled between the ones showing (winning first, flaggable) and the ones its flags hide (unflaggable).
 export function ModerationQueue() {
   const { address } = useAccount()
-  const { review, items, flagged, boards, isLoading, error } = useModerationQueue()
+  const { review, reviewRequest, requests, items, flagged, boards, isLoading, error } = useModerationQueue()
   const [view, setView] = useState<'visible' | 'flagged'>('visible')
   const [flaggedPage, setFlaggedPage] = useState(0)
   const [visiblePage, setVisiblePage] = useState(0)
@@ -306,7 +363,7 @@ export function ModerationQueue() {
 
   return (
     <section style={{ background: CARD_BG, border: `1px solid ${BORDER}`, borderRadius: 14, overflow: 'hidden' }}>
-      <PanelHead label="Moderation" n={isLoading ? undefined : items.length}>
+      <PanelHead label="Moderation" n={isLoading ? undefined : items.length + requests.length}>
         <SegToggle
           label="Show"
           value={view}
@@ -324,6 +381,18 @@ export function ModerationQueue() {
         <div style={{ padding: '18px', fontSize: 13, color: MUTED }}>You do not moderate any boards yet.</div>
       ) : (
         <>
+          {requests.length > 0 && (
+            <div style={{ padding: '18px 18px 20px', borderBottom: `1px solid ${BORDER}` }}>
+              <AttnGroup
+                title="Approval Requests"
+                sub="Buyers pay only after you approve."
+                items={requests}
+                noun={['request', 'requests']}
+                pageSize={5}
+                render={request => <ApprovalRequestRow key={requestId(request)} request={request} board={boardOf(request)} onReview={reviewRequest} />}
+              />
+            </div>
+          )}
           {items.length > 0 && (
             <div style={{ padding: '18px 18px 20px', borderBottom: `1px solid ${BORDER}` }}>
               <AttnGroup
@@ -385,13 +454,13 @@ export function ModerationQueue() {
 
 // Pops up when the poll brings in items that were not in the queue when the page loaded.
 export function ModerationToast({ onReview }: { onReview: () => void }) {
-  const { items, isLoading } = useModerationQueue()
+  const { items, requests, isLoading } = useModerationQueue()
   const seen = useRef<Set<string> | null>(null)
   const [fresh, setFresh] = useState(0)
 
   useEffect(() => {
     if (isLoading) return
-    const ids = items.map(itemId)
+    const ids = [...requests.map(requestId), ...items.map(itemId)]
     if (seen.current === null) {
       seen.current = new Set(ids)
       return
@@ -399,7 +468,7 @@ export function ModerationToast({ onReview }: { onReview: () => void }) {
     const added = ids.filter(id => !seen.current!.has(id))
     ids.forEach(id => seen.current!.add(id))
     if (added.length > 0) setFresh(n => n + added.length)
-  }, [items, isLoading])
+  }, [items, requests, isLoading])
 
   useEffect(() => {
     if (fresh === 0) return

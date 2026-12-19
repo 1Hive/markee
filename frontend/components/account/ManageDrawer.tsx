@@ -12,7 +12,7 @@ import { StrategyBadge } from '@/components/StrategyBadge'
 import { AdminSettingRow } from '@/components/leaderboard/AdminSettingRow'
 import { TwoStepAdminTransfer } from '@/components/leaderboard/TwoStepAdmin'
 import { beneficiaryError, isZeroAddress } from '@/lib/beneficiary'
-import { BoardModerators } from '@/components/moderation'
+import { BoardApprovalMode, BoardModerators } from '@/components/moderation'
 import { LeaderboardV11ABI, LeaderboardV14AdminABI, StreamingLeaderboardABI, TopDawgPartnerStrategyABI } from '@/lib/contracts/abis'
 import { CANONICAL_CHAIN_ID } from '@/lib/contracts/addresses'
 import { hasTwoStepAdmin } from '@/lib/strategy'
@@ -389,6 +389,12 @@ export function ManageDrawer({ lb, ethPrice, activeAddress, onClose, onAddToSite
           {!isLegacyFixed && (
             <DrawerSection title="Moderators" sub="These addresses can hide messages on this Markee.">
               <BoardModerators board={lb.address} />
+            </DrawerSection>
+          )}
+
+          {!isLegacyFixed && (
+            <DrawerSection title="Message Approval" sub="Optional. Buyers ask first and pay only after a moderator approves their message.">
+              <BoardApprovalMode board={lb.address} canEdit={isAdmin} />
             </DrawerSection>
           )}
 

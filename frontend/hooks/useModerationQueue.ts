@@ -9,6 +9,7 @@ import { MODERATION_API } from '@/lib/moderation/config'
 import { useModeration } from '@/components/moderation/ModerationProvider'
 import { useWalletAuthFetch } from '@/hooks/useWalletAuthFetch'
 import { MAX_REVIEW_BATCH, reviewMessage, type QueueAction, type QueueResponse } from '@/lib/moderation/queue'
+import { approvalHash, approvalPublishedMessage, approvalReviewMessage, type ApprovalRequest, type ApprovalReviewAction } from '@/lib/moderation/approval-message'
 
 const POLL_MS = 60_000
 const IDLE_POLL_MS = 5 * 60_000
@@ -47,6 +48,15 @@ export function useModerationQueue() {
           const item = (action === 'approve' ? queueQuery.data?.items : queueQuery.data?.flagged)?.find(it => it.markee === id.toLowerCase())
           if (!item || (action === 'false-positive' && !item.automatic)) throw new Error('Refresh the moderation queue and try again.')
           const timestamp = Math.floor(Date.now() / 1000)
+          // Published without a request on a board that requires approval: a board moderator's approval
+          // makes this the Markee's approved text, which is what every surface shows. A reviewer with
+          // only the site scope approves it for markee.xyz alone.
+          const moderatesBoard = !!queueQuery.data?.boards.some(b => b.address.toLowerCase() === item.board.toLowerCase() && b.scopes.includes('board'))
+          if (action === 'approve' && item.approval === 'missing' && moderatesBoard) {
+            const published = approvalHash(item.message, item.name)
+            const accepted = await walletFetch(`${MODERATION_API}/requests/published`, { method: 'POST', address: addr, body: { markee: id, hash: published, moderator: addr, timestamp }, message: () => approvalPublishedMessage(id, published, timestamp) })
+            if (!accepted.ok) throw new Error((await accepted.json().catch(() => null))?.error || 'Unable to approve message')
+          }
           const sha256 = async (text: string) => Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text))), byte => byte.toString(16).padStart(2, '0')).join('')
           const hash = action === 'approve' ? await sha256(item.message) : item.automatic!.contentHash
           // Display names are moderated too: the approval covers the name shown in the queue.
@@ -85,8 +95,28 @@ export function useModerationQueue() {
     }
   }, [addr, signMessageAsync, walletFetch, replaceFlagged, queryClient, queueQuery.data])
 
+  const reviewRequest = useCallback(async (request: ApprovalRequest, action: ApprovalReviewAction) => {
+    if (!addr) return
+    try {
+      const timestamp = Math.floor(Date.now() / 1000)
+      const response = await walletFetch(`${MODERATION_API}/requests/review`, {
+        method: 'POST',
+        address: addr,
+        body: { board: request.board, requester: request.requester, hash: request.hash, action, moderator: addr, timestamp },
+        message: () => approvalReviewMessage(request.board, request.requester, request.hash, action, timestamp),
+      })
+      if (!response.ok) throw new Error((await response.json().catch(() => null))?.error || `HTTP ${response.status}`)
+      queryClient.setQueryData<QueueResponse>(moderationQueueKey(addr), prev =>
+        prev ? { ...prev, requests: (prev.requests ?? []).filter(r => !(r.board === request.board && r.requester === request.requester && r.hash === request.hash)) } : prev)
+    } finally {
+      queryClient.invalidateQueries({ queryKey: moderationQueueKey(addr) })
+    }
+  }, [addr, walletFetch, queryClient])
+
   return {
     review,
+    reviewRequest,
+    requests: queueQuery.data?.requests ?? [],
     items: queueQuery.data?.items ?? [],
     flagged: queueQuery.data?.flagged ?? [],
     boards: queueQuery.data?.boards ?? [],

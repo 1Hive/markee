@@ -10,6 +10,7 @@ import type { ModerationItem, QueueAction, QueueBoard } from '@/lib/moderation/q
 import type { AnyLeaderboard } from '@/components/account/types'
 import { AttnGroup, WalletPending } from '@/components/account/primitives'
 import { MarkeeAttnGroups } from '@/components/account/CreatorHub'
+import { useMyApprovedRequests } from '@/hooks/useMyApprovalRequests'
 
 // "3d 4h" / "14h" -- the low-balance line only needs days and hours.
 function runsOutIn(seconds: bigint): string {
@@ -34,7 +35,8 @@ export function NeedsAttention({ modLoading, modItems, modBoards, onReview, mark
   onDeposit: () => void
 }) {
   const markees = markeesLoading ? [] : [...inactive, ...awaiting]
-  const total = modItems.length + markees.length + (lowRunway != null ? 1 : 0)
+  const approved = useMyApprovedRequests()
+  const total = modItems.length + markees.length + approved.length + (lowRunway != null ? 1 : 0)
   const loading = modLoading || markeesLoading
 
   if (total === 0) {
@@ -65,6 +67,21 @@ export function NeedsAttention({ modLoading, modItems, modBoards, onReview, mark
         {loading && <span style={{ marginLeft: 'auto' }}><WalletPending label="Checking for more…" /></span>}
       </div>
       <div style={{ display: 'flex', flexDirection: 'column', gap: 22, padding: '18px 18px 20px' }}>
+        {approved.length > 0 && (
+          <AttnGroup
+            title="Approved Messages"
+            sub="A moderator approved these. Pay to publish them."
+            items={approved}
+            noun={['message', 'messages']}
+            pageSize={5}
+            render={request => (
+              <div key={`${request.board}:${request.hash}`} style={{ background: CARD_BG, border: '1px solid rgba(138,143,191,0.18)', borderRadius: 14, boxShadow: `inset 3px 0 0 ${AMBER}`, padding: '12px 16px 12px 18px', display: 'flex', alignItems: 'center', gap: 12 }}>
+                <span style={{ flex: 1, minWidth: 0, fontSize: 14, fontWeight: 600, color: TEXT, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{request.message ?? 'Approved message'}</span>
+                <a href={`/markee/${request.board}`} style={{ background: PINK, color: BG, borderRadius: 8, padding: '0 14px', height: 32, display: 'inline-flex', alignItems: 'center', fontSize: 12.5, fontWeight: 700, fontFamily: SANS, textDecoration: 'none', whiteSpace: 'nowrap' }}>Open the Markee</a>
+              </div>
+            )}
+          />
+        )}
         {modItems.length > 0 && (
           <AttnGroup
             title="Moderation Queue"

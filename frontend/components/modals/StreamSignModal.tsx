@@ -412,7 +412,7 @@ export function StreamSignModal({ isOpen, onClose, board, initialView, initialTa
   const [target, setTarget] = useState<StreamingMarkee | null>(null)
   const [message, setMessage] = useState('')
   const [name, setName] = useState('')
-  const messageModeration = useMessageModeration(message, isOpen, { name, inlineChecking: true })
+  const messageModeration = useMessageModeration(message, isOpen, { name, inlineChecking: true, approval: { board, ownButton: true, onUse: (m, n) => { setMessage(m); setName(n) } } })
   const [monthly, setMonthly] = useState('')
   const [newMonthly, setNewMonthly] = useState('')
   const [error, setError] = useState<string | null>(null)
@@ -584,7 +584,7 @@ export function StreamSignModal({ isOpen, onClose, board, initialView, initialTa
   const [editingMessage, setEditingMessage] = useState(false)
   const [editMessageText, setEditMessageText] = useState('')
   // The Markee keeps its display name, so the edit is judged with it, as the published check will.
-  const editModeration = useMessageModeration(editMessageText, isOpen, { checkWhileTyping: false, name: target?.name ?? '' })
+  const editModeration = useMessageModeration(editMessageText, isOpen, { checkWhileTyping: false, name: target?.name ?? '', approval: { board, markee: target?.address, exactName: true, onUse: m => setEditMessageText(m) } })
   const [editMessageError, setEditMessageError] = useState<string | null>(null)
   const { writeContractAsync: writeEditMessage, isPending: editMessagePending } = useSponsoredWriteContract()
   const [editMessageTxHash, setEditMessageTxHash] = useState<Hex | undefined>(undefined)
@@ -842,6 +842,11 @@ export function StreamSignModal({ isOpen, onClose, board, initialView, initialTa
     : null
   const fundReadsLoading = (paysFromWallet && !balancesLoaded) || (view === 'fund' && !(backsOther ? moveFlow.readsReady : openFlow.readsReady))
   const btnDisabled = busy || activeIsSuccess || blocksOnBalance || fundReadsLoading || !!boardBlockedReason || streamPaymentPending
+  // On a board that requires approval, the main button asks for it until this message is approved.
+  // Requesting approval is free, so a draft that can be sent for approval comes before topping up the wallet.
+  const approvalStep = busy ? null : messageModeration.approvalStep
+  const mainAddFunds = showAddFunds && (!approvalStep || approvalStep.disabled)
+  const mainDisabled = mainAddFunds ? false : approvalStep ? approvalStep.disabled : btnDisabled
   const btnDisabledReason = busy ? 'Transaction in progress'
     : boardBlockedReason ? boardBlockedReason
     : streamPaymentPending ? PENDING_PAYMENT_REASON
@@ -1031,7 +1036,7 @@ export function StreamSignModal({ isOpen, onClose, board, initialView, initialTa
                   )}
 
                   {/* Compose fields -- own scroll region, independent of the messages list above. */}
-                  <div style={{ flex: 1, minHeight: 80, overflowY: 'auto' }}>
+                  <div style={{ flex: 1, minHeight: messageModeration.approvalRequired ? 116 : 80, overflowY: 'auto' }}>
                     <div style={{ display: 'flex', flexDirection: 'column', gap: 6, marginBottom: 18 }}>
                       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, fontFamily: MONO, fontSize: 11.5, color: MUTED }}>
                         <span style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
@@ -1088,20 +1093,20 @@ export function StreamSignModal({ isOpen, onClose, board, initialView, initialTa
 
                     <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12, marginBottom: 8 }}>
                       <ReceiveCard monthly={monthly} />
-                      <BtnTooltip reason={showAddFunds ? null : btnDisabledReason}>
+                      <BtnTooltip reason={mainAddFunds || approvalStep ? null : btnDisabledReason}>
                         <button
-                          onClick={showAddFunds ? openAddFunds : handleBuyNew}
-                          disabled={showAddFunds ? false : btnDisabled}
+                          onClick={mainAddFunds ? openAddFunds : approvalStep ? approvalStep.run : handleBuyNew}
+                          disabled={mainDisabled}
                           style={{
                             width: '100%', height: '100%', boxSizing: 'border-box',
                             display: 'flex', alignItems: 'center', justifyContent: 'center', textAlign: 'center',
                             background: PINK, color: BG, border: 'none', borderRadius: 10,
                             fontFamily: 'inherit', fontWeight: 800, fontSize: calc.value > DISPLAY_DUST_WEI ? 14 : 17,
-                            cursor: btnDisabled && !showAddFunds ? 'not-allowed' : 'pointer',
-                            opacity: btnDisabled && !showAddFunds ? 0.4 : 1, transition: 'opacity 140ms',
+                            cursor: mainDisabled ? 'not-allowed' : 'pointer',
+                            opacity: mainDisabled ? 0.4 : 1, transition: 'opacity 140ms',
                           }}
                         >
-                          {showAddFunds ? 'Add funds' : calc.value > DISPLAY_DUST_WEI ? `Deposit ${parseFloat(formatEther(calc.value)).toFixed(3)} ETH and Buy` : 'Buy Message'}
+                          {mainAddFunds ? 'Add funds' : approvalStep ? approvalStep.label : calc.value > DISPLAY_DUST_WEI ? `Deposit ${parseFloat(formatEther(calc.value)).toFixed(3)} ETH and Buy` : 'Buy Message'}
                         </button>
                       </BtnTooltip>
                     </div>

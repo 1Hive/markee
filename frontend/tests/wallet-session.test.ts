@@ -107,6 +107,16 @@ test('an access token resolves wallets through the Privy user record', async t =
   assert.equal((await authorizeWallet(request({ Authorization: `Bearer ${token({ exp: now() - 120 })}` }), owner.address, undefined, () => 'unused')).ok, false)
 })
 
+test('a failed Privy user lookup is logged and falls back to a signature', async t => {
+  mockPrivy(t)
+  t.mock.method(walletSessionDeps, 'userWallets', async () => { throw new Error('Privy user lookup 401') })
+  const logged = t.mock.method(console, 'error', () => {})
+  const auth = await authorizeWallet(request({ Authorization: `Bearer ${token({})}` }), owner.address, undefined, () => 'unused')
+  assert.equal(!auth.ok && auth.body.code, SESSION_REQUIRED)
+  assert.equal(logged.mock.callCount(), 1)
+  assert.match(String(logged.mock.calls[0].arguments[1]), /Privy user lookup 401/)
+})
+
 test('signature-only actions ignore the session', async t => {
   mockPrivy(t)
   const auth = await authorizeWallet(request({ [ID_TOKEN_HEADER]: idToken(owner.address) }), owner.address, undefined, () => 'unused', { allowSession: false })
