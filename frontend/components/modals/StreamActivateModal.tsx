@@ -221,8 +221,13 @@ export function StreamActivateModal({
   const txActive = phase !== 'idle'
   const done = phase === 'done' || isSuccess
   const purchased = done || purchaseConfirmed
-  // A purchase that still needs its refund connection cannot be closed without a deliberate skip.
-  const requestClose = () => refund.outstanding ? setSkipConfirm(true) : onClose()
+  // A purchase that still needs its refund connection cannot be closed without a deliberate skip, and
+  // closing after it confirms reports the success the close timer would have.
+  const requestClose = () => {
+    if (refund.outstanding) { setSkipConfirm(true); return }
+    onClose()
+    if (isSuccess) onSuccess?.()
+  }
   const refundSteps = refundConnectStep(refund, purchased, done)
   const refundText = refundProgress(refund, isPending)
 

@@ -14,7 +14,7 @@ export const refundConnectStep = (refund: RefundConnect, purchased: boolean, don
 // Progress text while the purchase has confirmed and its refund connection is still outstanding.
 export function refundProgress(refund: RefundConnect, isPending: boolean): { headline: string; detail: string } | null {
   if (!refund.outstanding) return null
-  if (refund.state === 'checking') return { headline: 'Checking your refunds…', detail: 'Making sure refunds from your stream reach your wallet.' }
+  if (refund.state === 'none' || refund.state === 'checking') return { headline: 'Checking your refunds…', detail: 'Making sure refunds from your stream reach your wallet.' }
   if (refund.state === 'needed') return { headline: 'Connect to receive refunds', detail: REFUND_WHY }
   return isPending
     ? { headline: 'Confirm in your wallet', detail: REFUND_WHY }

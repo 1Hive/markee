@@ -105,6 +105,8 @@ export function useCreateStreamFlow(board: Address, isOpen: boolean) {
   const [txHash, setTxHash] = useState<Hex | undefined>(undefined)
   const [refundStep, setRefundStep] = useState(false)
   const [refund, setRefund] = useState<RefundConnectState>('none')
+  const refundRef = useRef(refund)
+  refundRef.current = refund
   const [refundError, setRefundError] = useState<string | null>(null)
   const [refundPool, setRefundPool] = useState<Address | null>(null)
   const [connectHash, setConnectHash] = useState<Hex | undefined>(undefined)
@@ -152,10 +154,10 @@ export function useCreateStreamFlow(board: Address, isOpen: boolean) {
   const keepSkipped = (next: RefundConnectState) => (prev: RefundConnectState) => prev === 'skipped' ? prev : next
 
   async function connectRefunds(pool: Address | null = refundPool) {
-    if (!pool || !publicClient || !address) return
+    if (!pool || !publicClient || !address || refundRef.current === 'skipped') return
     const attempt = attemptRef.current
     const isCurrent = () => mountedRef.current && attemptRef.current === attempt
-    setRefund('connecting')
+    setRefund(keepSkipped('connecting'))
     setRefundError(null)
     try {
       const hash = await writeContractAsync({
@@ -181,12 +183,13 @@ export function useCreateStreamFlow(board: Address, isOpen: boolean) {
   // Once the purchase confirms: connected (autoconnect worked, or the stream batch connected) ends the
   // flow; otherwise the wallet is asked to connect straight away.
   useEffect(() => {
-    if (!isSuccess || !isOpen || !address || !publicClient || refund !== 'none') return
+    if (!isSuccess || !isOpen || refund !== 'none') return
+    if (!address || !publicClient) { setRefund('unknown'); return }
     const attempt = attemptRef.current
     const account = address
     setRefund('checking')
     void confirmedRefundStatus(() => refundPoolStatus(publicClient, board, account)).then(status => {
-      if (!mountedRef.current || attemptRef.current !== attempt) return
+      if (!mountedRef.current || attemptRef.current !== attempt || refundRef.current === 'skipped') return
       if (!status) { setRefund('unknown'); return }
       if (status.connected) { setRefund('connected'); return }
       setRefundPool(status.pool)

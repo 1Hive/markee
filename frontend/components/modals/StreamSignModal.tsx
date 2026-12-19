@@ -876,8 +876,13 @@ export function StreamSignModal({ isOpen, onClose, board, initialView, initialTa
     ...refundConnectStep(createFlow.refund, purchased, createFlow.isSuccess),
   ]
   const refundText = view === 'list' ? refundProgress(createFlow.refund, createFlow.isPending) : null
-  // A purchase that still needs its refund connection cannot be closed without a deliberate skip.
-  const requestClose = () => view === 'list' && createFlow.refund.outstanding ? setSkipConfirm(true) : onClose()
+  // A purchase that still needs its refund connection cannot be closed without a deliberate skip, and
+  // closing a held success panel reports the success its timer skipped.
+  const requestClose = () => {
+    if (view === 'list' && createFlow.refund.outstanding) { setSkipConfirm(true); return }
+    onClose()
+    if (holdOpen && activeIsSuccess) { refetchBoard(); onSuccess?.() }
+  }
 
   // Same shape as createSteps' last two steps, just without "Create Markee Message" (the message
   // already exists) -- openFlow/moveFlow expose approving/submitting flags instead of a phase enum,
