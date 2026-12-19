@@ -145,8 +145,11 @@ test('Base fork: new SDK batches creation, plain EOAs use two transactions, publ
     assert.equal(resumed.pending(placement, eoa.address)?.hash, hash);
     const created = await resumed.verify(resumed.pending(placement, eoa.address)!);
     assert.equal(created.status, 'confirmed'); assert.ok(created.createdMarkee);
+    const hasStepTwo = async (): Promise<boolean> => (await resumed.snapshot(placement, eoa.address)).warnings.some(w => w.startsWith('Step 2 of 2'));
+    assert.equal(await hasStepTwo(), version === '0.1.0-beta.17', 'only beta.17 needs the post-creation instruction');
     const streamReview = await resumed.prepare(placement, { kind: 'stream', markee: created.createdMarkee, monthlyAmount: parseEther('0.001').toString() });
     assert.equal((await resumed.verify({ preparation: streamReview, hash: await resumed.send(streamReview) })).status, 'confirmed');
+    assert.equal(await hasStepTwo(), false, 'starting the stream clears the instruction');
     const state = await walletState(await boardContext(8453, board), eoa.address);
     assert.equal(state.poolConnected, true); assert.ok(BigInt(state.flowRate) > 0n); assert.equal(sends, 2);
     console.log(`Published ${version}: sale/rent snapshots, expiry, verified creation, explicit stream, confirmed events: PASS`);

@@ -2,6 +2,7 @@
 // frontend/tests/sdk-create-stream-fork.test.ts runs against the current API (AGENTS.md, "Required
 // compatibility verification"):
 //   - 0.1.0-alpha.22, the compatibility baseline
+//   - 0.1.0-beta.17, to exercise its API-provided two-step rental instructions
 //   - the version each controlled integration in examples/ pins
 //   - npm's latest
 //
@@ -27,7 +28,7 @@ for (const example of readdirSync(join(root, 'examples'))) {
   if (spec && EXACT.test(spec)) pinned.push(spec)
 }
 const latest = execFileSync('npm', ['view', '@markee_team/sdk@latest', 'version'], { encoding: 'utf8' }).trim()
-const versions = [...new Set([BASELINE, ...pinned, latest])]
+const versions = [...new Set([BASELINE, '0.1.0-beta.17', ...pinned, latest])]
 for (const version of versions) {
   if (!EXACT.test(version)) throw new Error(`Not an exact version: ${version}`)
   const target = join(dir, version)

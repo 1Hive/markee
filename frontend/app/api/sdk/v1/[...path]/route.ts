@@ -7,7 +7,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { isHex, type Hex } from 'viem';
 import { createHash } from 'node:crypto';
 import { executeAdmin, operationStatus } from '@/lib/sdk/operations';
-import { snapshot, resolvePlacement } from '@/lib/sdk/snapshot';
+import { snapshot, resolvePlacement, withBeta17BidStep } from '@/lib/sdk/snapshot';
 import { findSafeExecution, prepare, verifyEnvelope, verifyTransaction } from '@/lib/sdk/transactions';
 import { address, object, parseAction, placement, SDKError } from '@/lib/sdk/validation';
 import { readLimitedJsonBody, RequestBodyTooLargeError } from '@/lib/sdk/gardens/body';
@@ -72,7 +72,7 @@ async function handle(request: NextRequest, context: { params: Promise<{ path: s
           } catch { /* Diagnostics must never change the response. */ }
         }
         await observeSdkClient(data.chainId === 8453 ? data.board : null, search.get('client'), request.headers.get('origin'));
-        return cors(NextResponse.json(data), request);
+        return cors(NextResponse.json(await withBeta17BidStep(data, search.get('client'))), request);
       }
       if (path === 'community') return cors(await community.GET(request), request);
       if (path === 'community/quote') return cors(await quote.GET(request), request);
