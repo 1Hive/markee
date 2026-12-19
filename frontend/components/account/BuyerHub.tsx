@@ -21,6 +21,7 @@ import { CANONICAL_CHAIN, CANONICAL_CHAIN_ID } from '@/lib/contracts/addresses'
 import { TopDawgPartnerStrategyABI } from '@/lib/contracts/abis'
 import { STREAMING_BASE, ETHX_WRAP_ABI, formatRunway, runwaySeconds } from '@/lib/superfluid/streaming'
 import { LEGACY_STREAMS_NOTE, StopLegacyStream } from '@/components/account/StopLegacyStream'
+import { ConnectRefunds } from '@/components/account/ConnectRefunds'
 import { formatTransactionError, formatReceiptError } from '@/lib/transactionErrors'
 import { MONO, PINK, GREEN, BG, BG2, TEXT, TEXT2, MUTED, BORDER, SANS, AMBER, DANGER, CARD_BG, PURPLE } from '@/lib/design-tokens'
 import type { BestBuy, FundedMessage, MyMessage } from '@/components/account/types'
@@ -242,6 +243,7 @@ export function StreamBalanceCard({ snapshot: data, failed, ethPrice, onRetry, o
   return (
     <section style={{ background: CARD_BG, border: `1px solid ${BORDER}`, borderRadius: 14, overflow: 'hidden' }}>
       <PanelHead label="Stream Balance" sub="Pays for your Rent bids while they're winning." />
+      {data && <ConnectRefunds streams={[...streams, ...(data.legacyStreams ?? [])]} onDone={onChanged} />}
       {failed && !data ? (
         <div style={{ padding: '16px 18px', display: 'flex', alignItems: 'center', gap: 12, fontSize: 13, color: DANGER }}>
           Could not load your stream balance.
