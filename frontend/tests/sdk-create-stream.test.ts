@@ -85,9 +85,24 @@ test('combined creation binds one Superfluid authorization and the purchase, sim
   assert.equal(legacy.transaction.value, '0x0');
 
   const legacyCreate = { kind: 'create', message: 'Old create', name: '' } as const;
+  const beta17 = await prepare(placement, account, legacyCreate, 'standard', 'markee-sdk@0.1.0-beta.17');
+  assert.equal(legacy.review.title, 'Create your rental message');
+  assert.equal(beta17.review.title, 'Step 1 of 2 — Create your message');
+  assert.match(beta17.review.reward, /After your message is created, click Review Payment again/);
+  assert.match(beta17.review.reward, /You have 1 native ETH\. Estimated gas for this step is 0\.000000000000375 ETH\./);
+  assert.deepEqual(beta17.transaction, legacy.transaction);
   balance = 0n;
   accountCode = '0x';
-  await assert.rejects(prepare(placement, account, legacyCreate), { code: 'INSUFFICIENT_GAS' });
+  await assert.rejects(prepare(placement, account, legacyCreate), {
+    code: 'INSUFFICIENT_GAS',
+    message: 'You have 0 native ETH. Estimated gas is 0.000000000000375 ETH. You need 0.000000000000375 more ETH.',
+  });
+  balance = 200000n;
+  await assert.rejects(prepare(placement, account, { kind: 'wrap', amount: '100000' }), {
+    code: 'INSUFFICIENT_GAS',
+    message: 'You have 0.0000000000002 native ETH. Estimated gas is 0.000000000000375 ETH. The transaction also sends 0.0000000000001 ETH. You need 0.000000000000275 more ETH.',
+  });
+  balance = 0n;
   accountCode = '0x6000';
   assert.equal((await prepare(placement, account, legacyCreate)).transaction.value, '0x0');
   // Smart accounts that are not Safes, and EIP-7702 delegated EOAs, pay their own gas.

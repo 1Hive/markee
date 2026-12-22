@@ -49,6 +49,7 @@ function samePlatformPlacement(a: Placement | undefined, b: Placement): boolean 
 
 // Rabby Safe proposals with approvals go through Safe MultiSend as a delegatecall. Rabby's preview
 // simulates that batch as a plain call, which MultiSend rejects by design, so it reports a failure.
+// Keep in sync with RABBY_MULTISEND_PREVIEW_NOTE in frontend/lib/tx/safeMultiSend.ts.
 const RABBY_MULTISEND_PREVIEW_NOTE = 'Rabby\'s preview may say "Simulation failed: MultiSend should only be called via delegatecall". That is expected: Rabby previews this batch as a plain call, and your Safe runs it as a delegatecall, as Safe batches always do. You can sign it.';
 
 export class MarkeeModal {

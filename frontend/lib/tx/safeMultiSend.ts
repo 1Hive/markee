@@ -50,6 +50,7 @@ export function safeMultiSendRequest(safe: Address, calls: ContractCall[]) {
 // Shown only while a Safe connected through Rabby reviews a MultiSend batch. Rabby's preview simulates
 // the batch as a plain call to MultiSend, which reverts by design ("MultiSend should only be called via
 // delegatecall"); the Safe executes it as a delegatecall, so the transaction itself succeeds.
+// Keep in sync with RABBY_MULTISEND_PREVIEW_NOTE in packages/sdk/src/modal.ts (the SDK cannot import it).
 export const RABBY_MULTISEND_PREVIEW_NOTE = 'Rabby\'s preview may say "Simulation failed: MultiSend should only be called via delegatecall". That is expected: Rabby previews this batch as a plain call, and your Safe runs it as a delegatecall, as Safe batches always do. You can sign it.'
 
 // Rabby only: other wallets may drop `operation`, and a plain call to MultiSend would fail after the

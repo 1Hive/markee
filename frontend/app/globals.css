@@ -164,7 +164,7 @@ img.emoji {
   position: absolute; bottom: -16px; left: 50%; display: inline-flex; align-items: center; gap: 8px;
   background: #F897FE; color: #060A2A;
   font-family: var(--font-jetbrains-mono), 'JetBrains Mono', monospace;
-  font-weight: 700; font-size: 13px; padding: 3px 18px 3px 3px; border-radius: 8px;
+  font-weight: 700; font-size: 13px; padding: 3px 18px; border-radius: 8px;
   white-space: nowrap; box-shadow: 0 8px 28px rgba(248,151,254,0.42);
   transition: opacity 180ms ease, transform 180ms ease; pointer-events: none; z-index: 3;
   opacity: 0; transform: translateX(-50%) translateY(4px);

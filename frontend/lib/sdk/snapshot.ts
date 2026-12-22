@@ -2,7 +2,7 @@ import type { ModerationSeverity } from '../moderation/severity';
 import { automaticDeps, autoEnabled, checkDraft, evaluateObservedBatch, unapprovedVerdict } from '../moderation/automatic';
 import { impersonatesWallet } from '../moderation/author-name';
 import { flagKey } from '../moderation/server';
-import { getAddress, parseAbi, zeroAddress, type Abi, type Address, type PublicClient } from 'viem';
+import { getAddress, parseAbi, parseAbiItem, zeroAddress, type Abi, type Address, type PublicClient } from 'viem';
 import type { CommunityState, Entry, Placement, Snapshot, WalletState } from '../../../packages/sdk/src/types';
 import { MARKEE_TOKEN, V14_FACTORIES } from '../contracts/addresses';
 import { boardABI, cfaABI, gdaABI, messageABI, poolABI, tokenABI } from './abi';
@@ -238,6 +238,31 @@ export async function snapshot(p: Placement, account?: Address, offset?: number,
     }
   }
   return withholdImpersonatingNames(await applySnapshotModeration(result, severity));
+}
+
+// Beta.17 puts snapshot notices directly below its receipt banner, before the bid form.
+export async function withBeta17BidStep(data: Snapshot, client: string | null): Promise<Snapshot> {
+  const wallet = data.wallet;
+  if (client !== 'markee-sdk@0.1.0-beta.17' || data.strategy !== 'rent' || !data.board ||
+      !wallet || wallet.flowRate !== '0' || data.freshness?.stale) return data;
+
+  let hasMessage = data.entries.some(entry => same(entry.owner, wallet.address));
+  // A new zero-bid message can be off the ranked page. Check recent creations at the same
+  // block as the wallet snapshot so the post-confirmation screen still gets its instruction.
+  if (!hasMessage && data.nextOffset !== null) {
+    const block = BigInt(data.blockNumber);
+    const logs = await getEnvPublicClient(data.chainId).getLogs({
+      address: data.board,
+      event: parseAbiItem('event MarkeeCreated(address indexed markeeAddress, address indexed owner, string message, string name)'),
+      args: { owner: wallet.address }, fromBlock: block > 99n ? block - 99n : 0n, toBlock: block,
+    }).catch(() => []);
+    hasMessage = logs.length > 0;
+  }
+  if (!hasMessage) return data;
+  return { ...data, warnings: [
+    'Step 2 of 2 — Start your monthly bid. Your message is on the board. Click Review Payment, then confirm in your wallet to start streaming.',
+    ...data.warnings,
+  ] };
 }
 
 // A display name that could pass as another wallet (an ENS name, or an address that is not the owner's)

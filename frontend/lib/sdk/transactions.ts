@@ -81,7 +81,7 @@ export function draftModeration(action: Action, severity: ModerationSeverity, cu
   return undefined;
 }
 
-export async function prepare(p: Placement, account: Address, requested: Action, severity: ModerationSeverity = 'standard'): Promise<PreparedAction> {
+export async function prepare(p: Placement, account: Address, requested: Action, severity: ModerationSeverity = 'standard', clientMarker?: string | null): Promise<PreparedAction> {
   const resolved = await resolvePlacement(p);
   if (!resolved.board) throw new SDKError('INACTIVE_COMMUNITY', 'Activate the community Markee first.', 409);
   const current = await boardContext(resolved.chainId, resolved.board, p.kind !== 'board');
@@ -251,7 +251,9 @@ export async function prepare(p: Placement, account: Address, requested: Action,
   const gas = (estimated * 125n + 99n) / 100n;
   const cost = (gas + prerequisiteGas) * gasPrice;
   if (balance < value + cost && await needsGasReserve()) {
-    throw new SDKError('INSUFFICIENT_GAS', 'Keep enough native ETH for this transaction and network fees.');
+    const payment = value > 0n ? ` The transaction also sends ${formatEther(value)} ETH.` : '';
+    throw new SDKError('INSUFFICIENT_GAS',
+      `You have ${formatEther(balance)} native ETH. Estimated gas is ${formatEther(cost)} ETH.${payment} You need ${formatEther(value + cost - balance)} more ETH.`);
   }
   let estimatedTokens: string | undefined;
   if (c.revnetEnabled && ((c.strategy === 'sale' && (action.kind === 'create' || action.kind === 'fund')) || action.kind === 'stream' || action.kind === 'create-stream')) {
@@ -264,6 +266,16 @@ export async function prepare(p: Placement, account: Address, requested: Action,
   const plan = prerequisites.length ? { prerequisites } : {};
   const id = signEnvelope({ ...plan, transaction, placement: p, action: requested, expiresAt, token: c.token, board: c.board, issuedAt: Date.now() });
   lines.push(`Native ETH sent: ${formatEther(value)} ETH`, `Network: ${resolveClientChain(c.chainId).name}`, `Recipient: ${to}`);
+  if (c.strategy === 'rent' && clientMarker === 'markee-sdk@0.1.0-beta.17' && (action.kind === 'create' || action.kind === 'stream')) {
+    const gasSummary = `You have ${formatEther(balance)} native ETH. Estimated gas for this step is ${formatEther(cost)} ETH.`;
+    if (action.kind === 'create') {
+      title = 'Step 1 of 2 — Create your message';
+      // Beta.17 renders reward in its creation callout and hides review.lines for a zero-value create.
+      reward = `After your message is created, click Review Payment again and confirm in your wallet to start your monthly bid. ${gasSummary}`;
+    } else {
+      lines.push(gasSummary);
+    }
+  }
   // Routing is display-only and optional. The signed payment is unchanged.
   let paymentRouting: PreparedAction['review']['paymentRouting'];
   if (action.kind === 'stream' || action.kind === 'create-stream' || action.kind === 'fund' || action.kind === 'create' && value > 0n) {
