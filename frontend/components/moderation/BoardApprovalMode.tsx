@@ -47,12 +47,12 @@ export function BoardApprovalMode({ board, canEdit }: { board: string; canEdit: 
     <div style={{ fontFamily: SANS }}>
       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 16 }}>
         <span style={{ fontSize: 13.5, color: requireApproval ? TEXT : TEXT2 }}>
-          {requireApproval ? 'Messages need approval before purchase' : 'Anyone can buy a message right away'}
+          Require moderator approval before a new message appears
         </span>
         <button
           role="switch"
           aria-checked={requireApproval}
-          aria-label="Require approval before purchase"
+          aria-label="Require moderator approval before a new message appears"
           disabled={!canEdit || busy}
           onClick={toggle}
           style={{ width: 42, height: 24, flexShrink: 0, borderRadius: 99, border: `1px solid ${requireApproval ? PINK : BORDER}`, background: requireApproval ? `${PINK}33` : 'transparent', position: 'relative', cursor: canEdit && !busy ? 'pointer' : 'not-allowed', opacity: busy ? 0.6 : 1, padding: 0 }}
@@ -62,7 +62,7 @@ export function BoardApprovalMode({ board, canEdit }: { board: string; canEdit: 
       </div>
       {requireApproval && (
         <p style={{ margin: '8px 0 0', color: MUTED, fontSize: 12.5, lineHeight: 1.5 }}>
-          Requests appear at the top of your moderation queue. A message published without approval is not shown until you approve it there.
+          Messages that need approval show at the top of your moderation queue.
         </p>
       )}
       {!canEdit && <p style={{ margin: '8px 0 0', color: MUTED, fontSize: 12.5 }}>Only this Markee&apos;s admin wallet can change this.</p>}

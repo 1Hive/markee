@@ -56,12 +56,12 @@ test('the owner switches approval on and the live message stays', async ({ page 
   // Two first loads on a cold fork (the dashboard listing, then the board page) can outlast one test budget.
   test.slow()
   const drawer = await openDrawer(page)
-  const toggle = drawer.getByRole('switch', { name: 'Require approval before purchase' })
+  const toggle = drawer.getByRole('switch', { name: 'Require moderator approval before a new message appears' })
   await expect(toggle).toHaveAttribute('aria-checked', 'false')
-  await expect(drawer.getByText('Anyone can buy a message right away')).toBeVisible()
+  await expect(drawer.getByText('Messages that need approval show at the top of your moderation queue.')).toHaveCount(0)
   await toggle.click()
   await expect(toggle).toHaveAttribute('aria-checked', 'true', { timeout: TX_TIMEOUT })
-  await expect(drawer.getByText('Messages need approval before purchase')).toBeVisible()
+  await expect(drawer.getByText('Messages that need approval show at the top of your moderation queue.')).toBeVisible()
   await shot(page, '01-owner-toggle-on')
   expect(await (await page.request.get(`/api/boards/approval?board=${board}`)).json()).toEqual({ requireApproval: true, lastApproved: { message: FIRST, name: '' } })
 

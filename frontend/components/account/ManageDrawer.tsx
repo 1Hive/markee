@@ -1,13 +1,13 @@
 'use client'
 
-// Right-side Manage drawer for one of the wallet's Markees: Integrated Sites, per-board Moderators,
+// Right-side Manage drawer for one of the wallet's Markees: Embedded Sites, per-board Moderators,
 // Markee Settings (contract setters) and Transfer Admin.
 
 import { useEffect, useState } from 'react'
 import { useAccount, useReadContract } from 'wagmi'
 import { useWalletAuthFetch } from '@/hooks/useWalletAuthFetch'
 import type { Abi } from 'viem'
-import { ArrowUpRight, ExternalLink, Eye, EyeOff, Info, Link2 } from 'lucide-react'
+import { ArrowUpRight, ExternalLink, Eye, EyeOff, Info, Link2, RefreshCw } from 'lucide-react'
 import { StrategyBadge } from '@/components/StrategyBadge'
 import { AdminSettingRow } from '@/components/leaderboard/AdminSettingRow'
 import { TwoStepAdminTransfer } from '@/components/leaderboard/TwoStepAdmin'
@@ -80,7 +80,7 @@ function SyncTag({ status }: { status: FileSyncStatus }) {
 }
 
 function IntegrationRow({ board, it, featured, chosen, views, reportingTip, sync, canEdit, onChanged, onFeaturedChanged }: { board: string; it: Integration; featured: boolean; chosen: boolean; views: number | 'unavailable' | null; reportingTip: string | null; sync?: FileSyncStatus; canEdit: boolean; onChanged: () => void; onFeaturedChanged: () => void }) {
-  const [state, setState] = useState<'idle' | 'confirm' | 'removing' | 'verifying' | 'featuring'>('idle')
+  const [state, setState] = useState<'idle' | 'confirm' | 'removing' | 'verifying' | 'featuring' | 'refreshing'>('idle')
   const [error, setError] = useState<string | null>(null)
   const walletFetch = useWalletAuthFetch()
   const { address = '' } = useAccount()
@@ -140,6 +140,32 @@ function IntegrationRow({ board, it, featured, chosen, views, reportingTip, sync
     }
   }
 
+  // Rewrites the billboard in a verified GitHub file now instead of waiting for the cron. The route
+  // syncs every verified file on the board; this row reports its own file's result.
+  const refresh = async () => {
+    if (!it.file) return
+    const file = it.file
+    setState('refreshing')
+    setError(null)
+    try {
+      const res = await fetch('/api/github/update-markee-file', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ leaderboardAddress: board }),
+      })
+      const body = await res.json().catch(() => null) as { error?: string; results?: Array<{ repoFullName: string; filePath: string; success: boolean; unchanged?: boolean; error?: string }> } | null
+      const mine = body?.results?.find(r => r.repoFullName === file.repoFullName && r.filePath === file.filePath)
+      if (!res.ok || !mine) throw new Error(body?.error ?? `HTTP ${res.status}`)
+      if (!mine.success) throw new Error(mine.error ?? 'Sync failed')
+      toast(mine.unchanged ? 'Already up to date' : 'GitHub file refreshed')
+    } catch (e) {
+      setError(e instanceof Error && e.message ? e.message : 'Could not refresh this file.')
+    } finally {
+      setState('idle')
+      onFeaturedChanged()
+    }
+  }
+
   // key: this integration, or null to go back to the most viewed one.
   const setFeatured = async (key: string | null) => {
     setState('featuring')
@@ -190,6 +216,7 @@ function IntegrationRow({ board, it, featured, chosen, views, reportingTip, sync
           state === 'removing' ? <WalletPending label="Removing…" />
           : state === 'featuring' ? <WalletPending label="Saving…" />
           : state === 'verifying' ? <WalletPending label="Checking…" />
+          : state === 'refreshing' ? <WalletPending label="Refreshing…" />
           : state === 'confirm' ? (
             <span style={{ display: 'inline-flex', gap: 8, alignItems: 'center' }}>
               <button onClick={() => setState('idle')} style={textBtn(TEXT2)}>Cancel</button>
@@ -198,6 +225,11 @@ function IntegrationRow({ board, it, featured, chosen, views, reportingTip, sync
           ) : (
             <>
               {unverifiedFile && <button onClick={verify} style={textBtn(PINK)}>Verify</button>}
+              {it.file && !unverifiedFile && (
+                <button onClick={refresh} title="Write the current message to this GitHub file now" aria-label={`Refresh ${it.label}`} style={{ ...textBtn(TEXT2), display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+                  <RefreshCw size={12} /> Refresh
+                </button>
+              )}
               {!featured && !unverifiedFile && <button onClick={() => setFeatured(it.key)} style={textBtn(PINK)}>Feature</button>}
               {featured && chosen && <button onClick={() => setFeatured(null)} title="Feature whichever site gets the most views" style={textBtn(TEXT2)}>Use most viewed</button>}
               <button onClick={() => setState('confirm')} style={textBtn(DANGER)}>
@@ -359,7 +391,7 @@ export function ManageDrawer({ lb, ethPrice, activeAddress, onClose, onAddToSite
         </div>
 
         <div style={{ flex: 1, overflowY: 'auto' }}>
-          <DrawerSection title="Integrated Sites">
+          <DrawerSection title="Embedded Sites">
             {integrations.length === 0 && <div style={{ fontSize: 13, color: MUTED, padding: '12px 0', borderTop: `1px solid ${BORDER}` }}>Not on any site yet.</div>}
             {integrations.map(it => (
               <IntegrationRow
@@ -393,7 +425,7 @@ export function ManageDrawer({ lb, ethPrice, activeAddress, onClose, onAddToSite
           )}
 
           {!isLegacyFixed && (
-            <DrawerSection title="Message Approval" sub="Optional. Buyers ask first and pay only after a moderator approves their message.">
+            <DrawerSection title="Message Approval">
               <BoardApprovalMode board={lb.address} canEdit={isAdmin} />
             </DrawerSection>
           )}

@@ -60,7 +60,7 @@ test('the board shows in Your Markees once it is on a site', async ({ page }) =>
   await kv(['SET', `oi:meta:${board.toLowerCase()}`, JSON.stringify({ verifiedUrls: ['https://example.com'], verifiedUrl: 'https://example.com', status: 'verified' })])
   await kv(['DEL', 'cache:forsale:leaderboards', 'sdk:snapshots:v1:listings:cache:forsale:leaderboards'])
   const drawer = await openDrawer(page)
-  await expect(drawer.getByText('Integrated Sites')).toBeVisible()
+  await expect(drawer.getByText('Embedded Sites')).toBeVisible()
 })
 
 test('change the minimum price', async ({ page }) => {
