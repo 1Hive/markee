@@ -56,7 +56,7 @@ test('the owner switches approval on and the live message stays', async ({ page 
   // Two first loads on a cold fork (the dashboard listing, then the board page) can outlast one test budget.
   test.slow()
   const drawer = await openDrawer(page)
-  const toggle = drawer.getByRole('switch', { name: 'Require moderator approval before a new message appears' })
+  const toggle = drawer.getByRole('switch', { name: "Approval Required: messages don't show until approved" })
   await expect(toggle).toHaveAttribute('aria-checked', 'false')
   await expect(drawer.getByText('Messages that need approval show at the top of your moderation queue.')).toHaveCount(0)
   await toggle.click()

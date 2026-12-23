@@ -454,7 +454,7 @@ export function ServedOnCell({ entry, loading, boardAddress, onAddToSite, onGitH
     <div ref={ref} style={{ position: 'relative', display: 'flex', alignItems: 'center', gap: 6, minWidth: 0 }}>
       <button
         onClick={() => setOpen(v => !v)}
-        aria-label={open ? 'Hide integrations' : 'Show all integrations'}
+        aria-label={open ? 'Hide embeds' : 'Show all embeds'}
         style={{ flexShrink: 0, display: 'flex', alignItems: 'center', justifyContent: 'center', width: 22, height: 22, background: 'transparent', border: `1px solid ${BORDER}`, borderRadius: 6, color: MUTED, cursor: 'pointer' }}
       >
         <ChevronDown size={13} style={{ transform: open ? 'rotate(180deg)' : 'none', transition: 'transform 150ms' }} />

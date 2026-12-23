@@ -70,20 +70,20 @@ async function probe(endpoint: URL): Promise<IntegrationHealth> {
   try {
     const res = await healthDeps.fetch(endpoint, { headers: { Accept: 'application/json', 'User-Agent': 'Markee-Health/1.0' }, maxBytes: 64 * 1024, timeoutMs: 8_000 })
     if (res.status === 404) {
-      return { overall: 'unknown', message: 'Health endpoint not found. The integration may not have implemented /api/markee/health yet.' }
+      return { overall: 'unknown', message: 'Health endpoint not found. The embed may not have implemented /api/markee/health yet.' }
     }
     if (res.status < 200 || res.status >= 300) {
       return { overall: 'error', message: `Integration health endpoint returned HTTP ${res.status}` }
     }
     let data: unknown
     try { data = JSON.parse(res.body.toString('utf8')) } catch {
-      return { overall: 'error', message: 'Integration health endpoint did not return JSON' }
+      return { overall: 'error', message: 'Embed health endpoint did not return JSON' }
     }
     return normalizeHealth(data, res.headers['x-vercel-id'] ? 'vercel' : 'unknown')
   } catch (error) {
-    if (error instanceof PublicFetchError && error.code === 'TIMEOUT') return { overall: 'error', message: 'Integration health endpoint timed out' }
-    if (error instanceof PublicFetchError && error.code === 'PRIVATE_ADDRESS') return { overall: 'error', message: 'Integration site must resolve to public addresses' }
-    return { overall: 'error', message: 'Could not reach integration health endpoint' }
+    if (error instanceof PublicFetchError && error.code === 'TIMEOUT') return { overall: 'error', message: 'Embed health endpoint timed out' }
+    if (error instanceof PublicFetchError && error.code === 'PRIVATE_ADDRESS') return { overall: 'error', message: 'Embed site must resolve to public addresses' }
+    return { overall: 'error', message: 'Could not reach embed health endpoint' }
   }
 }
 

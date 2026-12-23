@@ -1,13 +1,13 @@
 'use client'
 
 // Right-side Manage drawer for one of the wallet's Markees: Embedded Sites, per-board Moderators,
-// Markee Settings (contract setters) and Transfer Admin.
+// Settings (approval mode and contract setters) and Transfer Admin.
 
 import { useEffect, useState } from 'react'
 import { useAccount, useReadContract } from 'wagmi'
 import { useWalletAuthFetch } from '@/hooks/useWalletAuthFetch'
 import type { Abi } from 'viem'
-import { ArrowUpRight, ExternalLink, Eye, EyeOff, Info, Link2, RefreshCw } from 'lucide-react'
+import { ArrowUpRight, ExternalLink, Eye, EyeOff, Link2, RefreshCw } from 'lucide-react'
 import { StrategyBadge } from '@/components/StrategyBadge'
 import { AdminSettingRow } from '@/components/leaderboard/AdminSettingRow'
 import { TwoStepAdminTransfer } from '@/components/leaderboard/TwoStepAdmin'
@@ -42,26 +42,6 @@ function DrawerSection({ title, sub, children }: { title: string; sub?: string; 
       {sub && <p style={{ margin: '4px 0 0', fontSize: 13, color: MUTED, lineHeight: 1.5, maxWidth: '52ch' }}>{sub}</p>}
       <div style={{ marginTop: 12 }}>{children}</div>
     </section>
-  )
-}
-
-function FeaturedTag() {
-  const [open, setOpen] = useState(false)
-  const tip = "This integration is displayed in the Marketplace and on the Markee's public page."
-  return (
-    <span
-      tabIndex={0}
-      aria-label={`Featured: ${tip}`}
-      onMouseEnter={() => setOpen(true)} onMouseLeave={() => setOpen(false)} onFocus={() => setOpen(true)} onBlur={() => setOpen(false)}
-      style={{ position: 'relative', display: 'inline-flex', alignItems: 'center', gap: 5, fontFamily: MONO, fontSize: 10, color: PINK, letterSpacing: 0.8, textTransform: 'uppercase', border: '1px solid rgba(248,151,254,0.45)', borderRadius: 99, padding: '2px 8px', cursor: 'default', outline: 'none' }}
-    >
-      Featured <Info size={10} />
-      {open && (
-        <span role="tooltip" style={{ position: 'absolute', bottom: 'calc(100% + 8px)', right: 0, zIndex: 20, width: 230, background: BG2, border: `1px solid ${BORDER}`, borderRadius: 8, padding: '8px 10px', fontFamily: SANS, fontSize: 12, fontWeight: 500, letterSpacing: 0, textTransform: 'none', color: TEXT2, lineHeight: 1.45, boxShadow: '0 10px 30px rgba(0,0,0,0.5)' }}>
-          {tip}
-        </span>
-      )}
-    </span>
   )
 }
 
@@ -114,7 +94,7 @@ function IntegrationRow({ board, it, featured, chosen, views, reportingTip, sync
       toast('Site removed')
       onChanged()
     } catch (e) {
-      if (!isUserRejection(e)) setError(e instanceof Error && e.message ? e.message : 'Could not remove this integration.')
+      if (!isUserRejection(e)) setError(e instanceof Error && e.message ? e.message : 'Could not remove this embed.')
       setState('idle')
     }
   }
@@ -199,7 +179,6 @@ function IntegrationRow({ board, it, featured, chosen, views, reportingTip, sync
             <Link2 size={13} />
           </a>
         </span>
-        {featured && !unverifiedFile && <FeaturedTag />}
         {it.file && !unverifiedFile && sync && <SyncTag status={sync} />}
         {unverifiedFile && <span style={{ fontFamily: MONO, fontSize: 10, letterSpacing: 0.8, textTransform: 'uppercase', color: MUTED, border: '1px solid rgba(138,143,191,0.35)', borderRadius: 99, padding: '1px 7px' }}>Not verified</span>}
         {views === 'unavailable' && (
@@ -411,7 +390,7 @@ export function ManageDrawer({ lb, ethPrice, activeAddress, onClose, onAddToSite
             {verifying && <VerifyUrl board={lb.address} verifiedUrls={lb.verifiedUrls?.length ? lb.verifiedUrls : (lb as WebsiteLeaderboard).verifiedUrl ? [(lb as WebsiteLeaderboard).verifiedUrl!] : []} onCancel={() => setVerifying(false)} onVerified={() => { setVerifying(false); onSuccess() }} />}
             <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 10, marginTop: 16, flexWrap: 'wrap' }}>
               <button onClick={onAddToSite} style={pinkOutline}>Add to Your Site</button>
-              {isAdmin && !verifying && <button onClick={() => setVerifying(true)} style={ghostBtn}>Verify New Integration</button>}
+              {isAdmin && !verifying && <button onClick={() => setVerifying(true)} style={ghostBtn}>Verify New Embed</button>}
             </div>
           </DrawerSection>
 
@@ -424,19 +403,14 @@ export function ManageDrawer({ lb, ethPrice, activeAddress, onClose, onAddToSite
             </DrawerSection>
           )}
 
-          {!isLegacyFixed && (
-            <DrawerSection title="Message Approval">
-              <BoardApprovalMode board={lb.address} canEdit={isAdmin} />
-            </DrawerSection>
-          )}
-
-          <DrawerSection title="Markee Settings">
+          <DrawerSection title="Settings">
             {!isAdmin ? (
               <p style={{ margin: 0, color: MUTED, fontSize: 13 }}>Only this Markee&apos;s admin wallet can change these.</p>
             ) : isLegacyFixed ? (
               <p style={{ margin: 0, color: MUTED, fontSize: 13 }}>Admin settings aren&apos;t available for legacy boards from this dashboard.</p>
             ) : (
               <>
+                <BoardApprovalMode board={lb.address} canEdit={isAdmin} />
                 {settings.minPrice && settings.setMinPrice && (
                   <AdminSettingRow
                     label="Minimum Price" contractAddress={contractAddress} abi={abi} getterName={settings.minPrice} setterName={settings.setMinPrice} inputType="uint256"

@@ -388,7 +388,7 @@ function CondensedFAQ() {
       question: "When can I integrate Markee?",
       answer: (
         <div className="space-y-2">
-          <p>Markee is now live, with our first integrations under construction. If you run a website, community platform, or digital organization, reach out to and sign up to join the waitlist.</p>
+          <p>Markee is now live, with our first embeds under construction. If you run a website, community platform, or digital organization, reach out to and sign up to join the waitlist.</p>
           <p className="mt-3"><Link href="/create-a-markee" className="text-soft-pink hover:underline font-semibold">Create a Markee</Link> to see existing platforms, or contact us to get started.</p>
         </div>
       )

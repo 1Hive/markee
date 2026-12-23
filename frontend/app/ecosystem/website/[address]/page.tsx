@@ -367,7 +367,7 @@ function WebsiteLeaderboard({ leaderboardAddress }: { leaderboardAddress: `0x${s
             <div className="flex items-center justify-between mb-4">
               <div className="flex items-center gap-2">
                 <CheckCircle2 size={15} className="text-[#1DB227]" />
-                <h2 className="text-sm font-semibold text-[#8A8FBF] uppercase tracking-wider">Verified integrations</h2>
+                <h2 className="text-sm font-semibold text-[#8A8FBF] uppercase tracking-wider">Verified embeds</h2>
               </div>
               <button
                 onClick={() => setVerifyModalOpen(true)}

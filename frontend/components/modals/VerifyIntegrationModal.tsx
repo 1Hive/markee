@@ -98,7 +98,7 @@ export function VerifyIntegrationModal({
             <Globe2 size={17} className="text-[#F897FE]" />
           </div>
           <div>
-            <h2 className="text-[#EDEEFF] font-bold text-base">Verify Integration</h2>
+            <h2 className="text-[#EDEEFF] font-bold text-base">Verify Embed</h2>
             <p className="text-[#8A8FBF] text-xs truncate">{leaderboard.name}</p>
           </div>
         </div>
@@ -171,7 +171,7 @@ export function VerifyIntegrationModal({
             {verifying ? (
               <><Loader2 size={15} className="animate-spin" /> Checking...</>
             ) : (
-              'Verify Integration'
+              'Verify Embed'
             )}
           </button>
         </div>

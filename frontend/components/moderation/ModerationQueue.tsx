@@ -119,7 +119,7 @@ export function ModerationItemRow({ item, board, onReview, selected, onSelect }:
     setError(null)
     try {
       await onReview(action, [item.markee])
-      toast(action === 'flag' ? 'Message flagged' : 'Message approved on Markee and SDK integrations')
+      toast(action === 'flag' ? 'Message flagged' : 'Message approved on Markee and SDK embeds')
     } catch (e) {
       if (!isUserRejection(e)) setError('That review did not go through. Try again.')
       setBusy(false)
@@ -182,7 +182,7 @@ function FlaggedRow({ item, board, onReview }: { item: ModerationItem; board: Qu
     setError(null)
     try {
       await onReview(item.automatic ? 'false-positive' : 'unflag', [item.markee])
-      toast(item.automatic ? 'False positive approved on Markee and SDK integrations' : 'Message unflagged')
+      toast(item.automatic ? 'False positive approved on Markee and SDK embeds' : 'Message unflagged')
     } catch (e) {
       if (!isUserRejection(e)) setError('That review did not go through. Try again.')
       setBusy(false)
@@ -200,7 +200,7 @@ function FlaggedRow({ item, board, onReview }: { item: ModerationItem; board: Qu
           </span>
         </SignLink>
         <div style={{ display: 'flex', gap: 10, marginTop: 4, fontSize: 12, color: MUTED, flexWrap: 'wrap' }}>
-          {item.automatic && <span>{item.automatic.siteState === 'visible' ? 'Approved on Markee only · Still hidden in SDK integrations' : `Automatic · ${item.automatic.reason || 'Matched automatic moderation rule'}`}</span>}
+          {item.automatic && <span>{item.automatic.siteState === 'visible' ? 'Approved on Markee only · Still hidden in SDK embeds' : `Automatic · ${item.automatic.reason || 'Matched automatic moderation rule'}`}</span>}
           {ago(item) && <span>{ago(item)}</span>}
           <BoardTag item={item} board={board} />
         </div>
@@ -280,7 +280,7 @@ function ConfirmApproveModal({ count, busy, error, onConfirm, onCancel }: { coun
           {count === 1 ? 'Approve the selected message?' : `Approve all ${count} selected ${noun}?`}
         </h2>
         <p style={{ margin: '8px 0 0', fontSize: 13, color: TEXT2, lineHeight: 1.5 }}>
-          They will show on Markee and every SDK integration of your boards. You can still flag them later.
+          They will show on Markee and every SDK embed of your boards. You can still flag them later.
         </p>
         {error && <div role="alert" style={{ marginTop: 10, fontSize: 12.5, color: DANGER }}>{error}</div>}
         <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8, marginTop: 18 }}>
@@ -347,7 +347,7 @@ export function ModerationQueue() {
     setBatchError(null)
     try {
       await reviewAndRefresh('approve', picked)
-      toast(picked.length === 1 ? 'Message approved on Markee and SDK integrations' : `${picked.length} messages approved on Markee and SDK integrations`)
+      toast(picked.length === 1 ? 'Message approved on Markee and SDK embeds' : `${picked.length} messages approved on Markee and SDK embeds`)
       setSelected(new Set())
       setConfirming(false)
     } catch (e) {

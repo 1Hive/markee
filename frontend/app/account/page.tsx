@@ -562,7 +562,7 @@ function StatusPill({ status }: { status: 'active' | 'draft' | 'pending' }) {
   const col = live ? GREEN : BLUE
   return (
     <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, padding: '4px 10px', borderRadius: 99, fontFamily: MONO, fontSize: 11, fontWeight: 600, letterSpacing: 0.5, background: `${col}1E`, border: `1px solid ${col}66`, color: col }}>
-      <GlowDot size={6} color={col} /> {live ? 'Active' : 'Integration Needed'}
+      <GlowDot size={6} color={col} /> {live ? 'Active' : 'Embed Needed'}
     </span>
   )
 }
