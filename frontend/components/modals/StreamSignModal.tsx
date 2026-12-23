@@ -41,6 +41,7 @@ import { ModeratedContent, ModeratedAuthor, FlagButton } from '@/components/mode
 import { useCreateStreamFlow, type CreateStreamCalc } from '@/hooks/useCreateStreamFlow'
 import { RABBY_MULTISEND_PREVIEW_NOTE } from '@/lib/tx/safeMultiSend'
 import { RefundConnectionNotice } from '@/components/modals/RefundConnectionNotice'
+import { RefundConnectActions, refundConnectStep, refundProgress } from '@/components/modals/RefundConnectStep'
 import { useOpenStreamFlow } from '@/hooks/useOpenStreamFlow'
 import { useMoveStreamFlow } from '@/hooks/useMoveStreamFlow'
 import { useUpdateStreamRateFlow } from '@/hooks/useUpdateStreamRateFlow'
@@ -462,6 +463,8 @@ export function StreamSignModal({ isOpen, onClose, board, initialView, initialTa
 
   // ── Write flows (called unconditionally; only one is active per view) ──────
   const createFlow = useCreateStreamFlow(boardAddress, isOpen)
+  const [skipConfirm, setSkipConfirm] = useState(false)
+  useEffect(() => { if (!isOpen) setSkipConfirm(false) }, [isOpen])
   const openFlow = useOpenStreamFlow(boardAddress, target?.address, isOpen)
   const moveFlow = useMoveStreamFlow(boardAddress, target?.address, isOpen)
   const rateFlow = useUpdateStreamRateFlow(boardAddress, isOpen)
@@ -806,8 +809,11 @@ export function StreamSignModal({ isOpen, onClose, board, initialView, initialTa
 
   // ── Success → refetch + close ────────────────────────────────────────────────
   const activeIsSuccess = view === 'list' ? createFlow.isSuccess : view === 'fund' ? (backsOther ? moveFlow.isSuccess : openFlow.isSuccess) : rateFlow.isSuccess
+  // A refund connect proposed to a Safe keeps the success panel up so its notice stays readable.
+  const holdOpen = view === 'list' && createFlow.refund.state === 'proposed'
   useEffect(() => {
     if (activeIsSuccess && isOpen) {
+      if (holdOpen) return
       const t = setTimeout(() => {
         refetchBoard()
         backToList()
@@ -855,17 +861,28 @@ export function StreamSignModal({ isOpen, onClose, board, initialView, initialTa
   // already covers the deposit, or a wallet that batches approve + action atomically (Safe, smart
   // wallets), the wallet asks for a single transaction. On a board that supports it, a batching
   // wallet also creates the message in that same transaction, leaving one step.
+  const purchased = createFlow.isSuccess || createFlow.purchaseConfirmed
   const createSteps = createFlow.combined ? [
     ...(createFlow.permissionStep ? [{ label: 'Authorize Stream & Buffer', done: createFlow.phase !== 'authorizing', active: createFlow.phase === 'authorizing' }] : []),
-    ...(createFlow.mode === 'sequential' ? [{ label: 'Approve Deposit', done: createFlow.phase === 'streaming' || createFlow.isSuccess, active: createFlow.phase === 'approving' }] : []),
-    { label: 'Create Message & Start Stream', done: createFlow.isSuccess, active: createFlow.phase === 'streaming' && !createFlow.isSuccess },
+    ...(createFlow.mode === 'sequential' ? [{ label: 'Approve Deposit', done: createFlow.phase === 'streaming' || purchased, active: createFlow.phase === 'approving' }] : []),
+    { label: 'Create Message & Start Stream', done: purchased, active: createFlow.phase === 'streaming' && !purchased },
+    ...refundConnectStep(createFlow.refund, purchased, createFlow.isSuccess),
   ] : [
     { label: 'Create Markee Message', done: createFlow.phase !== 'creating' && createFlow.phase !== 'idle', active: createFlow.phase === 'creating' },
     ...(createFlow.mode === 'sequential'
-      ? [{ label: 'Approve Deposit', done: createFlow.phase === 'streaming' || createFlow.isSuccess, active: createFlow.phase === 'approving' }]
+      ? [{ label: 'Approve Deposit', done: createFlow.phase === 'streaming' || purchased, active: createFlow.phase === 'approving' }]
       : []),
-    { label: calc.value > DISPLAY_DUST_WEI ? 'Deposit ETH & Start Stream' : 'Start Stream', done: createFlow.isSuccess, active: createFlow.phase === 'streaming' },
+    { label: calc.value > DISPLAY_DUST_WEI ? 'Deposit ETH & Start Stream' : 'Start Stream', done: purchased, active: createFlow.phase === 'streaming' && !purchased },
+    ...refundConnectStep(createFlow.refund, purchased, createFlow.isSuccess),
   ]
+  const refundText = view === 'list' ? refundProgress(createFlow.refund, createFlow.isPending) : null
+  // A purchase that still needs its refund connection cannot be closed without a deliberate skip, and
+  // closing a held success panel reports the success its timer skipped.
+  const requestClose = () => {
+    if (view === 'list' && createFlow.refund.outstanding) { setSkipConfirm(true); return }
+    onClose()
+    if (holdOpen && activeIsSuccess) { refetchBoard(); onSuccess?.() }
+  }
 
   // Same shape as createSteps' last two steps, just without "Create Markee Message" (the message
   // already exists) -- openFlow/moveFlow expose approving/submitting flags instead of a phase enum,
@@ -882,6 +899,7 @@ export function StreamSignModal({ isOpen, onClose, board, initialView, initialTa
 
   const txHeadline = view === 'list'
     ? (createFlow.isSuccess ? 'Success! Your message is live'
+      : refundText ? refundText.headline
       : createFlow.phase === 'creating' ? (createFlow.isPending ? 'Waiting for wallet…' : 'Creating your message…')
       : createFlow.phase === 'authorizing' ? (createFlow.isPending ? 'Waiting for wallet…' : 'Allowing stream creation…')
       : createFlow.phase === 'approving' ? (createFlow.isPending ? 'Waiting for wallet…' : 'Approving the deposit…')
@@ -900,6 +918,7 @@ export function StreamSignModal({ isOpen, onClose, board, initialView, initialTa
 
   const activeFlow = view === 'list' ? createFlow : view === 'fund' ? (backsOther ? moveFlow : openFlow) : rateFlow
   const txDetail = activeIsSuccess ? 'The sign will refresh in a moment.'
+    : refundText ? refundText.detail
     : !activeFlow.isPending ? 'Usually under 2 seconds on Base.'
     : view === 'list' && createFlow.multiSendPreview ? RABBY_MULTISEND_PREVIEW_NOTE
     : view === 'list' && createFlow.phase === 'authorizing' ? 'Allow this board to create your stream at the requested rate.'
@@ -941,18 +960,21 @@ export function StreamSignModal({ isOpen, onClose, board, initialView, initialTa
                 <Eye size={13} /> {totalViews.toLocaleString()}
               </span>
             )}
-            <button onClick={onClose} style={{ background: 'transparent', border: 'none', color: MUTED, fontSize: 22, cursor: 'pointer', lineHeight: 1, padding: 4, fontFamily: 'inherit' }}>×</button>
+            <button onClick={requestClose} style={{ background: 'transparent', border: 'none', color: MUTED, fontSize: 22, cursor: 'pointer', lineHeight: 1, padding: 4, fontFamily: 'inherit' }}>×</button>
           </div>
         </div>
 
         {/* ── Tx state panel ── */}
         {busy || activeIsSuccess ? (
-          <TxProgress
-            isSuccess={activeIsSuccess}
-            headline={txHeadline}
-            detail={txDetail}
-            steps={view === 'list' ? createSteps : view === 'fund' ? fundSteps : manageSteps}
-          />
+          <>
+            <TxProgress
+              isSuccess={activeIsSuccess}
+              headline={txHeadline}
+              detail={txDetail}
+              steps={view === 'list' ? createSteps : view === 'fund' ? fundSteps : manageSteps}
+            />
+            {view === 'list' && <RefundConnectActions refund={createFlow.refund} skipConfirm={skipConfirm} setSkipConfirm={setSkipConfirm} />}
+          </>
 
         ) : isWalletConnectionPending ? (
           <div style={{ padding: '48px 22px', textAlign: 'center', flex: 1 }}>
