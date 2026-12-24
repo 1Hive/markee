@@ -95,15 +95,17 @@ export function useModerationQueue() {
     }
   }, [addr, signMessageAsync, walletFetch, replaceFlagged, queryClient, queueQuery.data])
 
-  const reviewRequest = useCallback(async (request: ApprovalRequest, action: ApprovalReviewAction) => {
+  // A rejection can carry a reason, which the buyer sees with the request.
+  const reviewRequest = useCallback(async (request: ApprovalRequest, action: ApprovalReviewAction, reason?: string) => {
     if (!addr) return
+    const note = action === 'reject' ? reason?.trim() || undefined : undefined
     try {
       const timestamp = Math.floor(Date.now() / 1000)
       const response = await walletFetch(`${MODERATION_API}/requests/review`, {
         method: 'POST',
         address: addr,
-        body: { board: request.board, requester: request.requester, hash: request.hash, action, moderator: addr, timestamp },
-        message: () => approvalReviewMessage(request.board, request.requester, request.hash, action, timestamp),
+        body: { board: request.board, requester: request.requester, hash: request.hash, action, moderator: addr, timestamp, ...(note ? { reason: note } : {}) },
+        message: () => approvalReviewMessage(request.board, request.requester, request.hash, action, timestamp, note),
       })
       if (!response.ok) throw new Error((await response.json().catch(() => null))?.error || `HTTP ${response.status}`)
       queryClient.setQueryData<QueueResponse>(moderationQueueKey(addr), prev =>

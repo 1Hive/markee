@@ -1,6 +1,9 @@
 'use client'
 
 import { useMessageModeration } from '@/hooks/useMessageModeration'
+import { useBuyRequests } from '@/hooks/useBuyRequests'
+import { RequestToBuyModal } from '@/components/modals/RequestToBuyModal'
+import { ApprovedMessageNote } from '@/components/modals/ApprovedMessageNote'
 import { authorName } from '@/lib/moderation/author-name'
 
 import { useState, useEffect, useMemo, useRef } from 'react'
@@ -357,6 +360,11 @@ export function MarkeeSignModal({ isOpen, onClose, leaderboardAddress, initialVi
   const [hasUserEdited, setHasUserEdited] = useState(false)
   const [lastPreset, setLastPreset] = useState<'min' | 'max' | 'win' | null>(null)
   const [reviewOpen, setReviewOpen] = useState(false)
+  // On a board that requires approval, a new message is requested first (RequestToBuyModal) and only
+  // an approved one is bought, with its text locked. `requesting`: the buyer chose to ask for another.
+  const buyRequests = useBuyRequests(leaderboardAddress, isOpen)
+  const [requesting, setRequesting] = useState(false)
+  const locked = buyRequests.required && !requesting ? buyRequests.approved : null
 
   const { writeContract, data: hash, isPending, isError, error: writeError, reset, needsGasReserve } = useSponsoredWriteContract()
   // Sponsored (Privy embedded) wallets don't pay gas, so don't hold any ETH back for it.
@@ -413,9 +421,15 @@ export function MarkeeSignModal({ isOpen, onClose, leaderboardAddress, initialVi
     if (!isOpen) return
     appliedInitialTargetRef.current = false
     setView('list'); setTarget(null); setMessage(''); setName(''); setError(null); setHasUserEdited(false); setLastPreset(null)
-    setReviewOpen(false)
+    setReviewOpen(false); setRequesting(false)
     reset()
   }, [isOpen, reset])
+
+  // An approved request is bought exactly as approved.
+  useEffect(() => {
+    if (!locked || view !== 'list') return
+    setMessage(locked.message); setName(locked.name)
+  }, [locked, view])
 
   useEffect(() => {
     if (!isSuccess || !isOpen) return
@@ -616,22 +630,28 @@ export function MarkeeSignModal({ isOpen, onClose, leaderboardAddress, initialVi
 
   if (!isOpen) return null
 
+  // Wait for a page's jump into a message's Fund/Edit view before deciding the buyer must request.
+  const jumping = !!initialTargetAddress && !!initialView && !appliedInitialTargetRef.current
+  if (view === 'list' && buyRequests.required && !locked && !jumping && !isPending && !isConfirming && !isSuccess && !reviewOpen) {
+    return <RequestToBuyModal board={leaderboardAddress} requests={buyRequests} maxLen={maxLen} maxNameLen={maxNameLen} onClose={onClose} />
+  }
+
   const busy = isPending || isConfirming || (view === 'edit' && messageModeration.checking)
-  // Missing/invalid message and amount are validated on click (see handleBuyNew / handleAddFunds /
-  // handleUpdateMessage, which each setError and bail) -- matches create-a-markee's pattern of
-  // keeping the button clickable rather than disabling ahead of time. Insufficient balance is the
-  // one condition that actually blocks submission, so it disables the button proactively instead.
-  // Editing a message is free -- a leftover `amount` from a previous view shouldn't block it.
+  // A missing message disables the button up front, like an insufficient balance, with the reason on
+  // hover. Amount problems are still validated on click (handleBuyNew / handleAddFunds), which set an
+  // error and bail. Editing a message is free -- a leftover `amount` from a previous view shouldn't block it.
+  const blocksOnMessage = (view === 'list' || view === 'edit') && !message.trim()
   const blocksOnBalance = insufficientBalance && view !== 'edit'
   const beneficiaryBlocks = view !== 'edit' && !!noBeneficiaryReason
   const boardBlocks = view !== 'edit' && !!boardBlockedReason
   const paymentBlocked = (view !== 'edit' && pendingPayments.length > 0) || walletTimeout.blocked
-  const btnDisabled = busy || isSuccess || blocksOnBalance || beneficiaryBlocks || boardBlocks || paymentBlocked
+  const btnDisabled = busy || isSuccess || blocksOnMessage || blocksOnBalance || beneficiaryBlocks || boardBlocks || paymentBlocked
   const btnDisabledReason = busy ? 'Transaction in progress'
     : boardBlocks ? boardBlockedReason
     : beneficiaryBlocks ? noBeneficiaryReason
     : view !== 'edit' && pendingPayments.length ? PENDING_PAYMENT_REASON
     : walletTimeout.blocked ? 'Check your wallet first'
+    : blocksOnMessage ? 'Enter a message to continue'
     : blocksOnBalance ? "You don't have enough ETH for this" : null
   const paymentNotices = (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 10, margin: '0 0 14px' }}>
@@ -763,7 +783,7 @@ export function MarkeeSignModal({ isOpen, onClose, leaderboardAddress, initialVi
                 <div style={{ flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column' }}>
                   {/* Existing messages -- own scroll region, capped so it can't crowd out the compose
                       fields below on a short viewport. */}
-                  {fundedMarkees.length > 0 && (
+                  {fundedMarkees.length > 0 && !locked && (
                     <div style={{ flexShrink: 0 }}>
                       <div style={{ textAlign: 'center', margin: '0 0 10px', position: 'relative' }}>
                         <div style={{ position: 'absolute', top: '50%', left: 0, right: 0, height: 1, background: BORDER }} />
@@ -817,7 +837,8 @@ export function MarkeeSignModal({ isOpen, onClose, leaderboardAddress, initialVi
                         rows={2}
                         style={{ ...messageBoxStyle, resize: 'vertical' }}
                         disabled={busy}
-                      />{messageModeration.ui}
+                        readOnly={!!locked}
+                      />{locked ? <ApprovedMessageNote request={locked} onRequestAnother={() => setRequesting(true)} /> : messageModeration.ui}
                       {isMessageFieldError(error) && (
                         <p style={{ fontSize: 12, color: '#FF8E8E', margin: 0 }}>{error}</p>
                       )}
@@ -829,9 +850,10 @@ export function MarkeeSignModal({ isOpen, onClose, leaderboardAddress, initialVi
                         type="text"
                         value={name}
                         onChange={e => { setHasUserEdited(true); setName(truncateUtf8(e.target.value, maxNameLen)) }}
-                        placeholder="tell the world who wrote this..."
+                        placeholder={locked ? '' : 'tell the world who wrote this...'}
                         style={inputStyle}
                         disabled={busy}
+                        readOnly={!!locked}
                       />
                     </div>
                   </div>

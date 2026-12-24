@@ -41,7 +41,8 @@ export function AccountButton() {
   const { authenticated, ready } = usePrivy()
   const [mounted, setMounted] = useState(false)
   useEffect(() => { setMounted(true) }, [])
-  const { items: queueItems } = useModerationQueue()
+  const { items, requests } = useModerationQueue()
+  const queueCount = items.length + requests.length
 
   if (!mounted || !ready || !authenticated) return null
 
@@ -68,9 +69,9 @@ export function AccountButton() {
       }}
     >
       <User size={17} />
-      {queueItems.length > 0 && (
+      {queueCount > 0 && (
         <span style={{ position: 'absolute', top: -4, right: -4 }}>
-          <QueueBadge n={queueItems.length} />
+          <QueueBadge n={queueCount} />
         </span>
       )}
     </Link>

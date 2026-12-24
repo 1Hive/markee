@@ -20,10 +20,10 @@ export interface ApprovalGateOptions {
   onUse?: (message: string, name: string) => void
 }
 
-const requestsKey = (board: string | undefined, wallet: string | undefined) => ['approval-requests', board?.toLowerCase(), wallet?.toLowerCase()]
+export const requestsKey = (board: string | undefined, wallet: string | undefined) => ['approval-requests', board?.toLowerCase(), wallet?.toLowerCase()]
 
 // The server returns each request's text only to a session of the wallet that asked.
-async function fetchRequests(board: string, wallet: string, session: Record<string, string> | null): Promise<ListedApprovalRequest[]> {
+export async function fetchRequests(board: string, wallet: string, session: Record<string, string> | null): Promise<ListedApprovalRequest[]> {
   const res = await fetch(`/api/moderation/requests?requester=${wallet}&board=${board}`, { cache: 'no-store', headers: session ?? {} })
   if (!res.ok) throw new Error(`HTTP ${res.status}`)
   return (await res.json()).requests ?? []

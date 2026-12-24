@@ -70,22 +70,19 @@ test('create a For Rent board, and switching approval on keeps its live message'
   await shot(page, '01-board-keeps-live-message')
 })
 
-test('the rent modal asks for approval where the bid button would be', async ({ page }) => {
+test('the rent modal becomes a request to buy, with no rate, until a message is approved', async ({ page }) => {
   // A wallet streams to one message per board, so the creator stops the activation stream to bid again.
   await send(E2E_ACCOUNT, STREAMING_BASE.cfaForwarder, encodeFunctionData({ abi: CFA_FORWARDER_ABI, functionName: 'setFlowrate', args: [STREAMING_BASE.ethx, board, 0n] }))
 
-  // The modal's main button asks for approval until the message is approved, so no bid can be sent.
   await openBuyModal(page, board)
-  await messageField(page).fill(APPROVED)
-  const request = page.getByRole('button', { name: 'Request approval' })
-  await expect(request).toBeInViewport({ ratio: 1, timeout: TX_TIMEOUT })
+  const dialog = page.getByRole('dialog', { name: 'Request to Buy a Message' })
+  await expect(dialog).toBeVisible({ timeout: TX_TIMEOUT })
   await expect(page.getByRole('button', { name: /^(Buy Message|Deposit .+ and Buy)$/ })).toHaveCount(0)
-  await expect(page.getByText('This Markee reviews messages before purchase. Requesting is free.')).toBeVisible()
-  await shot(page, '02-modal-needs-approval')
+  await messageField(page).fill(APPROVED)
+  await shot(page, '02-request-modal')
 
-  await request.click()
-  await expect(page.getByRole('button', { name: 'Waiting for approval' })).toBeDisabled({ timeout: TX_TIMEOUT })
-  await expect(page.getByText('Waiting for a moderator.')).toBeVisible()
+  await dialog.getByRole('button', { name: 'Request to Buy' }).click()
+  await expect(dialog.getByText('Waiting for approval')).toBeVisible({ timeout: TX_TIMEOUT })
   await shot(page, '03-request-sent')
 })
 
@@ -99,8 +96,8 @@ test('after approval the streamed bid goes through and the message shows', async
   expect((await reviewed.json()).request.state).toBe('approved')
 
   await openBuyModal(page, board)
-  await messageField(page).fill(APPROVED)
-  await expect(page.getByText(/^Approved\. You can pay for this message/)).toBeVisible({ timeout: TX_TIMEOUT })
+  await expect(messageField(page)).toHaveValue(APPROVED, { timeout: TX_TIMEOUT })
+  await expect(messageField(page)).not.toBeEditable()
   await expect(page.getByRole('button', { name: /^(Buy Message|Deposit .+ and Buy)$/ })).toBeInViewport({ ratio: 1 })
   await shot(page, '04-modal-approved')
 
@@ -129,11 +126,12 @@ test('a streamed bid sent straight to the contract is never shown', async ({ pag
   await shot(page, '06-board-after-bypass')
 
   await page.getByRole('button', { name: 'Buy a New Message' }).click()
-  await expect(page.getByText('Message not approved')).toHaveCount(2, { timeout: TX_TIMEOUT })
+  const dialog = page.getByRole('dialog', { name: 'Request to Buy a Message' })
+  await expect(dialog).toBeVisible({ timeout: TX_TIMEOUT })
   await expect(page.getByText(BYPASS)).toHaveCount(0)
   await messageField(page).fill('e2e another rent message')
-  await expect(page.getByRole('button', { name: 'Request approval' })).toBeInViewport({ ratio: 1 })
-  await shot(page, '07-modal-list-after-bypass')
+  await expect(dialog.getByRole('button', { name: 'Request to Buy' })).toBeEnabled()
+  await shot(page, '07-request-modal-after-bypass')
 })
 
 test('an edit sent straight to the contract keeps showing the approved text', async ({ page }) => {

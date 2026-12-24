@@ -9,7 +9,8 @@ import { useModerationQueue } from '@/hooks/useModerationQueue'
 import { ensTarget, impersonatesWallet, ruleText } from '@/lib/moderation/author-name'
 import { MONO, PINK, BG2, TEXT2, TEXT, MUTED, BORDER, SANS, AMBER, DANGER, CARD_BG } from '@/lib/design-tokens'
 import { type QueueAction, type ModerationItem, type QueueBoard, type VisibleMessage } from '@/lib/moderation/queue'
-import type { ApprovalRequest, ApprovalReviewAction } from '@/lib/moderation/approval-message'
+import { MAX_REASON_BYTES, type ApprovalRequest, type ApprovalReviewAction } from '@/lib/moderation/approval-message'
+import { truncateUtf8 } from '@/lib/leaderboard/textBytes'
 import { AttnGroup, Pager, PanelHead, SegToggle, WalletPending, fmtAddr, isUserRejection } from '@/components/account/primitives'
 import { useToast } from '@/components/account/Toast'
 
@@ -49,23 +50,32 @@ function ApprovalTag() {
   return <span style={{ fontFamily: MONO, fontSize: 10, fontWeight: 700, letterSpacing: 0.8, textTransform: 'uppercase', color: AMBER, border: `1px solid ${AMBER}66`, borderRadius: 99, padding: '1px 7px', whiteSpace: 'nowrap' }}>Approval Required</span>
 }
 
-const requestId = (request: ApprovalRequest) => `${request.board}:${request.requester}:${request.hash}`
+export const requestId = (request: ApprovalRequest) => `${request.board}:${request.requester}:${request.hash}`
 
-// A message a buyer wants to publish on a board that requires approval. Nothing is paid until it is approved.
-function ApprovalRequestRow({ request, board, onReview }: {
+// One row of a moderation queue: a buyer's pre-approval request or a published message to review.
+export type QueueEntry = { kind: 'request'; request: ApprovalRequest } | { kind: 'item'; item: ModerationItem }
+export const queueEntries = (requests: ApprovalRequest[], items: ModerationItem[]): QueueEntry[] =>
+  [...requests.map(request => ({ kind: 'request' as const, request })), ...items.map(item => ({ kind: 'item' as const, item }))]
+export const queueEntryKey = (entry: QueueEntry) => entry.kind === 'request' ? `request:${requestId(entry.request)}` : itemId(entry.item)
+
+// A message a buyer wants to publish on a board that requires approval. Nothing is paid until it is
+// approved. Rejecting asks for an optional reason, which the buyer sees with their request.
+export function ApprovalRequestRow({ request, board, onReview }: {
   request: ApprovalRequest
   board: QueueBoard | undefined
-  onReview: (request: ApprovalRequest, action: ApprovalReviewAction) => Promise<void>
+  onReview: (request: ApprovalRequest, action: ApprovalReviewAction, reason?: string) => Promise<void>
 }) {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const [rejecting, setRejecting] = useState(false)
+  const [reason, setReason] = useState('')
   const toast = useToast()
 
   const go = async (action: ApprovalReviewAction) => {
     setBusy(true)
     setError(null)
     try {
-      await onReview(request, action)
+      await onReview(request, action, action === 'reject' ? reason : undefined)
       toast(action === 'approve' ? 'Request approved. The buyer can now pay for it.' : 'Request rejected')
     } catch (e) {
       if (!isUserRejection(e)) setError('That review did not go through. Try again.')
@@ -86,12 +96,28 @@ function ApprovalRequestRow({ request, board, onReview }: {
           <span>{formatDistanceToNow(request.requestedAt * 1000, { addSuffix: true })}</span>
           <BoardTag item={request} board={board} />
         </div>
+        {rejecting && !busy && (
+          <input
+            autoFocus
+            value={reason}
+            onChange={e => setReason(truncateUtf8(e.target.value, MAX_REASON_BYTES))}
+            onKeyDown={e => { if (e.key === 'Enter') void go('reject'); if (e.key === 'Escape') setRejecting(false) }}
+            placeholder="Reason for the buyer (optional)"
+            aria-label="Reason for rejecting (optional)"
+            style={{ marginTop: 10, width: '100%', boxSizing: 'border-box', background: BG2, border: `1px solid ${BORDER}`, borderRadius: 8, padding: '8px 10px', color: TEXT, fontSize: 13, fontFamily: SANS, outline: 'none' }}
+          />
+        )}
         {error && <div style={{ marginTop: 6, fontSize: 12, color: DANGER }}>{error}</div>}
       </div>
-      <div style={{ display: 'flex', gap: 6 }}>
-        {busy ? <WalletPending /> : (
+      <div style={{ display: 'flex', gap: 6, alignSelf: rejecting ? 'end' : undefined }}>
+        {busy ? <WalletPending /> : rejecting ? (
           <>
+            <button onClick={() => { setRejecting(false); setReason('') }} style={{ ...ghost, color: TEXT2, border: 'none' }}>Cancel</button>
             <button onClick={() => go('reject')} style={{ ...ghost, color: DANGER, border: '1px solid rgba(255,138,155,0.45)' }}>Reject</button>
+          </>
+        ) : (
+          <>
+            <button onClick={() => setRejecting(true)} style={{ ...ghost, color: DANGER, border: '1px solid rgba(255,138,155,0.45)' }}>Reject</button>
             <button onClick={() => go('approve')} style={{ ...ghost, color: TEXT, border: '1px solid rgba(237,238,255,0.55)' }}>Approve</button>
           </>
         )}
@@ -381,24 +407,12 @@ export function ModerationQueue() {
         <div style={{ padding: '18px', fontSize: 13, color: MUTED }}>You do not moderate any boards yet.</div>
       ) : (
         <>
-          {requests.length > 0 && (
-            <div style={{ padding: '18px 18px 20px', borderBottom: `1px solid ${BORDER}` }}>
-              <AttnGroup
-                title="Approval Requests"
-                sub="Buyers pay only after you approve."
-                items={requests}
-                noun={['request', 'requests']}
-                pageSize={5}
-                render={request => <ApprovalRequestRow key={requestId(request)} request={request} board={boardOf(request)} onReview={reviewRequest} />}
-              />
-            </div>
-          )}
-          {items.length > 0 && (
+          {(requests.length > 0 || items.length > 0) && (
             <div style={{ padding: '18px 18px 20px', borderBottom: `1px solid ${BORDER}` }}>
               <AttnGroup
                 title="Moderation Queue"
                 sub="Approve or flag new messages."
-                items={items}
+                items={queueEntries(requests, items)}
                 noun={['message', 'messages']}
                 pageSize={5}
                 right={items.length > 1 && (
@@ -413,13 +427,15 @@ export function ModerationQueue() {
                     )}
                   </div>
                 )}
-                render={it => (
+                render={entry => entry.kind === 'request' ? (
+                  <ApprovalRequestRow key={queueEntryKey(entry)} request={entry.request} board={boardOf(entry.request)} onReview={reviewRequest} />
+                ) : (
                   <ModerationItemRow
-                    key={itemId(it)}
-                    item={it}
-                    board={boardOf(it)}
+                    key={queueEntryKey(entry)}
+                    item={entry.item}
+                    board={boardOf(entry.item)}
                     onReview={reviewAndRefresh}
-                    {...(items.length > 1 ? { selected: selected.has(it.markee), onSelect: (on: boolean) => toggle(it.markee, on) } : {})}
+                    {...(items.length > 1 ? { selected: selected.has(entry.item.markee), onSelect: (on: boolean) => toggle(entry.item.markee, on) } : {})}
                   />
                 )}
               />

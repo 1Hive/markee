@@ -198,11 +198,24 @@ export type SubmitResult =
 
 const SUBMIT_LOCK_SECONDS = 30
 
-export async function submitRequest(input: { board: string; message: string; name: string; requester: string; markee?: string }): Promise<SubmitResult> {
+// Removes the requester's own request when it is still waiting or was rejected. An approved one is kept.
+async function withdraw(board: string, requester: string, hash: string): Promise<void> {
+  const [request] = await readRequests([{ board, requester, hash }])
+  if (!request || request.state === 'approved') return
+  await approvalDeps.del(approvalRequestKey(board, requester, hash))
+  await Promise.all([
+    approvalDeps.zrem(approvalPendingKey(board), [joined(requester, hash)]),
+    approvalDeps.zrem(approvalRequesterKey(requester), [joined(board, hash)]),
+  ])
+}
+
+// `replaces` is the hash of the requester's earlier request on this board that the new text takes the place of.
+export async function submitRequest(input: { board: string; message: string; name: string; requester: string; markee?: string; replaces?: string; notify?: boolean }): Promise<SubmitResult> {
   const board = input.board.toLowerCase()
   const requester = input.requester.toLowerCase()
   const hash = approvalHash(input.message, input.name)
   const result = await exclusive<SubmitResult>(`request:${board}:${requester}`, SUBMIT_LOCK_SECONDS, async () => {
+    if (input.replaces && input.replaces !== hash) await withdraw(board, requester, input.replaces)
     const [existing] = await readRequests([{ board, requester, hash }])
     if (existing) return { status: 'existing', request: existing }
     const open = (await requestsBy(requester, board)).filter(request => request.state === 'requested')
@@ -211,6 +224,7 @@ export async function submitRequest(input: { board: string; message: string; nam
     const request: ApprovalRequest = {
       board, hash, message: input.message, name: input.name, requester,
       ...(input.markee ? { markee: input.markee.toLowerCase() } : {}),
+      ...(input.notify ? { notify: true as const } : {}),
       state: 'requested', requestedAt: now, reviewedBy: null, reviewedAt: null, expiresAt: now + REQUEST_TTL_SECONDS,
     }
     await approvalDeps.set(approvalRequestKey(board, requester, hash), request, REQUEST_TTL_SECONDS)
@@ -225,17 +239,19 @@ export async function submitRequest(input: { board: string; message: string; nam
 
 const REVIEW_LOCK_SECONDS = 30
 
-export function reviewRequest(ref: RequestRef, action: ApprovalReviewAction, reviewer: string): Promise<ApprovalRequest | null | 'busy'> {
+export function reviewRequest(ref: RequestRef, action: ApprovalReviewAction, reviewer: string, reason?: string): Promise<ApprovalRequest | null | 'busy'> {
   const { board, requester, hash } = ref
   return exclusive(`review:${board}:${requester}:${hash}`, REVIEW_LOCK_SECONDS, async () => {
     const [existing] = await readRequests([ref])
     if (!existing) return null
     const now = approvalDeps.now()
     const ttl = action === 'approve' ? APPROVED_TTL_SECONDS : REJECTED_TTL_SECONDS
+    const { reason: _previous, ...rest } = existing
     const reviewed: ApprovalRequest = {
-      ...existing,
+      ...rest,
       state: action === 'approve' ? 'approved' : 'rejected',
       reviewedBy: reviewer.toLowerCase(), reviewedAt: now, expiresAt: now + ttl,
+      ...(action === 'reject' && reason ? { reason } : {}),
     }
     await approvalDeps.set(approvalRequestKey(board, requester, hash), reviewed, ttl)
     await approvalDeps.zrem(approvalPendingKey(board), [joined(requester, hash)])

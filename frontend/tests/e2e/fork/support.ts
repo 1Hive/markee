@@ -75,7 +75,11 @@ export async function buySale(page: Page, board: string, message: string, amount
 // than the fork, so where the two differ an explicit rate is the reliable way to win.
 export async function bidRent(page: Page, board: string, message: string, rate: 'MIN' | 'WIN' | { monthly: string }) {
   await openBuyModal(page, board)
-  await page.getByPlaceholder(/^Your message here\.\.\. \(\d+ bytes max\)$/).fill(message)
+  // On a board that requires approval, an approved message opens already filled in and locked.
+  const field = page.getByPlaceholder(/^Your message here\.\.\. \(\d+ bytes max\)$/)
+  await expect(field).toBeVisible({ timeout: TX_TIMEOUT })
+  if (await field.isEditable()) await field.fill(message)
+  else await expect(field).toHaveValue(message)
   if (typeof rate === 'string') await page.getByRole('button', { name: rate, exact: true }).click()
   else await page.locator('input[inputmode="decimal"]').first().fill(rate.monthly)
   // "Buy Message" with enough ETHx, "Deposit X ETH and Buy" when the deposit has to be topped up.

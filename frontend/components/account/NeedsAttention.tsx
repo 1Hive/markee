@@ -4,9 +4,10 @@
 // shows as soon as it has loaded, so a slow moderation queue never hides the Markee groups.
 
 import { ShieldCheck } from 'lucide-react'
-import { ModerationItemRow } from '@/components/moderation'
+import { ApprovalRequestRow, ModerationItemRow, queueEntries, queueEntryKey } from '@/components/moderation'
 import { MONO, PINK, GREEN, BG, TEXT, TEXT2, MUTED, BORDER, SANS, AMBER, CARD_BG } from '@/lib/design-tokens'
 import type { ModerationItem, QueueAction, QueueBoard } from '@/lib/moderation/queue'
+import type { ApprovalRequest, ApprovalReviewAction } from '@/lib/moderation/approval-message'
 import type { AnyLeaderboard } from '@/components/account/types'
 import { AttnGroup, WalletPending } from '@/components/account/primitives'
 import { MarkeeAttnGroups } from '@/components/account/CreatorHub'
@@ -19,11 +20,14 @@ function runsOutIn(seconds: bigint): string {
   return days > 0n ? `${days}d ${hours}h` : `${hours > 0n ? hours : 1n}h`
 }
 
-export function NeedsAttention({ modLoading, modItems, modBoards, onReview, markeesLoading, inactive, awaiting, ethPrice, onActivate, onArchive, onAddToSite, lowRunway, onDeposit }: {
+export function NeedsAttention({ modLoading, modItems, modRequests, modBoards, onReview, onReviewRequest, markeesLoading, inactive, awaiting, ethPrice, onActivate, onArchive, onAddToSite, lowRunway, onDeposit }: {
   modLoading: boolean
   modItems: ModerationItem[]
+  // Pre-approval requests, listed first in the moderation queue.
+  modRequests: ApprovalRequest[]
   modBoards: QueueBoard[]
   onReview: (action: QueueAction, ids: string[]) => Promise<void>
+  onReviewRequest: (request: ApprovalRequest, action: ApprovalReviewAction, reason?: string) => Promise<void>
   markeesLoading: boolean
   inactive: AnyLeaderboard[]
   awaiting: AnyLeaderboard[]
@@ -36,7 +40,7 @@ export function NeedsAttention({ modLoading, modItems, modBoards, onReview, mark
 }) {
   const markees = markeesLoading ? [] : [...inactive, ...awaiting]
   const approved = useMyApprovedRequests()
-  const total = modItems.length + markees.length + approved.length + (lowRunway != null ? 1 : 0)
+  const total = modRequests.length + modItems.length + markees.length + approved.length + (lowRunway != null ? 1 : 0)
   const loading = modLoading || markeesLoading
 
   if (total === 0) {
@@ -82,18 +86,25 @@ export function NeedsAttention({ modLoading, modItems, modBoards, onReview, mark
             )}
           />
         )}
-        {modItems.length > 0 && (
+        {(modRequests.length > 0 || modItems.length > 0) && (
           <AttnGroup
             title="Moderation Queue"
             sub="Approve or flag new messages."
-            items={modItems}
+            items={queueEntries(modRequests, modItems)}
             noun={['message', 'messages']}
             pageSize={5}
-            render={it => (
+            render={entry => entry.kind === 'request' ? (
+              <ApprovalRequestRow
+                key={queueEntryKey(entry)}
+                request={entry.request}
+                board={modBoards.find(b => b.address === entry.request.board)}
+                onReview={onReviewRequest}
+              />
+            ) : (
               <ModerationItemRow
-                key={`${it.markee}:${it.blockNumber}`}
-                item={it}
-                board={modBoards.find(b => b.address === it.board)}
+                key={queueEntryKey(entry)}
+                item={entry.item}
+                board={modBoards.find(b => b.address === entry.item.board)}
                 onReview={onReview}
               />
             )}

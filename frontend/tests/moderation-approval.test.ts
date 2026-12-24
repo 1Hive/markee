@@ -128,6 +128,31 @@ test('a rejected text can be sent again after a week', async t => {
   assert.equal((await submitRequest(request)).status, 'created')
 })
 
+test('a changed message replaces the wallet\u2019s waiting or rejected request, never an approved one', async t => {
+  memoryStore(t)
+  await submitRequest({ board, message: 'Hello', name: 'Ann', requester: buyer.address })
+  const first = approvalHash('Hello', 'Ann')
+  const changed = await submitRequest({ board, message: 'Hello there', name: 'Ann', requester: buyer.address, replaces: first, notify: true })
+  assert.equal(changed.status, 'created')
+  assert.equal(changed.status === 'created' && changed.request.notify, true)
+  assert.deepEqual((await requestsBy(buyer.address, board)).map(request => request.message), ['Hello there'])
+  assert.deepEqual((await pendingRequests([board])).map(request => request.message), ['Hello there'])
+
+  const second = approvalHash('Hello there', 'Ann')
+  await reviewRequest({ board, requester: buyer.address, hash: second }, 'reject', owner.address, 'Too vague')
+  assert.equal((await requestsBy(buyer.address, board))[0].reason, 'Too vague')
+  await submitRequest({ board, message: 'Hello, world', name: 'Ann', requester: buyer.address, replaces: second })
+  assert.deepEqual((await requestsBy(buyer.address, board)).map(request => [request.message, request.state, request.reason]), [['Hello, world', 'requested', undefined]])
+
+  const third = approvalHash('Hello, world', 'Ann')
+  await reviewRequest({ board, requester: buyer.address, hash: third }, 'approve', owner.address)
+  await submitRequest({ board, message: 'Another', name: 'Ann', requester: buyer.address, replaces: third })
+  assert.deepEqual((await requestsBy(buyer.address, board)).map(request => request.state).sort(), ['approved', 'requested'])
+  // Only the requester's own requests can be replaced.
+  await submitRequest({ board, message: 'Mine', name: '', requester: stranger.address, replaces: approvalHash('Another', 'Ann') })
+  assert.equal((await requestsBy(buyer.address, board)).length, 2)
+})
+
 const other = '0x5555555555555555555555555555555555555555'
 const shown = async (entry: { markee?: string; message: string; name?: string; owner?: string; isTop?: boolean }) =>
   (await approvedDisplay([{ markee, board, name: 'Ann', ...entry }])).get((entry.markee ?? markee).toLowerCase())
@@ -365,6 +390,44 @@ test('only the owner or an added moderator can review, and the buyer is told the
   assert.equal((await approved.json()).request.state, 'approved')
   assert.deepEqual(told, ['approved'])
   assert.equal((await review(post('/api/moderation/requests/review', { ...await body(owner, 'approve'), hash: approvalHash('Other', '') }))).status, 401)
+})
+
+test('a replacement and a rejection reason are part of what is signed', async t => {
+  memoryStore(t)
+  t.mock.method(routeDeps, 'underRateLimit', async () => true)
+  t.mock.method(routeDeps, 'boardModerationPolicy', async () => 'standard')
+  t.mock.method(routeDeps, 'listModeratedBoards', async () => [])
+  t.mock.method(routeDeps, 'sendNewItemNotifications', async () => ({ sent: 0, errors: 0 }))
+  t.mock.method(routeDeps, 'readBoardOwners', async () => [[owner.address.toLowerCase()]])
+  t.mock.method(routeDeps, 'readBoardModerators', async () => [{ moderators: [], updatedAt: 0, updatedBy: '' }])
+  t.mock.method(routeDeps, 'notifyApprovalDecision', async () => 1)
+  const timestamp = now()
+  await saveApprovalMode(board, true, owner.address, timestamp)
+  await submitRequest({ board, message: 'Hello', name: 'Ann', requester: buyer.address })
+  const first = approvalHash('Hello', 'Ann')
+  const hash = approvalHash('Hi', 'Ann')
+  const request = { board, message: 'Hi', name: 'Ann', requester: buyer.address, timestamp, replaces: first }
+  const unsignedReplace = { ...request, signature: await buyer.signMessage({ message: approvalRequestMessage(board, hash, buyer.address, timestamp) }) }
+  assert.equal((await submit(post('/api/moderation/requests', unsignedReplace))).status, 401)
+  assert.equal((await submit(post('/api/moderation/requests', { ...request, replaces: 'nope' }))).status, 400)
+  const replaced = await submit(post('/api/moderation/requests', { ...request, signature: await buyer.signMessage({ message: approvalRequestMessage(board, hash, buyer.address, timestamp, first) }) }))
+  assert.equal(replaced.status, 201)
+  assert.deepEqual((await requestsBy(buyer.address, board)).map(entry => entry.message), ['Hi'])
+
+  const reviewBody = async (reason: string, signed = reason) => ({
+    board, requester: buyer.address, hash, action: 'reject', moderator: owner.address, timestamp, reason,
+    signature: await owner.signMessage({ message: approvalReviewMessage(board, buyer.address, hash, 'reject', timestamp, signed || undefined) }),
+  })
+  assert.equal((await review(post('/api/moderation/requests/review', await reviewBody('Off topic', 'Polite')))).status, 401)
+  assert.equal((await review(post('/api/moderation/requests/review', await reviewBody('x'.repeat(281))))).status, 400)
+  assert.equal((await review(post('/api/moderation/requests/review', { ...await reviewBody('Off topic'), action: 'approve' }))).status, 400)
+  const rejected = await review(post('/api/moderation/requests/review', await reviewBody('Off topic')))
+  assert.equal(rejected.status, 200)
+  assert.equal((await rejected.json()).request.reason, 'Off topic')
+  // A stranger listing the wallet's requests sees neither the text nor the reason.
+  const listed = await (await listRequests(new NextRequest(`http://localhost/api/moderation/requests?requester=${buyer.address}`))).json()
+  assert.equal(listed.requests[0].reason, undefined)
+  assert.equal(listed.requests[0].message, undefined)
 })
 
 test('a moderator can accept text that was published without a request, bound to what is on-chain', async t => {

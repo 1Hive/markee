@@ -1582,8 +1582,10 @@ function AccountDashboard() {
                   <NeedsAttention
                     modLoading={moderationQueue.isLoading}
                     modItems={isModerator ? moderationQueue.items : []}
+                    modRequests={isModerator ? moderationQueue.requests : []}
                     modBoards={moderationQueue.boards}
                     onReview={moderationQueue.review}
+                    onReviewRequest={moderationQueue.reviewRequest}
                     markeesLoading={isLoading}
                     inactive={inactiveBoards}
                     awaiting={awaitingSiteBoards}

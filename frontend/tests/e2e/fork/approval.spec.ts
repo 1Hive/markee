@@ -1,7 +1,7 @@
 import { test, expect, type Page } from '@playwright/test'
 import { decodeFunctionResult, encodeFunctionData, parseAbi, parseEther, toHex } from 'viem'
 import { observeMessage } from '../../../lib/moderation/queue'
-import { E2E_ACCOUNT, E2E_OTHER as OTHER, TX_TIMEOUT, buySale, isolateChain, kv, openBuyModal, rpc } from './support'
+import { E2E_ACCOUNT, E2E_OTHER as OTHER, TX_TIMEOUT, isolateChain, kv, openBuyModal, rpc } from './support'
 
 const BOARD_ABI = parseAbi([
   'function getTopMarkees(uint256 limit) view returns (address[], uint256[])',
@@ -70,21 +70,26 @@ test('the owner switches approval on and the live message stays', async ({ page 
   await shot(page, '02-board-keeps-live-message')
 })
 
-test('a buyer cannot pay before approval and asks for it', async ({ page }) => {
+test('a buyer requests to buy a message, with no price, and changes it while it waits', async ({ page }) => {
   await openBuyModal(page, board)
+  const dialog = page.getByRole('dialog', { name: 'Request to Buy a Message' })
+  await expect(dialog).toBeVisible({ timeout: TX_TIMEOUT })
+  await expect(page.getByRole('button', { name: 'Review Payment Info' })).toHaveCount(0)
+  const send = dialog.getByRole('button', { name: 'Request to Buy' })
+  await expect(send).toBeDisabled()
+  await shot(page, '03-request-modal')
+
+  await messageField(page).fill('e2e first draft')
+  await send.click()
+  await expect(dialog.getByText('Waiting for approval')).toBeVisible({ timeout: TX_TIMEOUT })
+  await shot(page, '04-request-sent')
+
+  await dialog.getByRole('button', { name: 'Change message' }).click()
   await messageField(page).fill(APPROVED)
-  await expect(page.getByText('This Markee reviews messages before purchase. Requesting is free.')).toBeVisible({ timeout: TX_TIMEOUT })
-  await expect(page.getByRole('button', { name: 'Request approval' })).toBeInViewport({ ratio: 1 })
-  await shot(page, '03-buy-modal-needs-approval')
-
-  await page.getByRole('button', { name: 'Review Payment Info' }).click()
-  await page.getByRole('button', { name: 'Confirm Payment' }).click()
-  await expect(page.getByText('This message needs a moderator’s approval before you can pay for it.')).toBeInViewport({ ratio: 1, timeout: TX_TIMEOUT })
-  await shot(page, '04-pay-blocked')
-
-  await page.getByRole('button', { name: 'Request approval' }).click()
-  await expect(page.getByText('Waiting for a moderator.')).toBeInViewport({ ratio: 1, timeout: TX_TIMEOUT })
-  await shot(page, '05-request-sent')
+  await send.click()
+  await expect(dialog.getByText(APPROVED)).toBeVisible({ timeout: TX_TIMEOUT })
+  await expect(dialog.getByText('e2e first draft')).toHaveCount(0)
+  await shot(page, '05-request-changed')
 })
 
 test('the moderator approves the request from the top of the queue', async ({ page }) => {
@@ -101,11 +106,15 @@ test('the buyer is told on the account page, pays, and the message shows', async
   await expect(page.getByText('Approved Messages')).toBeVisible({ timeout: TX_TIMEOUT })
   await shot(page, '07-account-approved-notice')
 
+  // The approved request opens the buy modal with its text locked, and no other messages to fund.
   await openBuyModal(page, board)
-  await messageField(page).fill(APPROVED)
-  await expect(page.getByText(/^Approved\. You can pay for this message/)).toBeInViewport({ ratio: 1, timeout: TX_TIMEOUT })
+  await expect(messageField(page)).toHaveValue(APPROVED, { timeout: TX_TIMEOUT })
+  await expect(messageField(page)).not.toBeEditable()
+  await expect(page.getByText('Add funds to an existing message')).toHaveCount(0)
   await shot(page, '08-buy-modal-approved')
-  await buySale(page, board, APPROVED)
+  await page.getByRole('button', { name: 'Review Payment Info' }).click()
+  await page.getByRole('button', { name: 'Confirm Payment' }).click()
+  await expect(page.getByText('Success! Your message is live')).toBeVisible({ timeout: TX_TIMEOUT })
 
   await page.goto(`/markee/${board}`)
   await expect(page.getByText(APPROVED).first()).toBeVisible({ timeout: TX_TIMEOUT })
@@ -136,11 +145,12 @@ test('a message written straight to the contract is never shown', async ({ page 
   expect(row.topMarkeeAddress.toLowerCase()).toBe(bypasser)
   expect(row.topMessage).toBe(APPROVED)
   await page.getByRole('button', { name: 'Buy a New Message' }).click()
-  await expect(page.getByText('Message not approved')).toHaveCount(2, { timeout: TX_TIMEOUT })
+  const dialog = page.getByRole('dialog', { name: 'Request to Buy a Message' })
+  await expect(dialog).toBeVisible({ timeout: TX_TIMEOUT })
   await expect(page.getByText(BYPASS)).toHaveCount(0)
   await messageField(page).fill('e2e another message')
-  await expect(page.getByRole('button', { name: 'Request approval' })).toBeInViewport({ ratio: 1 })
-  await shot(page, '12-buy-modal-list-after-bypass')
+  await expect(dialog.getByRole('button', { name: 'Request to Buy' })).toBeEnabled()
+  await shot(page, '12-request-modal-after-bypass')
 
   const flagged = (await (await page.request.get('/api/moderation')).json()).flagged as string[]
   expect(flagged).not.toContain(`8453:${bypasser}`)
