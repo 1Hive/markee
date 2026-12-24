@@ -9,6 +9,8 @@ import { useModerationQueue } from '@/hooks/useModerationQueue'
 import { ensTarget, impersonatesWallet, ruleText } from '@/lib/moderation/author-name'
 import { MONO, PINK, BG2, TEXT2, TEXT, MUTED, BORDER, SANS, AMBER, DANGER, CARD_BG } from '@/lib/design-tokens'
 import { type QueueAction, type ModerationItem, type QueueBoard, type VisibleMessage } from '@/lib/moderation/queue'
+import { MAX_REASON_BYTES, type ApprovalRequest, type ApprovalReviewAction } from '@/lib/moderation/approval-message'
+import { truncateUtf8 } from '@/lib/leaderboard/textBytes'
 import { AttnGroup, Pager, PanelHead, SegToggle, WalletPending, fmtAddr, isUserRejection } from '@/components/account/primitives'
 import { useToast } from '@/components/account/Toast'
 
@@ -44,6 +46,86 @@ function BoardTag({ item, board }: { item: { board: string }; board: { name?: st
   return <span style={{ fontFamily: MONO, fontSize: 11.5, color: TEXT2 }}>{board?.name || fmtAddr(item.board)}</span>
 }
 
+function ApprovalTag() {
+  return <span style={{ fontFamily: MONO, fontSize: 10, fontWeight: 700, letterSpacing: 0.8, textTransform: 'uppercase', color: AMBER, border: `1px solid ${AMBER}66`, borderRadius: 99, padding: '1px 7px', whiteSpace: 'nowrap' }}>Approval Required</span>
+}
+
+export const requestId = (request: ApprovalRequest) => `${request.board}:${request.requester}:${request.hash}`
+
+// One row of a moderation queue: a buyer's pre-approval request or a published message to review.
+export type QueueEntry = { kind: 'request'; request: ApprovalRequest } | { kind: 'item'; item: ModerationItem }
+export const queueEntries = (requests: ApprovalRequest[], items: ModerationItem[]): QueueEntry[] =>
+  [...requests.map(request => ({ kind: 'request' as const, request })), ...items.map(item => ({ kind: 'item' as const, item }))]
+export const queueEntryKey = (entry: QueueEntry) => entry.kind === 'request' ? `request:${requestId(entry.request)}` : itemId(entry.item)
+
+// A message a buyer wants to publish on a board that requires approval. Nothing is paid until it is
+// approved. Rejecting asks for an optional reason, which the buyer sees with their request.
+export function ApprovalRequestRow({ request, board, onReview }: {
+  request: ApprovalRequest
+  board: QueueBoard | undefined
+  onReview: (request: ApprovalRequest, action: ApprovalReviewAction, reason?: string) => Promise<void>
+}) {
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  const [rejecting, setRejecting] = useState(false)
+  const [reason, setReason] = useState('')
+  const toast = useToast()
+
+  const go = async (action: ApprovalReviewAction) => {
+    setBusy(true)
+    setError(null)
+    try {
+      await onReview(request, action, action === 'reject' ? reason : undefined)
+      toast(action === 'approve' ? 'Request approved. The buyer can now pay for it.' : 'Request rejected')
+    } catch (e) {
+      if (!isUserRejection(e)) setError('That review did not go through. Try again.')
+      setBusy(false)
+    }
+  }
+
+  return (
+    <div style={{ background: CARD_BG, border: '1px solid rgba(138,143,191,0.18)', borderRadius: 14, boxShadow: `inset 3px 0 0 ${AMBER}`, padding: '12px 16px 12px 18px', display: 'grid', gridTemplateColumns: 'minmax(0,1fr) auto', gap: 16, alignItems: 'center' }}>
+      <div style={{ minWidth: 0 }}>
+        <div style={{ fontSize: 14.5, fontWeight: 600, color: TEXT, lineHeight: 1.4, overflowWrap: 'anywhere' }}>
+          {request.message}
+          <QueueName name={request.name} author={request.requester} />
+        </div>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap', marginTop: 5, fontSize: 12, color: MUTED }}>
+          <ApprovalTag />
+          <span>{request.markee ? 'Edit' : 'New message'} from <span style={{ fontFamily: MONO }}>{fmtAddr(request.requester)}</span></span>
+          <span>{formatDistanceToNow(request.requestedAt * 1000, { addSuffix: true })}</span>
+          <BoardTag item={request} board={board} />
+        </div>
+        {rejecting && !busy && (
+          <input
+            autoFocus
+            value={reason}
+            onChange={e => setReason(truncateUtf8(e.target.value, MAX_REASON_BYTES))}
+            onKeyDown={e => { if (e.key === 'Enter') void go('reject'); if (e.key === 'Escape') setRejecting(false) }}
+            placeholder="Reason for the buyer (optional)"
+            aria-label="Reason for rejecting (optional)"
+            style={{ marginTop: 10, width: '100%', boxSizing: 'border-box', background: BG2, border: `1px solid ${BORDER}`, borderRadius: 8, padding: '8px 10px', color: TEXT, fontSize: 13, fontFamily: SANS, outline: 'none' }}
+          />
+        )}
+        {error && <div style={{ marginTop: 6, fontSize: 12, color: DANGER }}>{error}</div>}
+      </div>
+      <div style={{ display: 'flex', gap: 6, alignSelf: rejecting ? 'end' : undefined }}>
+        {busy ? <WalletPending /> : rejecting ? (
+          <>
+            <button onClick={() => { setRejecting(false); setReason('') }} style={{ ...ghost, color: TEXT2, border: 'none' }}>Cancel</button>
+            <button onClick={() => go('reject')} style={{ ...ghost, color: DANGER, border: '1px solid rgba(255,138,155,0.45)' }}>Reject</button>
+          </>
+        ) : (
+          <>
+            <button onClick={() => setRejecting(true)} style={{ ...ghost, color: DANGER, border: '1px solid rgba(255,138,155,0.45)' }}>Reject</button>
+            <button onClick={() => go('approve')} style={{ ...ghost, color: TEXT, border: '1px solid rgba(237,238,255,0.55)' }}>Approve</button>
+          </>
+        )}
+      </div>
+    </div>
+  )
+}
+
 // One message awaiting review, used by both the Activity Feed and the Creator Hub Moderation panel.
 export function ModerationItemRow({ item, board, onReview, selected, onSelect }: {
   item: ModerationItem
@@ -63,7 +145,7 @@ export function ModerationItemRow({ item, board, onReview, selected, onSelect }:
     setError(null)
     try {
       await onReview(action, [item.markee])
-      toast(action === 'flag' ? 'Message flagged' : 'Message approved on Markee and SDK integrations')
+      toast(action === 'flag' ? 'Message flagged' : 'Message approved on Markee and SDK embeds')
     } catch (e) {
       if (!isUserRejection(e)) setError('That review did not go through. Try again.')
       setBusy(false)
@@ -97,6 +179,7 @@ export function ModerationItemRow({ item, board, onReview, selected, onSelect }:
           </div>
         )}
         <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap', marginTop: 5, fontSize: 12, color: MUTED }}>
+          {item.approval === 'missing' && <><ApprovalTag /><span>Published without approval. Not shown until you approve it.</span></>}
           {ago(item) && <span>{ago(item)}</span>}
           <BoardTag item={item} board={board} />
         </div>
@@ -125,7 +208,7 @@ function FlaggedRow({ item, board, onReview }: { item: ModerationItem; board: Qu
     setError(null)
     try {
       await onReview(item.automatic ? 'false-positive' : 'unflag', [item.markee])
-      toast(item.automatic ? 'False positive approved on Markee and SDK integrations' : 'Message unflagged')
+      toast(item.automatic ? 'False positive approved on Markee and SDK embeds' : 'Message unflagged')
     } catch (e) {
       if (!isUserRejection(e)) setError('That review did not go through. Try again.')
       setBusy(false)
@@ -143,7 +226,7 @@ function FlaggedRow({ item, board, onReview }: { item: ModerationItem; board: Qu
           </span>
         </SignLink>
         <div style={{ display: 'flex', gap: 10, marginTop: 4, fontSize: 12, color: MUTED, flexWrap: 'wrap' }}>
-          {item.automatic && <span>{item.automatic.siteState === 'visible' ? 'Approved on Markee only · Still hidden in SDK integrations' : `Automatic · ${item.automatic.reason || 'Matched automatic moderation rule'}`}</span>}
+          {item.automatic && <span>{item.automatic.siteState === 'visible' ? 'Approved on Markee only · Still hidden in SDK embeds' : `Automatic · ${item.automatic.reason || 'Matched automatic moderation rule'}`}</span>}
           {ago(item) && <span>{ago(item)}</span>}
           <BoardTag item={item} board={board} />
         </div>
@@ -223,7 +306,7 @@ function ConfirmApproveModal({ count, busy, error, onConfirm, onCancel }: { coun
           {count === 1 ? 'Approve the selected message?' : `Approve all ${count} selected ${noun}?`}
         </h2>
         <p style={{ margin: '8px 0 0', fontSize: 13, color: TEXT2, lineHeight: 1.5 }}>
-          They will show on Markee and every SDK integration of your boards. You can still flag them later.
+          They will show on Markee and every SDK embed of your boards. You can still flag them later.
         </p>
         {error && <div role="alert" style={{ marginTop: 10, fontSize: 12.5, color: DANGER }}>{error}</div>}
         <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8, marginTop: 18 }}>
@@ -245,7 +328,7 @@ const LIST_PAGE = 10
 // toggled between the ones showing (winning first, flaggable) and the ones its flags hide (unflaggable).
 export function ModerationQueue() {
   const { address } = useAccount()
-  const { review, items, flagged, boards, isLoading, error } = useModerationQueue()
+  const { review, reviewRequest, requests, items, flagged, boards, isLoading, error } = useModerationQueue()
   const [view, setView] = useState<'visible' | 'flagged'>('visible')
   const [flaggedPage, setFlaggedPage] = useState(0)
   const [visiblePage, setVisiblePage] = useState(0)
@@ -290,7 +373,7 @@ export function ModerationQueue() {
     setBatchError(null)
     try {
       await reviewAndRefresh('approve', picked)
-      toast(picked.length === 1 ? 'Message approved on Markee and SDK integrations' : `${picked.length} messages approved on Markee and SDK integrations`)
+      toast(picked.length === 1 ? 'Message approved on Markee and SDK embeds' : `${picked.length} messages approved on Markee and SDK embeds`)
       setSelected(new Set())
       setConfirming(false)
     } catch (e) {
@@ -306,7 +389,7 @@ export function ModerationQueue() {
 
   return (
     <section style={{ background: CARD_BG, border: `1px solid ${BORDER}`, borderRadius: 14, overflow: 'hidden' }}>
-      <PanelHead label="Moderation" n={isLoading ? undefined : items.length}>
+      <PanelHead label="Moderation" n={isLoading ? undefined : items.length + requests.length}>
         <SegToggle
           label="Show"
           value={view}
@@ -324,12 +407,12 @@ export function ModerationQueue() {
         <div style={{ padding: '18px', fontSize: 13, color: MUTED }}>You do not moderate any boards yet.</div>
       ) : (
         <>
-          {items.length > 0 && (
+          {(requests.length > 0 || items.length > 0) && (
             <div style={{ padding: '18px 18px 20px', borderBottom: `1px solid ${BORDER}` }}>
               <AttnGroup
                 title="Moderation Queue"
                 sub="Approve or flag new messages."
-                items={items}
+                items={queueEntries(requests, items)}
                 noun={['message', 'messages']}
                 pageSize={5}
                 right={items.length > 1 && (
@@ -344,13 +427,15 @@ export function ModerationQueue() {
                     )}
                   </div>
                 )}
-                render={it => (
+                render={entry => entry.kind === 'request' ? (
+                  <ApprovalRequestRow key={queueEntryKey(entry)} request={entry.request} board={boardOf(entry.request)} onReview={reviewRequest} />
+                ) : (
                   <ModerationItemRow
-                    key={itemId(it)}
-                    item={it}
-                    board={boardOf(it)}
+                    key={queueEntryKey(entry)}
+                    item={entry.item}
+                    board={boardOf(entry.item)}
                     onReview={reviewAndRefresh}
-                    {...(items.length > 1 ? { selected: selected.has(it.markee), onSelect: (on: boolean) => toggle(it.markee, on) } : {})}
+                    {...(items.length > 1 ? { selected: selected.has(entry.item.markee), onSelect: (on: boolean) => toggle(entry.item.markee, on) } : {})}
                   />
                 )}
               />
@@ -385,13 +470,13 @@ export function ModerationQueue() {
 
 // Pops up when the poll brings in items that were not in the queue when the page loaded.
 export function ModerationToast({ onReview }: { onReview: () => void }) {
-  const { items, isLoading } = useModerationQueue()
+  const { items, requests, isLoading } = useModerationQueue()
   const seen = useRef<Set<string> | null>(null)
   const [fresh, setFresh] = useState(0)
 
   useEffect(() => {
     if (isLoading) return
-    const ids = items.map(itemId)
+    const ids = [...requests.map(requestId), ...items.map(itemId)]
     if (seen.current === null) {
       seen.current = new Set(ids)
       return
@@ -399,7 +484,7 @@ export function ModerationToast({ onReview }: { onReview: () => void }) {
     const added = ids.filter(id => !seen.current!.has(id))
     ids.forEach(id => seen.current!.add(id))
     if (added.length > 0) setFresh(n => n + added.length)
-  }, [items, isLoading])
+  }, [items, requests, isLoading])
 
   useEffect(() => {
     if (fresh === 0) return

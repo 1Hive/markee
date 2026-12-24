@@ -145,7 +145,7 @@ test('health check is rate limited, cached per origin and never relays private t
   assert.deepEqual(ok.body, { overall: 'ok', platform: 'vercel', checks: { moderation: { status: 'ok', message: 'ok' } } })
 
   const internal = await checkIntegrationHealth(req, 'https://internal.example')
-  assert.deepEqual(internal.body, { overall: 'error', message: 'Integration site must resolve to public addresses' })
+  assert.deepEqual(internal.body, { overall: 'error', message: 'Embed site must resolve to public addresses' })
 
   limited = true
   assert.equal((await checkIntegrationHealth(req, 'https://site.example')).status, 200)

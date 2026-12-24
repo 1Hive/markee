@@ -74,7 +74,7 @@ export async function GET(
 
   const cached = await kv.get<EmbedPayload>(CACHE_KEY).catch(() => null)
   if (cached) {
-    return NextResponse.json(await moderateEmbed(forRequest(cached)), { headers: { ...CORS, 'X-Cache': 'HIT' } })
+    return NextResponse.json(await moderateEmbed(forRequest(cached), board), { headers: { ...CORS, 'X-Cache': 'HIT' } })
   }
 
   const addr = board as `0x${string}`
@@ -124,5 +124,5 @@ export async function GET(
 
   await kv.set(CACHE_KEY, payload, { ex: 60 }).catch(() => {})
 
-  return NextResponse.json(await moderateEmbed(forRequest(payload)), { headers: { ...CORS, 'X-Cache': 'MISS' } })
+  return NextResponse.json(await moderateEmbed(forRequest(payload), board), { headers: { ...CORS, 'X-Cache': 'MISS' } })
 }

@@ -1,6 +1,9 @@
 'use client'
 
 import { useMessageModeration } from '@/hooks/useMessageModeration'
+import { useBuyRequests } from '@/hooks/useBuyRequests'
+import { RequestToBuyModal } from '@/components/modals/RequestToBuyModal'
+import { ApprovedMessageNote } from '@/components/modals/ApprovedMessageNote'
 import { authorName } from '@/lib/moderation/author-name'
 
 // Streaming ("For Rent") analog of MarkeeSignModal.tsx — same "Change the Markee Sign" list+fund
@@ -412,7 +415,7 @@ export function StreamSignModal({ isOpen, onClose, board, initialView, initialTa
   const [target, setTarget] = useState<StreamingMarkee | null>(null)
   const [message, setMessage] = useState('')
   const [name, setName] = useState('')
-  const messageModeration = useMessageModeration(message, isOpen, { name, inlineChecking: true })
+  const messageModeration = useMessageModeration(message, isOpen, { name, inlineChecking: true, approval: { board, ownButton: true, onUse: (m, n) => { setMessage(m); setName(n) } } })
   const [monthly, setMonthly] = useState('')
   const [newMonthly, setNewMonthly] = useState('')
   const [error, setError] = useState<string | null>(null)
@@ -421,6 +424,11 @@ export function StreamSignModal({ isOpen, onClose, board, initialView, initialTa
   const [manageLastPreset, setManageLastPreset] = useState<'min' | 'win' | null>(null)
   const [depositManagerOpen, setDepositManagerOpen] = useState(false)
   const [reviewOpen, setReviewOpen] = useState(false)
+  // On a board that requires approval, a new message is requested first (RequestToBuyModal) and only
+  // an approved one is bought, with its text locked. `requesting`: the buyer chose to ask for another.
+  const buyRequests = useBuyRequests(board, isOpen)
+  const [requesting, setRequesting] = useState(false)
+  const locked = buyRequests.required && !requesting ? buyRequests.approved : null
 
   const { authenticated } = usePrivy()
   const { data: balanceData, refetch: refetchBalance } = useBalance({ address: activeAddress as Address | undefined, chainId: CANONICAL_CHAIN.id })
@@ -584,7 +592,7 @@ export function StreamSignModal({ isOpen, onClose, board, initialView, initialTa
   const [editingMessage, setEditingMessage] = useState(false)
   const [editMessageText, setEditMessageText] = useState('')
   // The Markee keeps its display name, so the edit is judged with it, as the published check will.
-  const editModeration = useMessageModeration(editMessageText, isOpen, { checkWhileTyping: false, name: target?.name ?? '' })
+  const editModeration = useMessageModeration(editMessageText, isOpen, { checkWhileTyping: false, name: target?.name ?? '', approval: { board, markee: target?.address, exactName: true, onUse: m => setEditMessageText(m) } })
   const [editMessageError, setEditMessageError] = useState<string | null>(null)
   const { writeContractAsync: writeEditMessage, isPending: editMessagePending } = useSponsoredWriteContract()
   const [editMessageTxHash, setEditMessageTxHash] = useState<Hex | undefined>(undefined)
@@ -744,10 +752,18 @@ export function StreamSignModal({ isOpen, onClose, board, initialView, initialTa
     // correct it -- that gap was a visible flash of the wrong screen (e.g. Reactivate briefly showing
     // "Change the Markee Sign" before snapping to "Add Funds").
     setView(initialView ?? 'list'); setTarget(null); setMessage(''); setName(''); setMonthly(''); setNewMonthly('')
-    setError(null); setHasUserEdited(false); setLastPreset(null); setReviewOpen(false)
+    setError(null); setHasUserEdited(false); setLastPreset(null); setReviewOpen(false); setRequesting(false)
     setCancelTxHash(undefined); setCancelError(null)
     setEditingMessage(false); setEditMessageText(''); setEditMessageError(null); setEditMessageTxHash(undefined)
   }, [isOpen, initialView])
+
+  // An approved request is bought exactly as approved. Keyed by its hash: each poll returns a new object.
+  const lockedHash = locked?.hash
+  useEffect(() => {
+    if (!locked || view !== 'list') return
+    setMessage(locked.message); setName(locked.name)
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [lockedHash, view])
 
   const pendingStreams = usePendingTxsFor(activeAddress, board)
   const busyRef = useRef(false)
@@ -820,6 +836,10 @@ export function StreamSignModal({ isOpen, onClose, board, initialView, initialTa
 
   if (!isOpen) return null
 
+  if (view === 'list' && buyRequests.required && !locked && createFlow.phase === 'idle' && !createFlow.isSuccess && !reviewOpen) {
+    return <RequestToBuyModal board={board} requests={buyRequests} maxLen={maxLen} maxNameLen={maxNameLen} onClose={onClose} />
+  }
+
   const busy = view === 'list'
     ? createFlow.phase !== 'idle'
     : view === 'fund'
@@ -841,11 +861,18 @@ export function StreamSignModal({ isOpen, onClose, board, initialView, initialTa
     ? <FundingNeededNotice neededWei={addFundsWei} ethPrice={ethPrice} onOpenDepositManager={() => setDepositManagerOpen(true)} />
     : null
   const fundReadsLoading = (paysFromWallet && !balancesLoaded) || (view === 'fund' && !(backsOther ? moveFlow.readsReady : openFlow.readsReady))
-  const btnDisabled = busy || activeIsSuccess || blocksOnBalance || fundReadsLoading || !!boardBlockedReason || streamPaymentPending
+  const blocksOnMessage = view === 'list' && !message.trim()
+  const btnDisabled = busy || activeIsSuccess || blocksOnMessage || blocksOnBalance || fundReadsLoading || !!boardBlockedReason || streamPaymentPending
+  // On a board that requires approval, the main button asks for it until this message is approved.
+  // Requesting approval is free, so a draft that can be sent for approval comes before topping up the wallet.
+  const approvalStep = busy ? null : messageModeration.approvalStep
+  const mainAddFunds = showAddFunds && (!approvalStep || approvalStep.disabled)
+  const mainDisabled = mainAddFunds ? false : approvalStep ? approvalStep.disabled : btnDisabled
   const btnDisabledReason = busy ? 'Transaction in progress'
     : boardBlockedReason ? boardBlockedReason
     : streamPaymentPending ? PENDING_PAYMENT_REASON
     : fundReadsLoading ? 'Loading on-chain data…'
+    : blocksOnMessage ? 'Enter a message to continue'
     : blocksOnBalance ? 'Add ETH to your wallet to continue'
     : null
 
@@ -996,7 +1023,7 @@ export function StreamSignModal({ isOpen, onClose, board, initialView, initialTa
                 <div style={{ flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column' }}>
                   {/* Existing messages -- own scroll region, capped so it can't crowd out the compose
                       fields below on a short viewport. */}
-                  {markees.length > 0 && (
+                  {markees.length > 0 && !locked && (
                     <div style={{ flexShrink: 0 }}>
                       <div style={{ textAlign: 'center', margin: '0 0 10px', position: 'relative' }}>
                         <div style={{ position: 'absolute', top: '50%', left: 0, right: 0, height: 1, background: BORDER }} />
@@ -1031,7 +1058,7 @@ export function StreamSignModal({ isOpen, onClose, board, initialView, initialTa
                   )}
 
                   {/* Compose fields -- own scroll region, independent of the messages list above. */}
-                  <div style={{ flex: 1, minHeight: 80, overflowY: 'auto' }}>
+                  <div style={{ flex: 1, minHeight: messageModeration.approvalRequired ? 116 : 80, overflowY: 'auto' }}>
                     <div style={{ display: 'flex', flexDirection: 'column', gap: 6, marginBottom: 18 }}>
                       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, fontFamily: MONO, fontSize: 11.5, color: MUTED }}>
                         <span style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
@@ -1047,7 +1074,8 @@ export function StreamSignModal({ isOpen, onClose, board, initialView, initialTa
                         rows={2}
                         style={{ ...messageBoxStyle, resize: 'vertical' }}
                         disabled={busy}
-                      />{messageModeration.ui}
+                        readOnly={!!locked}
+                      />{locked ? <ApprovedMessageNote request={locked} onRequestAnother={() => setRequesting(true)} /> : messageModeration.ui}
                     </div>
 
                     <div>
@@ -1056,9 +1084,10 @@ export function StreamSignModal({ isOpen, onClose, board, initialView, initialTa
                         type="text"
                         value={name}
                         onChange={e => { setHasUserEdited(true); setName(truncateUtf8(e.target.value, maxNameLen)) }}
-                        placeholder="tell the world who wrote this..."
+                        placeholder={locked ? '' : 'tell the world who wrote this...'}
                         style={inputStyle}
                         disabled={busy}
+                        readOnly={!!locked}
                       />
                     </div>
                   </div>
@@ -1088,20 +1117,20 @@ export function StreamSignModal({ isOpen, onClose, board, initialView, initialTa
 
                     <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12, marginBottom: 8 }}>
                       <ReceiveCard monthly={monthly} />
-                      <BtnTooltip reason={showAddFunds ? null : btnDisabledReason}>
+                      <BtnTooltip reason={mainAddFunds || approvalStep ? null : btnDisabledReason}>
                         <button
-                          onClick={showAddFunds ? openAddFunds : handleBuyNew}
-                          disabled={showAddFunds ? false : btnDisabled}
+                          onClick={mainAddFunds ? openAddFunds : approvalStep ? approvalStep.run : handleBuyNew}
+                          disabled={mainDisabled}
                           style={{
                             width: '100%', height: '100%', boxSizing: 'border-box',
                             display: 'flex', alignItems: 'center', justifyContent: 'center', textAlign: 'center',
                             background: PINK, color: BG, border: 'none', borderRadius: 10,
                             fontFamily: 'inherit', fontWeight: 800, fontSize: calc.value > DISPLAY_DUST_WEI ? 14 : 17,
-                            cursor: btnDisabled && !showAddFunds ? 'not-allowed' : 'pointer',
-                            opacity: btnDisabled && !showAddFunds ? 0.4 : 1, transition: 'opacity 140ms',
+                            cursor: mainDisabled ? 'not-allowed' : 'pointer',
+                            opacity: mainDisabled ? 0.4 : 1, transition: 'opacity 140ms',
                           }}
                         >
-                          {showAddFunds ? 'Add funds' : calc.value > DISPLAY_DUST_WEI ? `Deposit ${parseFloat(formatEther(calc.value)).toFixed(3)} ETH and Buy` : 'Buy Message'}
+                          {mainAddFunds ? 'Add funds' : approvalStep ? approvalStep.label : calc.value > DISPLAY_DUST_WEI ? `Deposit ${parseFloat(formatEther(calc.value)).toFixed(3)} ETH and Buy` : 'Buy Message'}
                         </button>
                       </BtnTooltip>
                     </div>

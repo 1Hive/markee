@@ -8,10 +8,20 @@ const entry: Entry = { address, owner: address, message: 'Current message', name
 const snapshot = { top: address.toUpperCase(), entries: [entry], name: 'Sample', strategy: 'sale', minimum: '1000000000000000' } as unknown as Snapshot;
 
 test('the sign uses the current winner and follows Markee moderation state', () => {
-  assert.deepEqual(signContent(snapshot), { entry, visibility: 'visible' });
+  assert.deepEqual(signContent(snapshot), { entry, visibility: 'visible', message: entry.message, standIn: false });
   assert.equal(signContent({ ...snapshot, entries: [{ ...entry, moderated: true }] }).visibility, 'flagged');
   assert.equal(signContent({ ...snapshot, entries: [{ ...entry, moderated: null }] }).visibility, 'unavailable');
   assert.equal(signContent({ ...snapshot, top: null }).entry, null);
+});
+
+test('on a board that requires approval the sign shows the last approved message while the leader is unapproved', () => {
+  const unapproved = { ...entry, message: 'Not approved yet', moderated: true, unapproved: true };
+  const held = { ...snapshot, entries: [unapproved], lastApproved: { message: 'Last approved message', name: 'Author' } };
+  assert.deepEqual(signContent(held), { entry: unapproved, visibility: 'visible', message: 'Last approved message', standIn: true });
+  const html = signHtml(held, true);
+  assert.match(html, /Last approved message/);
+  assert.doesNotMatch(html, /Not approved yet|class="message obscured"|This message has been flagged/);
+  assert.equal(signContent({ ...snapshot, entries: [unapproved] }).visibility, 'flagged', 'without a last approved message the leader stays hidden');
 });
 
 test('unknown moderation withholds message; flagged content is blurred and excluded from view tracking', () => {

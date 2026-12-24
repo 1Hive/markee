@@ -6,7 +6,7 @@ import { EmbedModal } from '@/components/modals/EmbedModal'
 export default function Preview() {
   const [open, setOpen] = useState(true)
   return <>
-    <button onClick={() => setOpen(true)} style={{ margin: 32, padding: 16 }}>Open integration preview</button>
+    <button onClick={() => setOpen(true)} style={{ margin: 32, padding: 16 }}>Open embed preview</button>
     <EmbedModal
       isOpen={open}
       onClose={() => setOpen(false)}

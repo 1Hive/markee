@@ -1,18 +1,18 @@
 'use client'
 
-// Right-side Manage drawer for one of the wallet's Markees: Integrated Sites, per-board Moderators,
-// Markee Settings (contract setters) and Transfer Admin.
+// Right-side Manage drawer for one of the wallet's Markees: Embedded Sites, per-board Moderators,
+// Settings (approval mode and contract setters) and Transfer Admin.
 
 import { useEffect, useState } from 'react'
 import { useAccount, useReadContract } from 'wagmi'
 import { useWalletAuthFetch } from '@/hooks/useWalletAuthFetch'
 import type { Abi } from 'viem'
-import { ArrowUpRight, ExternalLink, Eye, EyeOff, Info, Link2 } from 'lucide-react'
+import { ArrowUpRight, ExternalLink, Eye, EyeOff, Link2, RefreshCw } from 'lucide-react'
 import { StrategyBadge } from '@/components/StrategyBadge'
 import { AdminSettingRow } from '@/components/leaderboard/AdminSettingRow'
 import { TwoStepAdminTransfer } from '@/components/leaderboard/TwoStepAdmin'
 import { beneficiaryError, isZeroAddress } from '@/lib/beneficiary'
-import { BoardModerators } from '@/components/moderation'
+import { BoardApprovalMode, BoardModerators } from '@/components/moderation'
 import { LeaderboardV11ABI, LeaderboardV14AdminABI, StreamingLeaderboardABI, TopDawgPartnerStrategyABI } from '@/lib/contracts/abis'
 import { CANONICAL_CHAIN_ID } from '@/lib/contracts/addresses'
 import { hasTwoStepAdmin } from '@/lib/strategy'
@@ -45,26 +45,6 @@ function DrawerSection({ title, sub, children }: { title: string; sub?: string; 
   )
 }
 
-function FeaturedTag() {
-  const [open, setOpen] = useState(false)
-  const tip = "This integration is displayed in the Marketplace and on the Markee's public page."
-  return (
-    <span
-      tabIndex={0}
-      aria-label={`Featured: ${tip}`}
-      onMouseEnter={() => setOpen(true)} onMouseLeave={() => setOpen(false)} onFocus={() => setOpen(true)} onBlur={() => setOpen(false)}
-      style={{ position: 'relative', display: 'inline-flex', alignItems: 'center', gap: 5, fontFamily: MONO, fontSize: 10, color: PINK, letterSpacing: 0.8, textTransform: 'uppercase', border: '1px solid rgba(248,151,254,0.45)', borderRadius: 99, padding: '2px 8px', cursor: 'default', outline: 'none' }}
-    >
-      Featured <Info size={10} />
-      {open && (
-        <span role="tooltip" style={{ position: 'absolute', bottom: 'calc(100% + 8px)', right: 0, zIndex: 20, width: 230, background: BG2, border: `1px solid ${BORDER}`, borderRadius: 8, padding: '8px 10px', fontFamily: SANS, fontSize: 12, fontWeight: 500, letterSpacing: 0, textTransform: 'none', color: TEXT2, lineHeight: 1.45, boxShadow: '0 10px 30px rgba(0,0,0,0.5)' }}>
-          {tip}
-        </span>
-      )}
-    </span>
-  )
-}
-
 // A GitHub embed's last billboard sync: "Synced" or "Sync failed", with the time on hover.
 function SyncTag({ status }: { status: FileSyncStatus }) {
   const when = new Date(status.at).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })
@@ -80,7 +60,7 @@ function SyncTag({ status }: { status: FileSyncStatus }) {
 }
 
 function IntegrationRow({ board, it, featured, chosen, views, reportingTip, sync, canEdit, onChanged, onFeaturedChanged }: { board: string; it: Integration; featured: boolean; chosen: boolean; views: number | 'unavailable' | null; reportingTip: string | null; sync?: FileSyncStatus; canEdit: boolean; onChanged: () => void; onFeaturedChanged: () => void }) {
-  const [state, setState] = useState<'idle' | 'confirm' | 'removing' | 'verifying' | 'featuring'>('idle')
+  const [state, setState] = useState<'idle' | 'confirm' | 'removing' | 'verifying' | 'featuring' | 'refreshing'>('idle')
   const [error, setError] = useState<string | null>(null)
   const walletFetch = useWalletAuthFetch()
   const { address = '' } = useAccount()
@@ -114,7 +94,7 @@ function IntegrationRow({ board, it, featured, chosen, views, reportingTip, sync
       toast('Site removed')
       onChanged()
     } catch (e) {
-      if (!isUserRejection(e)) setError(e instanceof Error && e.message ? e.message : 'Could not remove this integration.')
+      if (!isUserRejection(e)) setError(e instanceof Error && e.message ? e.message : 'Could not remove this embed.')
       setState('idle')
     }
   }
@@ -137,6 +117,32 @@ function IntegrationRow({ board, it, featured, chosen, views, reportingTip, sync
       setError(e instanceof Error && e.message ? e.message : 'Could not verify this file.')
     } finally {
       setState('idle')
+    }
+  }
+
+  // Rewrites the billboard in a verified GitHub file now instead of waiting for the cron. The route
+  // syncs every verified file on the board; this row reports its own file's result.
+  const refresh = async () => {
+    if (!it.file) return
+    const file = it.file
+    setState('refreshing')
+    setError(null)
+    try {
+      const res = await fetch('/api/github/update-markee-file', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ leaderboardAddress: board }),
+      })
+      const body = await res.json().catch(() => null) as { error?: string; results?: Array<{ repoFullName: string; filePath: string; success: boolean; unchanged?: boolean; error?: string }> } | null
+      const mine = body?.results?.find(r => r.repoFullName === file.repoFullName && r.filePath === file.filePath)
+      if (!res.ok || !mine) throw new Error(body?.error ?? `HTTP ${res.status}`)
+      if (!mine.success) throw new Error(mine.error ?? 'Sync failed')
+      toast(mine.unchanged ? 'Already up to date' : 'GitHub file refreshed')
+    } catch (e) {
+      setError(e instanceof Error && e.message ? e.message : 'Could not refresh this file.')
+    } finally {
+      setState('idle')
+      onFeaturedChanged()
     }
   }
 
@@ -173,7 +179,6 @@ function IntegrationRow({ board, it, featured, chosen, views, reportingTip, sync
             <Link2 size={13} />
           </a>
         </span>
-        {featured && !unverifiedFile && <FeaturedTag />}
         {it.file && !unverifiedFile && sync && <SyncTag status={sync} />}
         {unverifiedFile && <span style={{ fontFamily: MONO, fontSize: 10, letterSpacing: 0.8, textTransform: 'uppercase', color: MUTED, border: '1px solid rgba(138,143,191,0.35)', borderRadius: 99, padding: '1px 7px' }}>Not verified</span>}
         {views === 'unavailable' && (
@@ -190,6 +195,7 @@ function IntegrationRow({ board, it, featured, chosen, views, reportingTip, sync
           state === 'removing' ? <WalletPending label="Removing…" />
           : state === 'featuring' ? <WalletPending label="Saving…" />
           : state === 'verifying' ? <WalletPending label="Checking…" />
+          : state === 'refreshing' ? <WalletPending label="Refreshing…" />
           : state === 'confirm' ? (
             <span style={{ display: 'inline-flex', gap: 8, alignItems: 'center' }}>
               <button onClick={() => setState('idle')} style={textBtn(TEXT2)}>Cancel</button>
@@ -198,6 +204,11 @@ function IntegrationRow({ board, it, featured, chosen, views, reportingTip, sync
           ) : (
             <>
               {unverifiedFile && <button onClick={verify} style={textBtn(PINK)}>Verify</button>}
+              {it.file && !unverifiedFile && (
+                <button onClick={refresh} title="Write the current message to this GitHub file now" aria-label={`Refresh ${it.label}`} style={{ ...textBtn(TEXT2), display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+                  <RefreshCw size={12} /> Refresh
+                </button>
+              )}
               {!featured && !unverifiedFile && <button onClick={() => setFeatured(it.key)} style={textBtn(PINK)}>Feature</button>}
               {featured && chosen && <button onClick={() => setFeatured(null)} title="Feature whichever site gets the most views" style={textBtn(TEXT2)}>Use most viewed</button>}
               <button onClick={() => setState('confirm')} style={textBtn(DANGER)}>
@@ -359,7 +370,7 @@ export function ManageDrawer({ lb, ethPrice, activeAddress, onClose, onAddToSite
         </div>
 
         <div style={{ flex: 1, overflowY: 'auto' }}>
-          <DrawerSection title="Integrated Sites">
+          <DrawerSection title="Embedded Sites">
             {integrations.length === 0 && <div style={{ fontSize: 13, color: MUTED, padding: '12px 0', borderTop: `1px solid ${BORDER}` }}>Not on any site yet.</div>}
             {integrations.map(it => (
               <IntegrationRow
@@ -379,7 +390,7 @@ export function ManageDrawer({ lb, ethPrice, activeAddress, onClose, onAddToSite
             {verifying && <VerifyUrl board={lb.address} verifiedUrls={lb.verifiedUrls?.length ? lb.verifiedUrls : (lb as WebsiteLeaderboard).verifiedUrl ? [(lb as WebsiteLeaderboard).verifiedUrl!] : []} onCancel={() => setVerifying(false)} onVerified={() => { setVerifying(false); onSuccess() }} />}
             <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 10, marginTop: 16, flexWrap: 'wrap' }}>
               <button onClick={onAddToSite} style={pinkOutline}>Add to Your Site</button>
-              {isAdmin && !verifying && <button onClick={() => setVerifying(true)} style={ghostBtn}>Verify New Integration</button>}
+              {isAdmin && !verifying && <button onClick={() => setVerifying(true)} style={ghostBtn}>Verify New Embed</button>}
             </div>
           </DrawerSection>
 
@@ -392,13 +403,14 @@ export function ManageDrawer({ lb, ethPrice, activeAddress, onClose, onAddToSite
             </DrawerSection>
           )}
 
-          <DrawerSection title="Markee Settings">
+          <DrawerSection title="Settings">
             {!isAdmin ? (
               <p style={{ margin: 0, color: MUTED, fontSize: 13 }}>Only this Markee&apos;s admin wallet can change these.</p>
             ) : isLegacyFixed ? (
               <p style={{ margin: 0, color: MUTED, fontSize: 13 }}>Admin settings aren&apos;t available for legacy boards from this dashboard.</p>
             ) : (
               <>
+                <BoardApprovalMode board={lb.address} canEdit={isAdmin} />
                 {settings.minPrice && settings.setMinPrice && (
                   <AdminSettingRow
                     label="Minimum Price" contractAddress={contractAddress} abi={abi} getterName={settings.minPrice} setterName={settings.setMinPrice} inputType="uint256"

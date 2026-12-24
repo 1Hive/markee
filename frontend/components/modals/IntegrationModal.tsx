@@ -510,7 +510,7 @@ Please look at this codebase and implement both components. Choose an appropriat
             <Globe2 size={17} className="text-[#F897FE]" />
           </div>
           <div className="flex-1 min-w-0">
-            <h2 className="text-[#EDEEFF] font-bold text-base">Integration Guide</h2>
+            <h2 className="text-[#EDEEFF] font-bold text-base">Embed Guide</h2>
             <p className="text-[#8A8FBF] text-xs truncate">{name}</p>
           </div>
           {isVerified ? (
@@ -544,10 +544,10 @@ Please look at this codebase and implement both components. Choose an appropriat
             }
             <span>
               {platform === 'unknown'
-                ? 'Site does not appear to be on Vercel. The integration works on any host — view tracking and moderation are proxied through markee.xyz.'
+                ? 'Site does not appear to be on Vercel. The embed works on any host — view tracking and moderation are proxied through markee.xyz.'
                 : moderationStatus === 'error'
-                  ? 'Vercel detected. Add /api/markee/health to enable integration health monitoring (see the Full Modal tab).'
-                  : 'Vercel detected. Integration healthy — view tracking and moderation active.'
+                  ? 'Vercel detected. Add /api/markee/health to enable embed health monitoring (see the Full Modal tab).'
+                  : 'Vercel detected. Embed healthy — view tracking and moderation active.'
               }
             </span>
           </div>

@@ -14,9 +14,12 @@
  */
 
 import { usePublishedModeration } from '@/hooks/usePublishedModeration'
-import { useSyncExternalStore, type ReactNode } from 'react'
+import { useBoardApproval } from '@/hooks/useBoardApproval'
+import { cloneElement, isValidElement, useSyncExternalStore, type ReactElement, type ReactNode } from 'react'
 import { useModeration } from '@/components/moderation/ModerationProvider'
 import { MODERATION_DEFAULTS } from '@/lib/moderation/config'
+import { authorName } from '@/lib/moderation/author-name'
+import type { PublishedModeration } from '@/lib/moderation/automatic'
 
 interface ModeratedContentProps {
   chainId: number | string
@@ -35,6 +38,8 @@ interface ModeratedContentProps {
   className?: string
   /** Placeholder bars shown while the moderation check runs: 1 for single-line rows, 2 (default) for cards */
   placeholderLines?: 1 | 2
+  /** Set where this Markee is displayed as the board's sign, so an unapproved leader shows the board's last approved message */
+  boardFallback?: boolean
 }
 
 // Revealed flagged Markees, keyed by Markee, message, and checked name revision, shared so revealing a message also reveals its
@@ -63,6 +68,40 @@ function useMarkeeVerdict(chainId: number | string, markeeId: string, message?: 
   return { automatic, autoFlagged, flagged: manuallyFlagged || autoFlagged, revealKey }
 }
 
+// On a board that requires approval the verdict can carry the approved text to show in place of what
+// the contract holds. The text goes into the wrapped element so it keeps its styling.
+function withText(children: ReactNode, text: ReactNode): ReactNode {
+  return isValidElement(children) ? cloneElement(children as ReactElement<{ children?: ReactNode }>, undefined, text) : text
+}
+
+const unapprovedNote = () => <span style={{ opacity: 0.6, fontStyle: 'italic' }}>Message not approved</span>
+
+// What a board that requires approval shows for this Markee: its own approved text, the board's last
+// approved message where it appears as the board's sign, or a note that its message is not approved.
+function useApprovalText(verdict: PublishedModeration | undefined, message: string | undefined, boardFallback: boolean) {
+  const unapproved = !!verdict && (!!verdict.standIn || !!verdict.reasonCodes?.includes('APPROVAL_REQUIRED'))
+  // Where the Markee is displayed as the board's sign, the board's last approved message is read
+  // directly, so it shows without waiting for a surface that knows the ranking.
+  const { lastApproved } = useBoardApproval(verdict?.board, boardFallback && unapproved)
+  if (!verdict) return { text: null, unapproved: false, fallback: false }
+  if (verdict.shown && (!verdict.standIn || boardFallback || message === verdict.shown.message)) return { text: verdict.shown, unapproved: false, fallback: false }
+  // The approved message replaces the unapproved one, so the verdict on the unapproved text no longer applies.
+  if (unapproved && boardFallback && lastApproved) return { text: lastApproved, unapproved: false, fallback: true }
+  return { text: null, unapproved, fallback: false }
+}
+
+/**
+ * For components that draw the board's sign with their own layout: the approved text to draw when the
+ * Markee's own text is not the approved one, or null to draw the Markee's text inside ModeratedContent.
+ * `standIn` is true when the text is the board's last approved message and not this Markee's own.
+ */
+export function useBoardSign(chainId: number | string, markeeId: string, message?: string): { message: string; name: string; standIn: boolean } | null {
+  const { automatic } = useMarkeeVerdict(chainId, markeeId, message)
+  const approval = useApprovalText(automatic.data, message, true)
+  if (automatic.unavailable || !approval.text) return null
+  return { message: approval.text.message, name: approval.text.name, standIn: approval.fallback || !!automatic.data?.standIn }
+}
+
 /** Message-shaped loading bars, shown instead of the message until its moderation check is done. */
 export function MessageSkeleton({ lines = 2 }: { lines?: 1 | 2 }) {
   return (
@@ -84,10 +123,15 @@ export function ModeratedContent({
   allowReveal = MODERATION_DEFAULTS.allowReveal,
   className = '',
   placeholderLines = 2,
+  boardFallback = false,
 }: ModeratedContentProps) {
   const { canModerate } = useModeration()
   const { automatic, autoFlagged, flagged, revealKey } = useMarkeeVerdict(chainId, markeeId, message)
   const revealed = useRevealed(revealKey)
+  const approval = useApprovalText(automatic.data, message, boardFallback)
+  if (approval.text) children = withText(children, approval.text.message)
+  if (approval.fallback && !automatic.unavailable) return <div className={`relative ${className}`}>{children}</div>
+  if (approval.unapproved && !automatic.unavailable) return <div className={`relative ${className}`}>{withText(children, unapprovedNote())}</div>
   if (automatic.unavailable) return (
     <div role="status" aria-label="Loading message" className={className}>
       <MessageSkeleton lines={placeholderLines} />
@@ -168,20 +212,30 @@ export function ModeratedContent({
  * Usage:
  *   <ModeratedAuthor chainId={8453} markeeId={markee.address} message={markee.message} name={markee.name}>{markee.name}</ModeratedAuthor>
  */
-export function ModeratedAuthor({ chainId, markeeId, message, name, boardAdmin, blurAmount = MODERATION_DEFAULTS.blurAmount, children }: {
+export function ModeratedAuthor({ chainId, markeeId, message, name, boardAdmin, blurAmount = MODERATION_DEFAULTS.blurAmount, boardFallback = false, children }: {
   chainId: number | string
   message?: string
   name?: string
   markeeId: string
   boardAdmin?: string | null
   blurAmount?: string
+  boardFallback?: boolean
   children: ReactNode
 }) {
   const { canModerate } = useModeration()
   const { automatic, flagged, revealKey } = useMarkeeVerdict(chainId, markeeId, message, name)
   const revealed = useRevealed(revealKey)
+  const approval = useApprovalText(automatic.data, message, boardFallback)
+  if (approval.text && name !== undefined) {
+    const approvedName = authorName(approval.text.name)
+    if (!approvedName) return null
+    children = withText(children, approvedName)
+    if (approval.fallback) return <>{children}</>
+  }
   // Until a verdict is in, the label stays blurred like its message's placeholder.
   const pending = message !== undefined && automatic.unavailable
+  // An unapproved name is free text nobody reviewed, so it is left out of the page entirely.
+  if (approval.unapproved) return <span className="sr-only">{MODERATION_DEFAULTS.hiddenAuthorText}</span>
   if (canModerate(boardAdmin) || (!pending && (revealed || !flagged))) return <>{children}</>
   return (
     <span>

@@ -43,7 +43,7 @@ export function EditMessageModal({
   const { chain } = useAccount()
   const { switchChain } = useSwitchChain()
   const [message, setMessage] = useState('')
-  const messageModeration = useMessageModeration(message, isOpen, { checkWhileTyping: false, name: currentName })
+  const messageModeration = useMessageModeration(message, isOpen, { checkWhileTyping: false, name: currentName, approval: { board: strategyAddress, markee: markeeAddress, exactName: true, onUse: m => setMessage(m) } })
   const [error, setError] = useState<string | null>(null)
 
   const { writeContract, data: hash, isPending, isError, error: writeError, reset } = useSponsoredWriteContract()

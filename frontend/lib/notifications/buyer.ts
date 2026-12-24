@@ -5,6 +5,7 @@ import { escHtml, sendEmail, FROM } from '@/lib/moderation/email'
 import { getModerationClient, notifyStateKey, type ModeratorNotifyState } from '@/lib/moderation/server'
 import { notifyEventsOf } from '@/lib/moderation/queue'
 import type { ActivityEvent } from '@/lib/activity/events'
+import { APPROVED_TTL_DAYS, type ApprovalRequest } from '@/lib/moderation/approval-message'
 import { StreamingLeaderboardABI } from '@/lib/contracts/abis'
 import { STREAMING_BASE, CFA_FORWARDER_ABI, runwaySeconds } from '@/lib/superfluid/streaming'
 
@@ -25,11 +26,14 @@ const LOW_BUDGET_CHECK_EVERY = 30 * 60
 
 interface Recipient { wallet: string; email: string; state: ModeratorNotifyState }
 
-async function recipients(wallets: string[], event: 'status' | 'budget'): Promise<Recipient[]> {
+// `asked`: the wallet asked for this email itself (a pre-approval decision), so only a verified
+// address is needed, and it goes out at once whatever the Settings frequency and switches say.
+async function recipients(wallets: string[], event: 'status' | 'budget', asked = false): Promise<Recipient[]> {
   if (wallets.length === 0) return []
   const rows = await kv.mget<(ModeratorNotifyState | null)[]>(...wallets.map(notifyStateKey))
   return wallets.flatMap((wallet, i) => {
     const state = rows[i]
+    if (asked && state?.email && state.verified) return [{ wallet: wallet.toLowerCase(), email: state.email, state: { ...state, frequency: 'every' } }]
     if (!state?.email || !state.verified || state.frequency === 'off' || !notifyEventsOf(state)[event]) return []
     return [{ wallet: wallet.toLowerCase(), email: state.email, state }]
   })
@@ -105,6 +109,20 @@ export async function notifyStatusChanges(byWallet: Map<string, ActivityEvent[]>
     }
   }
   return sent
+}
+
+// Tells a buyer the outcome of a pre-approval request, with a link back to the board to pay for it.
+export async function notifyApprovalDecision(request: ApprovalRequest): Promise<number> {
+  if (request.state === 'requested') return 0
+  const [r] = await recipients([request.requester], 'status', request.notify === true)
+  if (!r) return 0
+  const quoted = `&ldquo;${escHtml(request.message)}&rdquo;`
+  const approved = request.state === 'approved'
+  const boardLink = `<a href="https://markee.xyz/markee/${escHtml(request.board)}" style="color:#7C9CFF">Open the board</a>`
+  const html = approved
+    ? `${quoted} was approved. ${boardLink} within ${APPROVED_TTL_DAYS} days to complete your purchase.`
+    : `${quoted} was not approved by the board's moderators. You were not charged.${request.reason ? ` Their reason: &ldquo;${escHtml(request.reason)}&rdquo;.` : ''} ${boardLink} to change your message and ask again.`
+  return deliver(r, approved ? 'Your message was approved' : 'Your message was not approved', { kind: 'status', html, at: request.reviewedAt ?? Math.floor(Date.now() / 1000) })
 }
 
 // ETHx runway for each subscribed wallet at its winning streams' rate (the same rule as the

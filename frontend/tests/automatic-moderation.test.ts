@@ -15,6 +15,8 @@ import { flagKey, itemKey } from '../lib/moderation/server'
 import { moderationPolicy } from '../lib/moderation/severity'
 import { boardPolicyDeps } from '../lib/moderation/board-policy'
 import { draftModeration } from '../lib/sdk/transactions'
+// No board in these tests requires pre-approval.
+automaticDeps.approvedDisplay = async () => new Map()
 
 const id = '0x1111111111111111111111111111111111111111'
 const board = '0x2222222222222222222222222222222222222222'
