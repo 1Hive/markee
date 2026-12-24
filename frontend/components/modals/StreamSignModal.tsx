@@ -757,11 +757,13 @@ export function StreamSignModal({ isOpen, onClose, board, initialView, initialTa
     setEditingMessage(false); setEditMessageText(''); setEditMessageError(null); setEditMessageTxHash(undefined)
   }, [isOpen, initialView])
 
-  // An approved request is bought exactly as approved.
+  // An approved request is bought exactly as approved. Keyed by its hash: each poll returns a new object.
+  const lockedHash = locked?.hash
   useEffect(() => {
     if (!locked || view !== 'list') return
     setMessage(locked.message); setName(locked.name)
-  }, [locked, view])
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [lockedHash, view])
 
   const pendingStreams = usePendingTxsFor(activeAddress, board)
   const busyRef = useRef(false)

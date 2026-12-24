@@ -25,8 +25,7 @@ const isRow = (value: unknown): value is Row => !!value && typeof value === 'obj
  * placeholder, so `topMessage` stays the activity signal listings filter on, and the row is marked
  * `topMessageHidden`. On a board that requires approval the top message is the text approved for
  * that Markee, or the board's last approved leading message when that Markee has nothing approved.
- * When moderation state cannot be read
- * every top message is hidden.
+ * When moderation state cannot be read, every top message is hidden.
  */
 export async function hideFlaggedTops<T extends Record<string, unknown>>(payload: T): Promise<T> {
   const nested = (entry: unknown) => (isRow(entry) ? (entry as { leaderboard?: unknown }).leaderboard : null)

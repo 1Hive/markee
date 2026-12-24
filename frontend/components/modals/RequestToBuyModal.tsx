@@ -181,6 +181,7 @@ export function RequestToBuyModal({ board, requests, maxLen, maxNameLen, onClose
         type="email"
         value={email}
         onChange={e => setEmail(e.target.value)}
+        onBlur={() => setEmail(value => value.trim())}
         placeholder="you@example.com"
         style={{ ...inputStyle, ...(emailInvalid ? { borderColor: DANGER } : {}) }}
         disabled={busy}

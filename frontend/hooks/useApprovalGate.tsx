@@ -59,7 +59,8 @@ export function useApprovalGate(message: string, name: string, enabled: boolean,
   const usable = (request: ApprovalRequest) => !options?.exactName || request.name === name
   const current = message.trim() ? requests.find(request => request.hash === approvalHash(message, publishedName)) : undefined
 
-  const allows = useCallback(async (text: string): Promise<boolean> => {
+  // `rawName` is the name as the caller read it when it checked `text`, so a later edit can't change the hash.
+  const allows = useCallback(async (text: string, rawName: string = name): Promise<boolean> => {
     if (!active) return true
     let required: boolean
     try {
@@ -72,14 +73,14 @@ export function useApprovalGate(message: string, name: string, enabled: boolean,
     if (!activeAddress) { setNotice('Connect your wallet to request approval.'); return false }
     try {
       const fresh = await queryClient.fetchQuery({ queryKey: requestsKey(board, activeAddress), queryFn: async () => fetchRequests(board!, activeAddress, await sessionHeaders(activeAddress)), staleTime: 0 })
-      const hash = approvalHash(text, publishedName)
+      const hash = approvalHash(text, options?.exactName ? rawName : rawName.trim())
       if (fresh.some(request => request.hash === hash && request.state === 'approved')) { setNotice(null); return true }
       setNotice('This message needs a moderator’s approval before you can pay for it.')
     } catch {
       setNotice('Could not check your approval. Try again.')
     }
     return false
-  }, [active, board, activeAddress, publishedName, queryClient, sessionHeaders])
+  }, [active, board, activeAddress, name, options?.exactName, queryClient, sessionHeaders])
 
   const submit = async () => {
     if (!board || !activeAddress || busy || !message.trim()) return

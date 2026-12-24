@@ -41,9 +41,9 @@ export function useMessageModeration(message: string, enabled = true, { checkWhi
   }, [message, name, enabled, checkWhileTyping, severity])
   const finish = (result: boolean) => { pending.current?.(result); pending.current = null; setConfirming(false) }
   async function guard(text: string): Promise<boolean> {
-    if (!await approvalGate.allows(text)) return false
-    const token = ++generation.current
     const checkedName = currentName.current
+    if (!await approvalGate.allows(text, checkedName)) return false
+    const token = ++generation.current
     setChecking(true)
     let result: MessageCheck
     try { result = await requestMessageCheck(text, undefined, severity, checkedName) } catch { result = unavailable() }
