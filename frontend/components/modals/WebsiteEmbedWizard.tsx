@@ -420,7 +420,7 @@ const sign = createMarkeeSign(document.querySelector('#markee'), {
     <>
       <Segmented
         role="tablist"
-        label="Integration method"
+        label="Embed method"
         value={integration}
         onChange={setIntegration}
         options={[

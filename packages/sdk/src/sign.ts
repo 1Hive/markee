@@ -52,9 +52,11 @@ function documentPage(): SignPage | null {
   };
 }
 
-export function signContent(snapshot: Snapshot): { entry: Entry | null; visibility: 'visible' | 'flagged' | 'unavailable' } {
+/** `standIn` is true when `message` is the board's last approved message and not the first-ranked Markee's own. */
+export function signContent(snapshot: Snapshot): { entry: Entry | null; visibility: 'visible' | 'flagged' | 'unavailable'; message: string; standIn: boolean } {
   const entry = snapshot.entries.find(item => item.address.toLowerCase() === snapshot.top?.toLowerCase()) ?? null;
-  return { entry, visibility: !entry || entry.moderated === null ? 'unavailable' : entry.moderated ? 'flagged' : 'visible' };
+  if (entry?.unapproved && snapshot.lastApproved) return { entry, visibility: 'visible', message: snapshot.lastApproved.message, standIn: true };
+  return { entry, visibility: !entry || entry.moderated === null ? 'unavailable' : entry.moderated ? 'flagged' : 'visible', message: entry?.message ?? '', standIn: false };
 }
 
 const css = `
@@ -100,12 +102,12 @@ export function signHtml(snapshot: Snapshot | null, showAction: boolean, unavail
       : canOpen ? 'Explore Markee for this community' : 'Markee is not available for this community.';
     return `<style>${css}</style><${canOpen ? 'button' : 'div'} class="sign" ${canOpen ? 'type="button" data-markee-open' : 'role="status"'}><span class="notice">${escapeHtml(message)}</span></${canOpen ? 'button' : 'div'}>`;
   }
-  const { entry, visibility } = snapshot ? signContent(snapshot) : { entry: null, visibility: 'unavailable' as const };
+  const { entry, visibility, message } = snapshot ? signContent(snapshot) : { entry: null, visibility: 'unavailable' as const, message: '' };
   const body = unavailable ? '<span class="notice" role="status">Markee sign is temporarily unavailable.</span>'
     : !snapshot ? loadingLines('Loading the Markee sign')
       : !entry ? '<span class="notice">The sign is waiting for its first message.</span>'
         : visibility === 'unavailable' ? '<span class="notice" role="status">Message unavailable. Moderation could not be checked.</span>'
-          : `<span class="message ${visibility === 'flagged' ? 'obscured' : ''}" ${visibility === 'flagged' ? 'aria-hidden="true"' : ''}>${escapeHtml(entry.message)}</span>${visibility === 'flagged' ? '<span class="veil" role="status">This message has been flagged.</span>' : ''}`;
+          : `<span class="message ${visibility === 'flagged' ? 'obscured' : ''}" ${visibility === 'flagged' ? 'aria-hidden="true"' : ''}>${escapeHtml(message)}</span>${visibility === 'flagged' ? '<span class="veil" role="status">This message has been flagged.</span>' : ''}`;
   const views = entry?.views === null || entry?.views === undefined ? '' : `<span class="views" aria-label="${entry.views.toLocaleString()} views"><svg aria-hidden="true" viewBox="0 0 16 16"><path d="M1.3 8s2.4-4 6.7-4 6.7 4 6.7 4-2.4 4-6.7 4S1.3 8 1.3 8Z"/><circle cx="8" cy="8" r="2"/></svg>${entry.views.toLocaleString()}</span>`;
   const rate = showAction && snapshot && entry ? `<span class="rate">${formatEth(fundingPresets(snapshot).boost.toString())} ${snapshot.strategy === 'rent' ? 'ETH/mo' : 'ETH'} to change</span>` : '';
   const tag = showAction ? 'button' : 'div';
@@ -136,8 +138,8 @@ export function createMarkeeSign(container: HTMLElement, options: MarkeeSignOpti
     observer?.disconnect();
     root.innerHTML = signHtml(snapshot, options.showAction !== false, unavailable);
     if (unavailable || !snapshot || typeof IntersectionObserver === 'undefined') return;
-    const { entry, visibility } = signContent(snapshot);
-    if (!entry || visibility !== 'visible') return;
+    const { entry, visibility, standIn } = signContent(snapshot);
+    if (!entry || visibility !== 'visible' || standIn) return;
     const key = `${entry.address}:${entry.message}`;
     if (viewed.has(key)) return;
     observer = new IntersectionObserver(items => {

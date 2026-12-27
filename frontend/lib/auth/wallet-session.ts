@@ -28,7 +28,7 @@ async function fetchJwks(appId: string): Promise<Jwk[]> {
 
 async function fetchUserWallets(appId: string, userId: string): Promise<string[]> {
   const secret = process.env.PRIVY_APP_SECRET
-  if (!secret) return []
+  if (!secret) throw new Error('PRIVY_APP_SECRET is not set')
   const res = await fetch(`https://auth.privy.io/api/v1/users/${encodeURIComponent(userId)}`, {
     cache: 'no-store',
     headers: {
@@ -36,7 +36,7 @@ async function fetchUserWallets(appId: string, userId: string): Promise<string[]
       'privy-app-id': appId,
     },
   })
-  if (!res.ok) return []
+  if (!res.ok) throw new Error(`Privy user lookup ${res.status}`)
   const user = await res.json() as { linked_accounts?: unknown }
   return linkedWallets(user.linked_accounts)
 }
@@ -121,7 +121,10 @@ export async function sessionWallets(request: Request): Promise<string[] | null>
   }
   if (bearer) {
     const claims = await verifyPrivyToken(bearer)
-    if (claims) return walletSessionDeps.userWallets(walletSessionDeps.appId(), claims.sub as string).catch(() => [])
+    if (claims) return walletSessionDeps.userWallets(walletSessionDeps.appId(), claims.sub as string).catch(err => {
+      console.error('[wallet-session] could not read linked wallets, falling back to a signature:', err instanceof Error ? err.message : 'unknown error')
+      return []
+    })
   }
   return []
 }

@@ -102,7 +102,7 @@ const VERTICALS: VerticalInfo[] = [
     tagline: 'Any site you own',
     color: C.pink,
     icon: 'globe',
-    summary: 'Add a Markee sign to any website you manage with a highly flexible LLM-guided integration.',
+    summary: 'Add a Markee sign to any website you manage with a highly flexible LLM-guided embed.',
     steps: ['Set up your Markee', 'Deploy Markee', 'Embed & Activate'],
   },
   {

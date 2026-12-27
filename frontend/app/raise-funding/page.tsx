@@ -27,7 +27,7 @@ const PLATFORMS = [
     tagline: 'Any site you own',
     icon: 'globe',
     color: C.pink,
-    summary: 'Add a Markee sign to any website you manage with a highly flexible LLM-guided integration.',
+    summary: 'Add a Markee sign to any website you manage with a highly flexible LLM-guided embed.',
     seeUrl: '/marketplace',
   },
   {
@@ -321,7 +321,7 @@ function IntegrateForm() {
               <LiveDot />
               For platforms
             </div>
-            <h2 style={{ margin: 0, fontSize: 'clamp(26px,3.6vw,38px)', fontWeight: 800, letterSpacing: -0.8, color: C.text }}>Looking for a deeper integration?</h2>
+            <h2 style={{ margin: 0, fontSize: 'clamp(26px,3.6vw,38px)', fontWeight: 800, letterSpacing: -0.8, color: C.text }}>Looking for a custom embed?</h2>
             <p style={{ margin: '16px 0 0', color: C.text2, fontSize: 16, lineHeight: 1.65, maxWidth: '46ch' }}>
               We'll work with you 1-on-1 to build embeddable messages your platform's users will love.
             </p>
@@ -374,7 +374,7 @@ function IntegrateForm() {
                     transition: 'background 160ms',
                   }}
                 >
-                  {submitting ? 'Sending…' : 'Send integration request →'}
+                  {submitting ? 'Sending…' : 'Send embed request →'}
                 </button>
                 <p style={{ margin: '14px 0 0', textAlign: 'center' as const, color: C.muted, fontSize: 13 }}>
                   Or email us at <a href="mailto:hello@markee.xyz" style={{ color: C.pink, textDecoration: 'none', borderBottom: `1px dotted ${C.pink}` }}>hello@markee.xyz</a>

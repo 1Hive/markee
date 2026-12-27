@@ -447,7 +447,7 @@ function StreamMessageEditModal({ board, isOpen, onClose, markeeAddress, current
   onSuccess?: () => void
 }) {
   const [message, setMessage] = useState('')
-  const messageModeration = useMessageModeration(message, isOpen, { checkWhileTyping: false, name: currentName })
+  const messageModeration = useMessageModeration(message, isOpen, { checkWhileTyping: false, name: currentName, approval: { board, markee: markeeAddress, exactName: true, onUse: m => setMessage(m) } })
   const [error, setError] = useState<string | null>(null)
   const { writeContractAsync, isPending, reset } = useSponsoredWriteContract()
   const [txHash, setTxHash] = useState<Hex | undefined>(undefined)

@@ -27,14 +27,12 @@ async function membershipReads(client: Client, contracts: MembershipCall[], bloc
   return results
 }
 
-// true = authoritative membership; false = rejected; null = no trustworthy RPC verdict.
-// Pin every read to the same block. A claimed factory or pricingStrategy is not identity proof.
-export async function trustedMembership(input: MarkeeMembership[], client = membershipDeps.client(), blockNumber?: bigint): Promise<(boolean | null)[]> {
-  if (!input.length) return []
-  const validPair = (pair: MarkeeMembership) => isAddress(pair.board) && isAddress(pair.markee)
-  const pairKey = (pair: MarkeeMembership) => `${pair.board.toLowerCase()}:${pair.markee.toLowerCase()}`
-  const pairs = [...new Map(input.filter(validPair).map(pair => [pairKey(pair), pair])).values()]
-  if (!pairs.length) return input.map(() => false)
+const fixedStrategies = () => new Set(CONTRACTS[8453].fixedPriceStrategies.map(s => s.address.toLowerCase()))
+
+// Whether each address is a board one of our factories deployed, or a known legacy root. true =
+// recognized; false = rejected; null = no trustworthy RPC verdict. Standalone fixed-price strategies
+// are not boards and get no entry.
+export async function trustedBoards(boards: string[], client = membershipDeps.client(), blockNumber?: bigint): Promise<Map<string, boolean | null>> {
   blockNumber ??= await client.getBlockNumber({ cacheTime: 0 })
   const roots = new Set(Object.values(V13_LEADERBOARDS).map(a => a.toLowerCase()))
   const factories = new Set<string>([
@@ -43,10 +41,10 @@ export async function trustedMembership(input: MarkeeMembership[], client = memb
     process.env.MARKEE_STREAMING_LEADERBOARD_FACTORY_ADDRESS_BASE ?? '',
     ...(process.env.MARKEE_SDK_FACTORIES_8453 ?? '').split(','),
   ].map(a => a.trim().toLowerCase()).filter(a => isAddress(a)))
-  const fixedStrategies = new Set(CONTRACTS[8453].fixedPriceStrategies.map(s => s.address.toLowerCase()))
-  const boards = [...new Set(pairs.map(p => p.board.toLowerCase()).filter(a => isAddress(a)))]
+  const fixed = fixedStrategies()
+  boards = [...new Set(boards.map(b => b.toLowerCase()).filter(a => isAddress(a)))]
   const trust = new Map<string, boolean | null>(boards.filter(b => roots.has(b)).map(b => [b, true]))
-  const candidates = boards.filter(b => !roots.has(b) && !fixedStrategies.has(b))
+  const candidates = boards.filter(b => !roots.has(b) && !fixed.has(b))
   const factoryReads = await membershipReads(client, candidates.map(address => ({ address: address as Address, abi: ABI, functionName: 'factory' as const })), blockNumber)
   const claims: { board: string; factory: Address }[] = []
   candidates.forEach((board, i) => {
@@ -57,13 +55,27 @@ export async function trustedMembership(input: MarkeeMembership[], client = memb
   })
   const recognized = await membershipReads(client, claims.map(p => ({ address: p.factory, abi: ABI, functionName: 'isFactoryLeaderboard' as const, args: [p.board as Address] })), blockNumber)
   claims.forEach((p, i) => trust.set(p.board, recognized[i]?.status === 'success' ? recognized[i].result === true : null))
+  return trust
+}
+
+// true = authoritative membership; false = rejected; null = no trustworthy RPC verdict.
+// Pin every read to the same block. A claimed factory or pricingStrategy is not identity proof.
+export async function trustedMembership(input: MarkeeMembership[], client = membershipDeps.client(), blockNumber?: bigint): Promise<(boolean | null)[]> {
+  if (!input.length) return []
+  const validPair = (pair: MarkeeMembership) => isAddress(pair.board) && isAddress(pair.markee)
+  const pairKey = (pair: MarkeeMembership) => `${pair.board.toLowerCase()}:${pair.markee.toLowerCase()}`
+  const pairs = [...new Map(input.filter(validPair).map(pair => [pairKey(pair), pair])).values()]
+  if (!pairs.length) return input.map(() => false)
+  blockNumber ??= await client.getBlockNumber({ cacheTime: 0 })
+  const trust = await trustedBoards(pairs.map(p => p.board), client, blockNumber)
   const eligible = pairs.map((p, i) => ({ ...p, i })).filter(p => isAddress(p.markee) && trust.get(p.board.toLowerCase()) === true)
   const members = await membershipReads(client, eligible.map(p => ({ address: p.board as Address, abi: ABI, functionName: 'isMarkeeOnLeaderboard' as const, args: [p.markee as Address] })), blockNumber)
   const result = pairs.map(p => !isAddress(p.markee) || !isAddress(p.board) ? false : trust.get(p.board.toLowerCase()) ?? null)
   eligible.forEach((p, i) => { result[p.i] = members[i]?.status === 'success' ? members[i].result === true : null })
   // Only configured standalone strategies are trusted, and only for their actual Markee.
   // The caller has read the Markee's reciprocal pricingStrategy at this same block.
-  const fixedPairs = pairs.map((p, i) => ({ ...p, i })).filter(p => isAddress(p.markee) && fixedStrategies.has(p.board.toLowerCase()))
+  const fixed = fixedStrategies()
+  const fixedPairs = pairs.map((p, i) => ({ ...p, i })).filter(p => isAddress(p.markee) && fixed.has(p.board.toLowerCase()))
   const fixedBoards = [...new Set(fixedPairs.map(p => p.board.toLowerCase()))]
   const fixedReads = await membershipReads(client, fixedBoards.map(board => ({ address: board as Address, abi: ABI, functionName: 'markeeAddress' as const })), blockNumber)
   const fixedByBoard = new Map(fixedBoards.map((board, i) => [board, fixedReads[i]]))

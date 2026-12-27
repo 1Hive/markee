@@ -244,7 +244,7 @@ export function BoardModerators({ board }: { board: string }) {
               )}
 
               <p style={{ margin: '14px 0 0', color: MUTED, fontSize: 12.5, lineHeight: 1.5 }}>
-                Moderators can set up email alerts in their Settings.
+                Moderators can set up email alerts in their <a href="/account?section=settings" style={{ color: PINK, textDecoration: 'none' }}>Settings</a>.
               </p>
             </>
           ) : (

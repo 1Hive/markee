@@ -36,6 +36,7 @@ import { fmtAddr, GlowDot, PanelHead, WalletPending } from '@/components/account
 import { formatUsd } from '@/lib/utils'
 import { ModerationQueue, ModerationToast, useModeration } from '@/components/moderation'
 import { useModerationQueue } from '@/hooks/useModerationQueue'
+import { useMyApprovedRequests } from '@/hooks/useMyApprovalRequests'
 import { CANONICAL_CHAIN_ID } from '@/lib/contracts/addresses'
 import { buyerBoards, walletSpend } from '@/lib/account/spend'
 import { boardLabel } from '@/lib/leaderboards/label'
@@ -561,7 +562,7 @@ function StatusPill({ status }: { status: 'active' | 'draft' | 'pending' }) {
   const col = live ? GREEN : BLUE
   return (
     <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, padding: '4px 10px', borderRadius: 99, fontFamily: MONO, fontSize: 11, fontWeight: 600, letterSpacing: 0.5, background: `${col}1E`, border: `1px solid ${col}66`, color: col }}>
-      <GlowDot size={6} color={col} /> {live ? 'Active' : 'Integration Needed'}
+      <GlowDot size={6} color={col} /> {live ? 'Active' : 'Embed Needed'}
     </span>
   )
 }
@@ -1001,6 +1002,7 @@ function AccountDashboard() {
   const [isLoading, setIsLoading]               = useState(true)
   const { isAdmin: isGlobalModerator } = useModeration()
   const moderationQueue = useModerationQueue()
+  const approvedRequests = useMyApprovedRequests()
 
   // Messages
   const [myMessages, setMyMessages]             = useState<MyMessage[]>([])
@@ -1570,7 +1572,7 @@ function AccountDashboard() {
             <SidebarNav
               section={section}
               setSection={setSection}
-              attentionCount={(isModerator ? moderationQueue.items.length : 0) + draftBoards.length + (lowRunway != null ? 1 : 0)}
+              attentionCount={(isModerator ? moderationQueue.items.length + moderationQueue.requests.length : 0) + approvedRequests.length + draftBoards.length + (lowRunway != null ? 1 : 0)}
             />
 
             <main style={{ flex: 1, minWidth: 0 }}>
@@ -1580,8 +1582,10 @@ function AccountDashboard() {
                   <NeedsAttention
                     modLoading={moderationQueue.isLoading}
                     modItems={isModerator ? moderationQueue.items : []}
+                    modRequests={isModerator ? moderationQueue.requests : []}
                     modBoards={moderationQueue.boards}
                     onReview={moderationQueue.review}
+                    onReviewRequest={moderationQueue.reviewRequest}
                     markeesLoading={isLoading}
                     inactive={inactiveBoards}
                     awaiting={awaitingSiteBoards}
