@@ -809,8 +809,8 @@ export function StreamSignModal({ isOpen, onClose, board, initialView, initialTa
 
   // ── Success → refetch + close ────────────────────────────────────────────────
   const activeIsSuccess = view === 'list' ? createFlow.isSuccess : view === 'fund' ? (backsOther ? moveFlow.isSuccess : openFlow.isSuccess) : rateFlow.isSuccess
-  // A refund connect proposed to a Safe keeps the success panel up so its notice stays readable.
-  const holdOpen = view === 'list' && createFlow.refund.state === 'proposed'
+  // A Safe proposal or an unreadable connection keeps the success panel up so its notice stays readable.
+  const holdOpen = view === 'list' && (createFlow.refund.state === 'proposed' || createFlow.refund.state === 'unknown')
   useEffect(() => {
     if (activeIsSuccess && isOpen) {
       if (holdOpen) return
@@ -930,7 +930,7 @@ export function StreamSignModal({ isOpen, onClose, board, initialView, initialTa
   return (
     <>
     <div
-      onClick={() => { if (!busy && (!hasUserEdited || activeIsSuccess) && !cancelBusy && !editMessageBusy) onClose() }}
+      onClick={() => { if (!busy && (!hasUserEdited || activeIsSuccess) && !cancelBusy && !editMessageBusy) requestClose() }}
       style={{
         position: 'fixed', inset: 0, zIndex: 100,
         background: 'rgba(6,10,42,0.8)', backdropFilter: 'blur(8px)',
@@ -974,6 +974,7 @@ export function StreamSignModal({ isOpen, onClose, board, initialView, initialTa
               steps={view === 'list' ? createSteps : view === 'fund' ? fundSteps : manageSteps}
             />
             {view === 'list' && <RefundConnectActions refund={createFlow.refund} skipConfirm={skipConfirm} setSkipConfirm={setSkipConfirm} />}
+            {view === 'list' && activeIsSuccess && createFlow.refund.state === 'unknown' && <div style={{ padding: '0 22px' }}><RefundConnectionNotice board={boardAddress} isOpen={isOpen} recheckKey={activeIsSuccess} /></div>}
           </>
 
         ) : isWalletConnectionPending ? (
