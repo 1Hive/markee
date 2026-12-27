@@ -5,9 +5,7 @@ import { useActiveWallet } from '@/hooks/useActiveWallet'
 import { useBoardApproval } from '@/hooks/useBoardApproval'
 import { useWalletSessionHeaders } from '@/hooks/useWalletAuthFetch'
 import { fetchRequests, requestsKey } from '@/hooks/useApprovalGate'
-import type { ApprovalRequest, ListedApprovalRequest } from '@/lib/moderation/approval-message'
-
-const hasText = (request: ListedApprovalRequest): request is ApprovalRequest => typeof request.message === 'string' && typeof request.name === 'string'
+import { newMessageRequests, type ApprovalRequest } from '@/lib/moderation/approval-message'
 
 export interface BuyRequests {
   // The board's owner requires a moderator's approval before a new message is paid for.
@@ -20,6 +18,8 @@ export interface BuyRequests {
   approved: ApprovalRequest | null
   // New-message requests a moderator has not approved: waiting, or rejected (with a reason when given).
   open: ApprovalRequest[]
+  // The wallet has requests here whose text its login may not read, so they are missing from the two above.
+  hidden: boolean
   refetch: () => void
 }
 
@@ -37,17 +37,14 @@ export function useBuyRequests(board: string | undefined, enabled: boolean): Buy
     queryFn: async () => fetchRequests(board!, activeAddress!, await sessionHeaders(activeAddress!)),
     refetchInterval: q => (q.state.data?.some(request => request.state === 'requested') ? 30_000 : false),
   })
-  const requests = (query.data ?? []).filter(hasText).filter(request => !request.markee)
-  const approved = requests
-    .filter(request => request.state === 'approved' && !request.publishedAt)
-    .sort((a, b) => (b.reviewedAt ?? 0) - (a.reviewedAt ?? 0))[0] ?? null
-  const open = requests.filter(request => request.state !== 'approved').sort((a, b) => b.requestedAt - a.requestedAt)
+  const { approved, open, hidden } = newMessageRequests(query.data ?? [])
   return {
     required: enabled && !!board && requireApproval,
     modeLoading: enabled && !!board && modeLoading,
     loading: query.isLoading,
     approved,
     open,
+    hidden,
     refetch: () => { void query.refetch() },
   }
 }

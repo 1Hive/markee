@@ -5,7 +5,7 @@ import { privateKeyToAccount } from 'viem/accounts'
 import { approvalApprovedKey, approvalDeps, approvalLockKey, approvePublished, approvedDisplay, approvedTopRecords, enforceApproval, pendingRequests, requestsBy, reviewRequest, saveApprovalMode, submitRequest, unapprovedKeys } from '../lib/moderation/approval'
 import { approvalRouteDeps as routeDeps } from '../lib/moderation/approval-deps'
 import {
-  APPROVED_TTL_SECONDS, MAX_OPEN_REQUESTS, REJECTED_TTL_SECONDS, approvalHash, approvalModeMessage, approvalPublishedMessage, approvalRequestMessage, approvalReviewMessage,
+  APPROVED_TTL_SECONDS, MAX_OPEN_REQUESTS, REJECTED_TTL_SECONDS, approvalHash, approvalModeMessage, approvalPublishedMessage, approvalRequestMessage, approvalReviewMessage, newMessageRequests, type ListedApprovalRequest,
 } from '../lib/moderation/approval-message'
 import { observeMessage, type ModerationItem } from '../lib/moderation/queue'
 import { flagKey } from '../lib/moderation/server'
@@ -508,6 +508,16 @@ test('a wallet\u2019s request text is returned only to its own session', async t
   }
   session = [buyer.address.toLowerCase()]
   assert.equal((await list())[0].message, 'Private draft')
+})
+
+test('an approved request listed without its text is reported as hidden, not offered for purchase', () => {
+  const listed = (hash: string, extra: Partial<ListedApprovalRequest> = {}): ListedApprovalRequest => ({
+    board, hash, requester: buyer.address, state: 'approved', requestedAt: 1, reviewedBy: owner.address, reviewedAt: 2, expiresAt: 3, ...extra,
+  })
+  const readable = listed('0x01', { message: 'hello', name: '' })
+  assert.deepEqual(newMessageRequests([listed('0x02')]), { approved: null, open: [], hidden: true })
+  assert.deepEqual(newMessageRequests([readable]), { approved: readable, open: [], hidden: false })
+  assert.deepEqual(newMessageRequests([listed('0x03', { publishedAt: 4 }), listed('0x04', { markee })]), { approved: null, open: [], hidden: false })
 })
 
 test('embeds show the approved text, never what was written straight to the contract', async t => {

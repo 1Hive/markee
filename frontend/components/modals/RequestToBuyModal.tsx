@@ -231,6 +231,11 @@ export function RequestToBuyModal({ board, requests, maxLen, maxNameLen, onClose
                 ? 'Change your message and send it again. It replaces the one you sent before.'
                 : 'This Markee’s moderators approve each new message before it can be bought. Requesting is free, and you pay only after it is approved.'}
             </p>
+            {requests.hidden && (
+              <p role="status" style={{ margin: 0, fontSize: 13, color: AMBER, lineHeight: 1.5 }}>
+                This wallet already has requests on this Markee. Log out and log back in with this wallet to see them and buy an approved message.
+              </p>
+            )}
             <div>
               <div style={{ ...label, display: 'flex', justifyContent: 'space-between' }}>
                 <span>Set your message</span>

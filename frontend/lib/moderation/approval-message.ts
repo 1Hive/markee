@@ -27,6 +27,19 @@ export interface ApprovalRequest {
 // What anyone can learn about a wallet's requests. The text is only returned to that wallet.
 export type ListedApprovalRequest = Omit<ApprovalRequest, 'message' | 'name' | 'reason'> & { message?: string; name?: string; reason?: string }
 
+export const hasRequestText = (request: ListedApprovalRequest): request is ApprovalRequest => typeof request.message === 'string' && typeof request.name === 'string'
+
+/** A wallet's requests for new messages: the newest approved one to buy, the undecided or rejected ones, and whether any came without text. */
+export function newMessageRequests(listed: ListedApprovalRequest[]): { approved: ApprovalRequest | null; open: ApprovalRequest[]; hidden: boolean } {
+  const unpublished = listed.filter(request => !request.markee && !request.publishedAt)
+  const readable = unpublished.filter(hasRequestText)
+  return {
+    approved: readable.filter(request => request.state === 'approved').sort((a, b) => (b.reviewedAt ?? 0) - (a.reviewedAt ?? 0))[0] ?? null,
+    open: readable.filter(request => request.state !== 'approved').sort((a, b) => b.requestedAt - a.requestedAt),
+    hidden: readable.length < unpublished.length,
+  }
+}
+
 export const APPROVAL_CHAIN_ID = 8453
 export const REQUEST_TTL_SECONDS = 30 * 86_400
 export const APPROVED_TTL_DAYS = 30

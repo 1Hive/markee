@@ -6,7 +6,7 @@ import { formatDistanceToNow } from 'date-fns'
 import { useActiveWallet } from '@/hooks/useActiveWallet'
 import { boardApprovalKey, fetchBoardApproval, useBoardApproval } from '@/hooks/useBoardApproval'
 import { useWalletAuthFetch, useWalletSessionHeaders } from '@/hooks/useWalletAuthFetch'
-import { approvalHash, approvalRequestMessage, type ApprovalRequest, type ListedApprovalRequest } from '@/lib/moderation/approval-message'
+import { approvalHash, approvalRequestMessage, hasRequestText, type ApprovalRequest, type ListedApprovalRequest } from '@/lib/moderation/approval-message'
 import { AMBER, BORDER, DANGER, GREEN, MUTED, PINK, TEXT, TEXT2 } from '@/lib/design-tokens'
 
 export interface ApprovalGateOptions {
@@ -55,7 +55,6 @@ export function useApprovalGate(message: string, name: string, enabled: boolean,
     refetchInterval: query => (query.state.data?.some(request => request.state === 'requested') ? 30_000 : false),
   })
   const requests = requestsQuery.data ?? []
-  const hasText = (request: ListedApprovalRequest): request is ApprovalRequest => typeof request.message === 'string' && typeof request.name === 'string'
   const usable = (request: ApprovalRequest) => !options?.exactName || request.name === name
   const current = message.trim() ? requests.find(request => request.hash === approvalHash(message, publishedName)) : undefined
 
@@ -106,7 +105,7 @@ export function useApprovalGate(message: string, name: string, enabled: boolean,
     }
   }
 
-  const others = requests.filter(hasText).filter(request => request !== current && request.state !== 'rejected' && !request.publishedAt && usable(request))
+  const others = requests.filter(hasRequestText).filter(request => request !== current && request.state !== 'rejected' && !request.publishedAt && usable(request))
   // The compose area of a buy modal scrolls on short screens, so a refusal brings the panel into view.
   const panel = useRef<HTMLDivElement>(null)
   useEffect(() => { if (notice) panel.current?.scrollIntoView({ block: 'nearest' }) }, [notice])
