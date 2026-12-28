@@ -6,14 +6,15 @@
 import { useEffect, useRef, useState } from 'react'
 import Link from 'next/link'
 import { erc20Abi, type Address, type Hex } from 'viem'
-import { useAccount, useBalance, usePublicClient, useSwitchChain } from 'wagmi'
+import { useAccount, useBalance, usePublicClient, useSwitchChain, type UsePublicClientReturnType } from 'wagmi'
 import useFlowingAmount from '@/hooks/useFlowingAmount'
 import { formatLiveEth } from '@/hooks/useLiveBalance'
 import { useSponsoredWriteContract } from '@/hooks/useSponsoredWriteContract'
 import { useTrackedReceipt } from '@/hooks/useTrackedReceipt'
 import { CANONICAL_CHAIN } from '@/lib/contracts/addresses'
-import { ETHX_WRAP_ABI, STREAMING_BASE } from '@/lib/superfluid/streaming'
-import { convertReserve, convertibleBalance, type EarningBoard, type StreamingEarnings } from '@/lib/streaming/earnings'
+import { GDA_FORWARDER, GDA_FORWARDER_ABI } from '@/lib/superfluid/refundPool'
+import { CFA_FORWARDER_ABI, ETHX_WRAP_ABI, STREAMING_BASE } from '@/lib/superfluid/streaming'
+import { convertReserve, convertibleBalance, outgoingRate, type EarningBoard, type StreamingEarnings } from '@/lib/streaming/earnings'
 import { isOnChainTransaction, isSafeAccount } from '@/lib/tx/onChain'
 import { formatTransactionError, formatReceiptError } from '@/lib/transactionErrors'
 import { BG, BORDER, CARD_BG, DANGER, GREEN, MONO, MUTED, PINK, SANS, TEXT, TEXT2 } from '@/lib/design-tokens'
@@ -22,6 +23,7 @@ import { PanelHead, SECONDS_PER_MONTH, WalletPending, fmtWeiUsd, isUserRejection
 import { useToast } from '@/components/account/Toast'
 
 const ETHX = STREAMING_BASE.ethx as Address
+const CFA_FORWARDER = STREAMING_BASE.cfaForwarder as Address
 const LIVE_DECIMALS = 10
 const label: React.CSSProperties = { fontFamily: MONO, fontSize: 10.5, fontWeight: 600, letterSpacing: 1.6, textTransform: 'uppercase', color: MUTED }
 const amount: React.CSSProperties = { fontFamily: MONO, fontWeight: 700, color: TEXT, fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap' }
@@ -49,7 +51,21 @@ function useStreamingEarnings(wallet: string | undefined) {
   }
 }
 
-function ConvertToEth({ available, outgoingRate, onDone }: { available: bigint; outgoingRate: bigint; onDone: () => void }) {
+async function readConvertible(client: NonNullable<UsePublicClientReturnType>, wallet: Address, payers: string[]): Promise<bigint> {
+  const [balance, cfaNet, gdaNet, inflows] = await Promise.all([
+    client.readContract({ address: ETHX, abi: erc20Abi, functionName: 'balanceOf', args: [wallet] }),
+    client.readContract({ address: CFA_FORWARDER, abi: CFA_FORWARDER_ABI, functionName: 'getAccountFlowrate', args: [ETHX, wallet] }),
+    client.readContract({ address: GDA_FORWARDER, abi: GDA_FORWARDER_ABI, functionName: 'getNetFlow', args: [ETHX, wallet] }),
+    client.multicall({
+      allowFailure: false,
+      contracts: payers.map(payer => ({ address: CFA_FORWARDER, abi: CFA_FORWARDER_ABI, functionName: 'getFlowrate' as const, args: [ETHX, payer as Address, wallet] as const })),
+    }),
+  ])
+  const boardInflow = inflows.reduce((total, rate) => total + rate, 0n)
+  return convertibleBalance(balance, outgoingRate({ cfaNet, gdaNet, boardInflow }))
+}
+
+function ConvertToEth({ available, payers, onDone }: { available: bigint; payers: string[]; onDone: () => void }) {
   const { address, chain } = useAccount()
   const { switchChain } = useSwitchChain()
   const publicClient = usePublicClient({ chainId: CANONICAL_CHAIN.id })
@@ -83,8 +99,7 @@ function ConvertToEth({ available, outgoingRate, onDone }: { available: bigint; 
     setError(null)
     setNotice(null)
     try {
-      const balance = await publicClient.readContract({ address: ETHX, abi: erc20Abi, functionName: 'balanceOf', args: [address] })
-      const wei = convertibleBalance(balance, outgoingRate)
+      const wei = await readConvertible(publicClient, address, payers)
       if (wei === 0n) { setError('There is no ETHx to convert right now.'); return }
       const hash = await writeContractAsync({ address: ETHX, abi: ETHX_WRAP_ABI, functionName: 'downgradeToETH', args: [wei], chainId: CANONICAL_CHAIN.id })
       if (!await isSafeAccount(publicClient, address) || await isOnChainTransaction(publicClient, hash)) setSent({ hash, wei })
@@ -156,8 +171,8 @@ export function RentEarnings({ wallet, ethPrice, onConverted }: { wallet: string
   if (earnings.boards.length === 0) return null
 
   const balance = flowing > 0n ? flowing : 0n
-  const outgoingRate = BigInt(earnings.outgoingRateRaw)
-  const reserve = convertReserve(outgoingRate)
+  const drainRate = BigInt(earnings.outgoingRateRaw)
+  const reserve = convertReserve(drainRate)
   const paying = earnings.boards.filter(b => BigInt(b.rateRaw) > 0n || b.earnedRaw === null || BigInt(b.earnedRaw) > 0n)
   const unpaidCount = earnings.boards.length - paying.length
   const earningRate = earnings.boards.reduce((total, b) => total + BigInt(b.rateRaw), 0n)
@@ -183,8 +198,8 @@ export function RentEarnings({ wallet, ethPrice, onConverted }: { wallet: string
             <div style={{ ...amount, fontSize: 15, marginTop: 6 }}>{ethInWallet ? formatLiveEth(ethInWallet.value, 6) : '-'} <span style={{ fontSize: 11.5, color: MUTED, fontWeight: 500 }}>ETH</span></div>
           </div>
           <ConvertToEth
-            available={convertibleBalance(balance, outgoingRate)}
-            outgoingRate={outgoingRate}
+            available={convertibleBalance(balance, drainRate)}
+            payers={earnings.boards.flatMap(b => b.payers)}
             onDone={() => { refresh(); refetchEth(); onConverted() }}
           />
         </div>

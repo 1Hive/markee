@@ -6,13 +6,15 @@ export interface EarningBoard {
   /** Everything it has streamed to the wallet at `at`; null when the indexer couldn't be read. */
   earnedRaw: string | null
   isBeneficiary: boolean
+  /** The contracts behind the row that can stream to the wallet: the board and its legacy original. */
+  payers: string[]
 }
 
 export interface StreamingEarnings {
   ethxBalanceRaw: string
   /** Net change of the balance per second, across every Superfluid stream and pool of the wallet. */
   netRateRaw: string
-  /** What the wallet's own outgoing streams drain that its other incoming streams don't cover. */
+  /** What the wallet's own outgoing streams and pool distributions drain that its other income of the same kind doesn't cover. */
   outgoingRateRaw: string
   boards: EarningBoard[]
   /** Block timestamp (seconds) the amounts were read at. */
@@ -23,6 +25,13 @@ export interface EarningsListingRow {
   address: string
   beneficiary?: string | null
   migratedFrom?: string | null
+}
+
+// Board rent can stop at any time, so it is not counted as covering what the wallet pays out.
+export function outgoingRate({ cfaNet, gdaNet, boardInflow }: { cfaNet: bigint; gdaNet: bigint; boardInflow: bigint }): bigint {
+  const streamDrain = boardInflow > cfaNet ? boardInflow - cfaNet : 0n
+  const poolDrain = gdaNet < 0n ? -gdaNet : 0n
+  return streamDrain + poolDrain
 }
 
 const RESERVE_SECONDS = 30n * 86_400n
@@ -54,6 +63,7 @@ export function earningBoards<T extends EarningsListingRow>(
       const sum = (amounts: ReadonlyMap<string, bigint>) => sources.reduce((total, a) => total + (amounts.get(a) ?? 0n), 0n)
       return {
         board,
+        sources,
         rate: sum(rates),
         earned: earned && sum(earned),
         isBeneficiary: board.beneficiary?.toLowerCase() === owner,
@@ -67,6 +77,7 @@ export function earningBoards<T extends EarningsListingRow>(
       rateRaw: b.rate.toString(),
       earnedRaw: b.earned === null ? null : b.earned.toString(),
       isBeneficiary: b.isBeneficiary,
+      payers: b.sources,
     }))
 }
 

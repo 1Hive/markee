@@ -2,7 +2,7 @@ import { erc20Abi, type Address } from 'viem'
 import { internalHeaders, internalOrigin } from '@/lib/internal-origin'
 import { boardLabel, type LabelledBoard } from '@/lib/leaderboards/label'
 import { createStreamingClient } from '@/lib/streaming/client'
-import { earningBoards, type EarningsListingRow, type StreamingEarnings } from '@/lib/streaming/earnings'
+import { earningBoards, outgoingRate, type EarningsListingRow, type StreamingEarnings } from '@/lib/streaming/earnings'
 import { fetchReceivedFromBoards } from '@/lib/streaming/subgraph'
 import { GDA_FORWARDER, GDA_FORWARDER_ABI } from '@/lib/superfluid/refundPool'
 import { CFA_FORWARDER_ABI, STREAMING_BASE } from '@/lib/superfluid/streaming'
@@ -52,7 +52,7 @@ export async function loadStreamingEarnings(wallet: Address): Promise<StreamingE
   return {
     ethxBalanceRaw: balance.toString(),
     netRateRaw: (cfaNet + gdaNet).toString(),
-    outgoingRateRaw: (boardInflow > cfaNet ? boardInflow - cfaNet : 0n).toString(),
+    outgoingRateRaw: outgoingRate({ cfaNet, gdaNet, boardInflow }).toString(),
     boards: earningBoards(wallet, listing, rates, earned, b => boardLabel(b, 'Streaming board')),
     at: Number(block.timestamp),
   }

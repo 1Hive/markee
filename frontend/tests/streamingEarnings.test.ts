@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { convertReserve, convertibleBalance, earningBoards } from '../lib/streaming/earnings'
+import { convertReserve, convertibleBalance, earningBoards, outgoingRate } from '../lib/streaming/earnings'
 import { earningsDeps, loadStreamingEarnings } from '../lib/streaming/loadEarnings'
 import { fetchReceivedFromBoards } from '../lib/streaming/subgraph'
 
@@ -18,6 +18,14 @@ test('converts everything unless the wallet pays for streams of its own', () => 
   assert.equal(convertibleBalance(60n * DAY + 7n, 2n), 7n)
   assert.equal(convertibleBalance(60n * DAY, 2n), 0n)
   assert.equal(convertibleBalance(1n, 2n), 0n)
+})
+
+test('the reserve rate counts outgoing streams and pool distributions, never board rent as cover', () => {
+  assert.equal(outgoingRate({ cfaNet: 10n, gdaNet: 0n, boardInflow: 10n }), 0n)
+  assert.equal(outgoingRate({ cfaNet: 4n, gdaNet: 3n, boardInflow: 10n }), 6n)
+  assert.equal(outgoingRate({ cfaNet: 10n, gdaNet: -5n, boardInflow: 10n }), 5n)
+  assert.equal(outgoingRate({ cfaNet: 4n, gdaNet: -5n, boardInflow: 10n }), 11n)
+  assert.equal(outgoingRate({ cfaNet: 12n, gdaNet: 0n, boardInflow: 10n }), 0n)
 })
 
 test('lists only boards that pay, name or have paid the wallet, highest rate first', () => {
@@ -61,7 +69,7 @@ test('the loader nets the wallet flows and derives what its own streams drain', 
   t.mock.method(earningsDeps, 'received', async () => new Map([[board, 50n]]))
   assert.deepEqual(await loadStreamingEarnings(wallet), {
     ethxBalanceRaw: '500', netRateRaw: '7', outgoingRateRaw: '6', at: 1_000,
-    boards: [{ boardAddress: board, boardName: 'My sign', rateRaw: '10', earnedRaw: '50', isBeneficiary: true }],
+    boards: [{ boardAddress: board, boardName: 'My sign', rateRaw: '10', earnedRaw: '50', isBeneficiary: true, payers: [board, legacy] }],
   })
 })
 
