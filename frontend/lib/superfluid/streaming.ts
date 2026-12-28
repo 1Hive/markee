@@ -618,6 +618,16 @@ export const CFA_FORWARDER_ABI = [
     ],
     outputs: [{ name: '', type: 'int96' }],
   },
+  {
+    type: 'function',
+    name: 'getAccountFlowrate',
+    stateMutability: 'view',
+    inputs: [
+      { name: 'token', type: 'address' },
+      { name: 'account', type: 'address' },
+    ],
+    outputs: [{ name: '', type: 'int96' }],
+  },
 ] as const
 
 // ETHx is a SETH wrapper: upgradeByETH() turns the sent ETH into the caller's own ETHx, which is what
