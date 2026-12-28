@@ -7,6 +7,7 @@ import { useMessageModeration } from '@/hooks/useMessageModeration'
 
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { useAccount, useBalance, useSwitchChain } from 'wagmi'
+import { useIsWrongChain } from '@/hooks/useIsWrongChain'
 import { useSponsoredWriteContract } from '@/hooks/useSponsoredWriteContract'
 import { useTrackedReceipt } from '@/hooks/useTrackedReceipt'
 import { StreamingLeaderboardABI } from '@/lib/contracts/abis'
@@ -47,7 +48,6 @@ export interface StreamSnapshot {
 }
 
 function ReclaimDeposit({ deposit, onDone }: { deposit: DepositManagerDeposit; onDone: () => void }) {
-  const { chain } = useAccount()
   const { switchChain } = useSwitchChain()
   const { writeContractAsync, isPending } = useSponsoredWriteContract()
   const [hash, setHash] = useState<Hex | undefined>()
@@ -56,7 +56,7 @@ function ReclaimDeposit({ deposit, onDone }: { deposit: DepositManagerDeposit; o
   const toast = useToast()
   const reclaimable = BigInt(deposit.reclaimableRaw)
   const held = BigInt(deposit.depositRaw)
-  const wrongChain = !!chain && chain.id !== CANONICAL_CHAIN.id
+  const wrongChain = useIsWrongChain()
 
   useEffect(() => {
     if (!isSuccess) return
@@ -127,7 +127,7 @@ export function winningRate(snapshot: StreamSnapshot | null): bigint {
 }
 
 function BalanceAction({ mode, balance, onDone, onCancel }: { mode: 'deposit' | 'withdraw'; balance: bigint; onDone: () => void; onCancel: () => void }) {
-  const { address, chain } = useAccount()
+  const { address } = useAccount()
   const { switchChain } = useSwitchChain()
   const { data: walletBalance } = useBalance({ address: address as Address | undefined, chainId: CANONICAL_CHAIN.id })
   const { writeContractAsync, isPending } = useSponsoredWriteContract()
@@ -139,7 +139,7 @@ function BalanceAction({ mode, balance, onDone, onCancel }: { mode: 'deposit' | 
   const wei = parseEthInput(amount)
   const tooMuch = mode === 'withdraw' ? wei > balance : !!walletBalance && wei > walletBalance.value
   const bad = wei <= 0n || tooMuch
-  const wrongChain = !!chain && chain.id !== CANONICAL_CHAIN.id
+  const wrongChain = useIsWrongChain()
 
   useEffect(() => {
     if (!isSuccess) return
@@ -357,7 +357,6 @@ function SortTh({ k, label: text, sort, onSort }: { k: MsgSortKey; label: string
 
 // Inline message edit for fixed-price boards: the same updateMessage call EditMessageModal makes.
 function InlineEdit({ m, onDone, onCancel }: { m: MyMessage; onDone: () => void; onCancel: () => void }) {
-  const { chain } = useAccount()
   const { switchChain } = useSwitchChain()
   const { writeContractAsync, isPending } = useSponsoredWriteContract()
   const [hash, setHash] = useState<Hex | undefined>()
@@ -366,7 +365,7 @@ function InlineEdit({ m, onDone, onCancel }: { m: MyMessage; onDone: () => void;
   const messageModeration = useMessageModeration(draft.trim(), true, { checkWhileTyping: false, name: m.name, approval: { board: m.strategyId || undefined, markee: m.address, exactName: true, onUse: text => setDraft(text) } })
   const [error, setError] = useState<string | null>(null)
   const toast = useToast()
-  const wrongChain = !!chain && chain.id !== CANONICAL_CHAIN.id
+  const wrongChain = useIsWrongChain()
   const ready = !!draft.trim() && draft.trim() !== m.message
 
   useEffect(() => {

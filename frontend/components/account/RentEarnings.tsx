@@ -9,6 +9,7 @@ import { erc20Abi, type Address, type Hex } from 'viem'
 import { useAccount, useBalance, usePublicClient, useSwitchChain, type UsePublicClientReturnType } from 'wagmi'
 import useFlowingAmount from '@/hooks/useFlowingAmount'
 import { formatLiveEth } from '@/hooks/useLiveBalance'
+import { useIsWrongChain } from '@/hooks/useIsWrongChain'
 import { useSponsoredWriteContract } from '@/hooks/useSponsoredWriteContract'
 import { useTrackedReceipt } from '@/hooks/useTrackedReceipt'
 import { CANONICAL_CHAIN } from '@/lib/contracts/addresses'
@@ -32,6 +33,7 @@ function useStreamingEarnings(wallet: string | undefined) {
   const [loaded, setLoaded] = useState<{ wallet: string; earnings: StreamingEarnings } | null>(null)
   const [failed, setFailed] = useState(false)
   const [refreshKey, setRefreshKey] = useState(0)
+  const latest = useRef<{ wallet: string; updatedAt: number } | null>(null)
 
   useEffect(() => {
     if (!wallet) return
@@ -39,7 +41,14 @@ function useStreamingEarnings(wallet: string | undefined) {
     setFailed(false)
     fetch(`/api/streaming/earnings?wallet=${wallet}${refreshKey ? '&fresh=1' : ''}`, { cache: 'no-store' })
       .then(r => r.ok ? r.json() : Promise.reject(new Error(`HTTP ${r.status}`)))
-      .then((body: { data: StreamingEarnings }) => { if (!cancelled) setLoaded({ wallet, earnings: body.data }) })
+      .then((body: { data: StreamingEarnings; updatedAt: number; stale: boolean }) => {
+        if (cancelled) return
+        // A refresh that was rate limited gets the cached copy back without it being marked stale.
+        const unchanged = refreshKey > 0 && latest.current?.wallet === wallet && body.updatedAt <= latest.current.updatedAt
+        setFailed(body.stale || unchanged)
+        latest.current = { wallet, updatedAt: body.updatedAt }
+        setLoaded({ wallet, earnings: body.data })
+      })
       .catch(() => { if (!cancelled) setFailed(true) })
     return () => { cancelled = true }
   }, [wallet, refreshKey])
@@ -66,7 +75,7 @@ async function readConvertible(client: NonNullable<UsePublicClientReturnType>, w
 }
 
 function ConvertToEth({ available, payers, onDone }: { available: bigint; payers: string[]; onDone: () => void }) {
-  const { address, chain } = useAccount()
+  const { address } = useAccount()
   const { switchChain } = useSwitchChain()
   const publicClient = usePublicClient({ chainId: CANONICAL_CHAIN.id })
   const { writeContractAsync, isPending } = useSponsoredWriteContract()
@@ -77,7 +86,7 @@ function ConvertToEth({ available, payers, onDone }: { available: bigint; payers
   const [notice, setNotice] = useState<string | null>(null)
   const submitting = useRef(false)
   const toast = useToast()
-  const wrongChain = !!chain && chain.id !== CANONICAL_CHAIN.id
+  const wrongChain = useIsWrongChain()
 
   useEffect(() => {
     if (!isSuccess || !sent) return
@@ -154,6 +163,15 @@ function EarningBoardRow({ board, at, ethPrice }: { board: EarningBoard; at: num
   )
 }
 
+function RefreshFailed({ message, onRetry }: { message: string; onRetry: () => void }) {
+  return (
+    <div role="status" style={{ display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap', fontSize: 13, color: DANGER }}>
+      {message}
+      <button onClick={onRetry} style={{ background: 'transparent', color: TEXT2, border: `1px solid ${BORDER}`, borderRadius: 8, padding: '0 12px', height: 32, fontSize: 12.5, fontWeight: 600, fontFamily: SANS, cursor: 'pointer' }}>Retry</button>
+    </div>
+  )
+}
+
 export function RentEarnings({ wallet, ethPrice, onConverted }: { wallet: string | undefined; ethPrice: number | null; onConverted: () => void }) {
   const { earnings, failed, refresh } = useStreamingEarnings(wallet)
   const { data: ethInWallet, refetch: refetchEth } = useBalance({ address: wallet as Address | undefined, chainId: CANONICAL_CHAIN.id })
@@ -162,9 +180,8 @@ export function RentEarnings({ wallet, ethPrice, onConverted }: { wallet: string
   if (!earnings) {
     if (!failed) return null
     return (
-      <section style={{ background: CARD_BG, border: `1px solid ${BORDER}`, borderRadius: 14, padding: '16px 18px', display: 'flex', alignItems: 'center', gap: 12, fontSize: 13, color: DANGER }}>
-        Could not load your rent earnings.
-        <button onClick={refresh} style={{ background: 'transparent', color: TEXT2, border: `1px solid ${BORDER}`, borderRadius: 8, padding: '0 12px', height: 32, fontSize: 12.5, fontWeight: 600, fontFamily: SANS, cursor: 'pointer' }}>Retry</button>
+      <section style={{ background: CARD_BG, border: `1px solid ${BORDER}`, borderRadius: 14, padding: '16px 18px' }}>
+        <RefreshFailed message="Could not load your rent earnings." onRetry={refresh} />
       </section>
     )
   }
@@ -181,6 +198,7 @@ export function RentEarnings({ wallet, ethPrice, onConverted }: { wallet: string
     <section aria-label="Rent Earnings" style={{ background: CARD_BG, border: `1px solid ${BORDER}`, borderRadius: 14, overflow: 'hidden' }}>
       <PanelHead label="Rent Earnings" sub="What your For Rent Markees stream to this wallet." />
       <div style={{ padding: '16px 18px' }}>
+        {failed && <div style={{ marginBottom: 14 }}><RefreshFailed message="Could not refresh your rent earnings. These amounts may be out of date." onRetry={refresh} /></div>}
         <div style={{ display: 'flex', alignItems: 'center', gap: 20, flexWrap: 'wrap' }}>
           <div style={{ flex: '1 1 210px' }}>
             <div style={label}>ETHx Balance</div>

@@ -6,8 +6,9 @@
 // Manager modal (/api/streaming/deposit-manager returns these as legacyStreams).
 
 import { useEffect, useRef, useState } from 'react'
-import { useAccount, useSwitchChain } from 'wagmi'
+import { useSwitchChain } from 'wagmi'
 import { type Address, type Hex } from 'viem'
+import { useIsWrongChain } from '@/hooks/useIsWrongChain'
 import { useSponsoredWriteContract } from '@/hooks/useSponsoredWriteContract'
 import { useTrackedReceipt } from '@/hooks/useTrackedReceipt'
 import { CANONICAL_CHAIN } from '@/lib/contracts/addresses'
@@ -24,7 +25,6 @@ const CFA_FORWARDER = STREAMING_BASE.cfaForwarder as Address
 const ETHX = STREAMING_BASE.ethx as Address
 
 export function StopLegacyStream({ stream, onDone, compact = false }: { stream: DepositManagerStream; onDone: () => void; compact?: boolean }) {
-  const { chain } = useAccount()
   const { switchChain } = useSwitchChain()
   const { writeContractAsync, isPending } = useSponsoredWriteContract()
   const [hash, setHash] = useState<Hex | undefined>()
@@ -34,7 +34,7 @@ export function StopLegacyStream({ stream, onDone, compact = false }: { stream: 
   // Set on the click itself: isPending only flips once the wallet request is under way.
   const submitting = useRef(false)
   const toast = useToast()
-  const wrongChain = !!chain && chain.id !== CANONICAL_CHAIN.id
+  const wrongChain = useIsWrongChain()
 
   useEffect(() => {
     if (!isSuccess) return

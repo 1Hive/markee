@@ -8,6 +8,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { useAccount, usePublicClient, useSwitchChain } from 'wagmi'
 import { type Address, type Hex } from 'viem'
+import { useIsWrongChain } from '@/hooks/useIsWrongChain'
 import { useSponsoredWriteContract } from '@/hooks/useSponsoredWriteContract'
 import { useTrackedReceipt } from '@/hooks/useTrackedReceipt'
 import { CANONICAL_CHAIN } from '@/lib/contracts/addresses'
@@ -23,7 +24,7 @@ import { useToast } from '@/components/account/Toast'
 const HOST = STREAMING_BASE.host as Address
 
 export function ConnectRefunds({ streams, onDone }: { streams: DepositManagerStream[]; onDone: () => void }) {
-  const { address, chain } = useAccount()
+  const { address } = useAccount()
   const { switchChain } = useSwitchChain()
   const publicClient = usePublicClient({ chainId: CANONICAL_CHAIN.id })
   const { writeContractAsync, isPending } = useSponsoredWriteContract()
@@ -33,7 +34,7 @@ export function ConnectRefunds({ streams, onDone }: { streams: DepositManagerStr
   const [notice, setNotice] = useState<string | null>(null)
   const submitting = useRef(false)
   const toast = useToast()
-  const wrongChain = !!chain && chain.id !== CANONICAL_CHAIN.id
+  const wrongChain = useIsWrongChain()
   const unconnected = streams.filter(s => s.unconnectedPool)
   const pools = [...new Set(unconnected.map(s => s.unconnectedPool!.toLowerCase()))] as Address[]
 
