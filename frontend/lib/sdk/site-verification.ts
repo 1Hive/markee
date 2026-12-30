@@ -32,18 +32,25 @@ export function sharedContentHost(hostname: string): boolean {
   const host = hostname.toLowerCase().replace(/\.$/, '');
   return SHARED_CONTENT_HOSTS.some(h => host === h || host.endsWith(`.${h}`));
 }
-export function hasSiteMarker(html: string, board: string): boolean {
+// Callers that run several checks on one page parse it once and pass the tree.
+export type SiteDocument = DefaultTreeAdapterMap['document'];
+const siteTree = (page: string | SiteDocument): SiteDocument => typeof page === 'string' ? parse(page) : page;
+export function hasSiteMarker(page: string | SiteDocument, board: string): boolean {
   const visit = (node: DefaultTreeAdapterMap['node']): boolean => {
     if ('tagName' in node && !['script', 'style', 'template'].includes(node.tagName) && node.attrs.some(attr => attr.name === 'data-markee-address' && attr.value.toLowerCase() === board.toLowerCase())) return true;
     return 'childNodes' in node && node.childNodes.some(visit);
   };
-  return visit(parse(html));
+  return visit(siteTree(page));
 }
 // True when the page's <body> has no rendered content: no text and no elements besides scripts and
 // similar. That is a client-rendered app (an SPA, or a Next.js tree behind a mount guard or
 // ssr:false), where the SDK's marker only appears after JavaScript runs, so the verifier never sees it.
 const NON_CONTENT_TAGS = ['script', 'style', 'template', 'noscript', 'link', 'meta'];
-export function rendersClientSide(html: string): boolean {
+// Empty elements that count as a mount point. Kept to the usual SPA roots on purpose: a root this
+// misses only means the generic "marker not found" message, while a broader list would call a
+// server-rendered page with an empty placeholder client-rendered.
+const MOUNT_POINT_TAGS = ['div', 'span', 'main'];
+export function rendersClientSide(page: string | SiteDocument): boolean {
   const find = (node: DefaultTreeAdapterMap['node'], tag: string): DefaultTreeAdapterMap['node'] | undefined => {
     if ('tagName' in node && node.tagName === tag) return node;
     if (!('childNodes' in node)) return undefined;
@@ -55,11 +62,11 @@ export function rendersClientSide(html: string): boolean {
     if ('tagName' in node) {
       if (NON_CONTENT_TAGS.includes(node.tagName)) return false;
       // An element is content unless it is only an empty mount point such as <div id="root"></div>.
-      return node.childNodes.length === 0 ? !['div', 'span', 'main'].includes(node.tagName) : node.childNodes.some(hasContent);
+      return node.childNodes.length === 0 ? !MOUNT_POINT_TAGS.includes(node.tagName) : node.childNodes.some(hasContent);
     }
     return 'childNodes' in node && node.childNodes.some(hasContent);
   };
-  const body = find(parse(html), 'body');
+  const body = find(siteTree(page), 'body');
   return !!body && !hasContent(body);
 }
 export const CLIENT_RENDERED_MESSAGE = 'This page renders entirely in the browser, so its HTML has no content when fetched. Add the data-markee-address attribute to the server-rendered HTML (for example a hidden span in your root layout or index.html), then retry.';
@@ -109,9 +116,10 @@ async function attachSite(p: BoardPlacement, url: URL, audit: { via: 'sdk' | 'bo
   const { board, legacyBoard } = await boardContext(p.chainId, p.address);
   let html: string;
   try { html = await fetchSiteHtml(url); } catch (e) { if (e instanceof SDKError) throw e; throw new SDKError('SITE_UNREACHABLE', 'Could not read this public site.', 422); }
-  if (!hasSiteMarker(html, p.address) && !hasSiteMarker(html, board)) {
+  const page = parse(html);
+  if (!hasSiteMarker(page, p.address) && !hasSiteMarker(page, board)) {
     // `reason` is an additive optional field; older SDK clients ignore it and still get `message`.
-    if (rendersClientSide(html)) return { verified: false, url: url.href, reason: 'client-rendered' as const, message: CLIENT_RENDERED_MESSAGE };
+    if (rendersClientSide(page)) return { verified: false, url: url.href, reason: 'client-rendered' as const, message: CLIENT_RENDERED_MESSAGE };
     return { verified: false, url: url.href, message: 'Publish a data-markee-address attribute containing this board address in the page HTML, then retry.' };
   }
   const result = await kv.eval(MERGE, [`oi:meta:${board.toLowerCase()}`, ...(legacyBoard ? [`oi:meta:${legacyBoard.toLowerCase()}`] : [])], [url.href]);

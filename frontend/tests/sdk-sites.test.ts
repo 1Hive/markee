@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { parse } from 'parse5';
 import { siteUrl, publicIPv4, hasSiteMarker, rendersClientSide, sharedContentHost, verifySite, verifySiteForBoardAdmin } from '../lib/sdk/site-verification';
 const board = '0x1111111111111111111111111111111111111111';
 test('site URL normalization rejects credentials, private literals and alternate protocols/ports', () => {
@@ -27,6 +28,11 @@ test('pages with an empty body are reported as client-rendered', () => {
   assert.equal(rendersClientSide('<html><body><div id="root"><h1>Loops</h1></div></body></html>'), false);
   assert.equal(rendersClientSide('<html><body><div id="root"></div><img src="/logo.png"></body></html>'), false);
   assert.equal(rendersClientSide('<html><body>Hello</body></html>'), false);
+  // One parsed tree serves both checks, as attachSite uses them.
+  const page = parse('<html><body><div id="app"></div><script src="/main.js"></script></body></html>');
+  assert.equal(hasSiteMarker(page, board), false);
+  assert.equal(rendersClientSide(page), true);
+  assert.equal(hasSiteMarker(parse(`<html><body><span data-markee-address="${board}"></span></body></html>`), board), true);
 });
 test('hosts where anyone can publish HTML are never verified sites', async () => {
   for (const host of ['webhook.site', 'WEBHOOK.SITE.', 'eo1x.m.pipedream.net', 'x.free.beeceptor.com', 'raw.githack.com', 'abc.oast.fun']) assert.equal(sharedContentHost(host), true, host);

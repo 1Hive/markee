@@ -211,12 +211,15 @@ export function WebsiteEmbedWizard({ address, name, strategy, onHeaderChange, on
         bail(res.error ?? "Only this board's admin can verify a site.")
         return
       }
+      // Checked before the reachability match below, which reads the error text and must not catch this message.
+      if (!detectOk && res.reason === 'client-rendered' && res.error) {
+        bail(res.error)
+        return
+      }
       if (!detectOk) {
         const reachIssue = /reach|HTTP \d|network/i.test(res.error || '')
         bail(reachIssue
           ? 'Make sure the URL is correct and the site is publicly accessible, then try again.'
-          : res.reason === 'client-rendered' && res.error
-          ? res.error
           : 'Make sure the data-markee-address attribute is present in your page’s server-rendered HTML, then try again.')
         return
       }
