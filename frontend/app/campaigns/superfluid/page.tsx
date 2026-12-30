@@ -814,7 +814,7 @@ export default function SuperfluidCampaignPage() {
               <SkeletonRows count={4} />
             ) : liveRows.length === 0 ? (
               <div style={{ padding: '40px 14px', textAlign: 'center', color: MUTED, fontSize: 14 }}>
-                No verified integrations yet. Streaming still earns SUP points before verification --
+                No verified embeds yet. Streaming still earns SUP points before verification --
                 see all Superfluid Markees below.
               </div>
             ) : (

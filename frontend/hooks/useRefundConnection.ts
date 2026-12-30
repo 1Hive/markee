@@ -2,28 +2,19 @@
 
 // Whether the connected wallet, if it backs a Markee on this board, is connected to that Markee's
 // refund pool. A backer who is not connected keeps paying the full rate while refunds pile up unclaimed
-// in the pool. The step-by-step purchase connects in its stream batch; the one-transaction purchase
-// relies on createMarkee's autoconnect, which Superfluid skips when the account opted out or is already
-// connected to 4 pools. Read once when the modal opens and after a purchase, never on a timer.
+// in the pool. Backing an existing Markee connects in its stream batch, and creating one connects in
+// the purchase modal (useCreateStreamFlow), so this mostly catches a skipped or later connect. Read
+// once when the modal opens and after a purchase, never on a timer.
 
 import { useCallback, useEffect, useState } from 'react'
 import { useAccount, usePublicClient } from 'wagmi'
-import { parseAbi, type Address, type Hex } from 'viem'
+import { type Address, type Hex } from 'viem'
 import { CANONICAL_CHAIN } from '@/lib/contracts/addresses'
-import { StreamingLeaderboardABI } from '@/lib/contracts/abis'
+import { GDA_FORWARDER, GDA_FORWARDER_ABI, REFUND_PROPOSED_NOTICE, refundPoolStatus } from '@/lib/superfluid/refundPool'
 import { useApproveAndCall } from '@/hooks/useApproveAndCall'
 import { useTrackedReceipt } from '@/hooks/useTrackedReceipt'
 import { isOnChainTransaction, isSafeAccount } from '@/lib/tx/onChain'
 import { formatTransactionError, logTransactionError } from '@/lib/transactionErrors'
-
-export const GDA_FORWARDER = '0x6DA13Bde224A05a288748d857b9e7DDEffd1dE08' as Address
-const GDA_FORWARDER_ABI = parseAbi([
-  'function isMemberConnected(address pool, address member) view returns (bool)',
-  'function connectPool(address pool, bytes userData) returns (bool)',
-])
-const ZERO = '0x0000000000000000000000000000000000000000'
-
-export const REFUND_PROPOSED_NOTICE = 'Proposed to your Safe. Refunds connect once enough signers sign and execute it.'
 
 export function useRefundConnection(board: Address, isOpen: boolean, recheckKey: unknown) {
   const { address } = useAccount()
@@ -38,12 +29,8 @@ export function useRefundConnection(board: Address, isOpen: boolean, recheckKey:
   const check = useCallback(async () => {
     if (!publicClient || !address) { setPool(null); return }
     try {
-      const markee = await publicClient.readContract({ address: board, abi: StreamingLeaderboardABI, functionName: 'backerMarkee', args: [address] }) as Address
-      if (!markee || markee === ZERO) { setPool(null); return }
-      const markeePool = await publicClient.readContract({ address: board, abi: StreamingLeaderboardABI, functionName: 'poolOf', args: [markee] }) as Address
-      if (!markeePool || markeePool === ZERO) { setPool(null); return }
-      const connected = await publicClient.readContract({ address: GDA_FORWARDER, abi: GDA_FORWARDER_ABI, functionName: 'isMemberConnected', args: [markeePool, address] })
-      setPool(connected ? null : markeePool)
+      const status = await refundPoolStatus(publicClient, board, address)
+      setPool(status && !status.connected ? status.pool : null)
     } catch {
       setPool(null) // unknown: say nothing rather than warn wrongly
     }

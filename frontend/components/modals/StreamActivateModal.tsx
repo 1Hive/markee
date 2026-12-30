@@ -16,6 +16,7 @@ import {
   PaymentReviewCard, PaymentReviewFooter, FundingNeededNotice, formatFundingNeeded,
 } from '@/components/modals/StreamUI'
 import { RefundConnectionNotice } from '@/components/modals/RefundConnectionNotice'
+import { RefundConnectActions, refundConnectStep, refundProgress } from '@/components/modals/RefundConnectStep'
 import { estimateLeaderboardPurchaseMarkeeTokens } from '@/lib/tokenPhases'
 import { DEFAULT_MAX_MESSAGE_BYTES, DEFAULT_MAX_NAME_BYTES, textLimitError, truncateUtf8, utf8Length } from '@/lib/leaderboard/textBytes'
 import { formatUsd } from '@/lib/utils'
@@ -104,8 +105,9 @@ export function StreamActivateModal({
   const [successSnap, setSuccessSnap] = useState<StreamSuccessSnap | null>(null)
   const [depositManagerOpen, setDepositManagerOpen] = useState(false)
   const [reviewOpen, setReviewOpen] = useState(false)
+  const [skipConfirm, setSkipConfirm] = useState(false)
 
-  const { phase, mode, combined, permissionStep, error, setError, notice, isPending, multiSendPreview, isConfirming, isSuccess, activate } = useCreateStreamFlow(board, isOpen)
+  const { phase, mode, combined, permissionStep, error, setError, notice, isPending, multiSendPreview, isConfirming, isSuccess, purchaseConfirmed, refund, activate } = useCreateStreamFlow(board, isOpen)
 
   const { data: balanceData, refetch: refetchBalance } = useBalance({ address: activeAddress as Address | undefined, chainId: CANONICAL_CHAIN.id })
   const { fundWallet } = useFundWallet({ onUserExited: () => refetchBalance() })
@@ -172,7 +174,7 @@ export function StreamActivateModal({
   useEffect(() => {
     if (!isOpen) {
       setMessage(''); setName(''); setMonthly('')
-      setLastPreset(null); setSuccessSnap(null); setReviewOpen(false)
+      setLastPreset(null); setSuccessSnap(null); setReviewOpen(false); setSkipConfirm(false)
     }
   }, [isOpen])
 
@@ -189,12 +191,15 @@ export function StreamActivateModal({
   // callbacks, and depending on them would clear the close timer every tick so it never fires.
   const closeRef = useRef({ onClose, onSuccess })
   closeRef.current = { onClose, onSuccess }
+  // A Safe proposal or an unreadable connection keeps the modal open so its notice stays readable.
+  const holdOpen = refund.state === 'proposed' || refund.state === 'unknown'
   useEffect(() => {
     if (isSuccess && isOpen) {
       const isFirstOnBoard = !topMonthlyWei || topMonthlyWei === 0n
       const tookTop = isFirstOnBoard || calc.monthlyWei > topMonthlyWei
       const additionalMonthlyWei = !tookTop && topMonthlyWei ? topMonthlyWei + 1n - calc.monthlyWei : null
       setSuccessSnap({ tookTop, additionalMonthlyWei, isFirstOnBoard })
+      if (holdOpen) return
       const t = setTimeout(() => { closeRef.current.onClose(); closeRef.current.onSuccess?.() }, 2200)
       return () => clearTimeout(t)
     }
@@ -215,25 +220,38 @@ export function StreamActivateModal({
 
   const txActive = phase !== 'idle'
   const done = phase === 'done' || isSuccess
+  const purchased = done || purchaseConfirmed
+  // A purchase that still needs its refund connection cannot be closed without a deliberate skip, and
+  // closing after it confirms reports the success the close timer would have.
+  const requestClose = () => {
+    if (refund.outstanding) { setSkipConfirm(true); return }
+    onClose()
+    if (isSuccess) onSuccess?.()
+  }
+  const refundSteps = refundConnectStep(refund, purchased, done)
+  const refundText = refundProgress(refund, isPending)
 
   // On a board that supports it, a batching wallet creates the message and starts the stream in one
   // transaction, so there is one step to show.
   const activationSteps = combined ? [
     ...(permissionStep ? [{ label: 'Authorize Stream & Buffer', done: phase !== 'authorizing', active: phase === 'authorizing' }] : []),
-    ...(mode === 'sequential' ? [{ label: 'Approve Deposit', done: phase === 'streaming' || done, active: phase === 'approving' }] : []),
-    { label: 'Create Message & Start Stream', done, active: phase === 'streaming' && !done },
+    ...(mode === 'sequential' ? [{ label: 'Approve Deposit', done: phase === 'streaming' || purchased, active: phase === 'approving' }] : []),
+    { label: 'Create Message & Start Stream', done: purchased, active: phase === 'streaming' && !purchased },
+    ...refundSteps,
   ] : [
     { label: 'Create Markee Message', done: phase !== 'creating' && phase !== 'idle', active: phase === 'creating' },
     // Its own step only on the two-transaction path; a covering allowance or an atomic batch
     // (Safe, smart wallets) is one wallet prompt.
-    ...(mode === 'sequential' ? [{ label: 'Approve Deposit', done: phase === 'streaming' || done, active: phase === 'approving' }] : []),
-    { label: calc.value > DISPLAY_DUST_WEI ? 'Deposit ETH & Start Stream' : 'Start Stream', done: done, active: phase === 'streaming' },
+    ...(mode === 'sequential' ? [{ label: 'Approve Deposit', done: phase === 'streaming' || purchased, active: phase === 'approving' }] : []),
+    { label: calc.value > DISPLAY_DUST_WEI ? 'Deposit ETH & Start Stream' : 'Start Stream', done: purchased, active: phase === 'streaming' && !purchased },
+    ...refundSteps,
   ]
 
   const txHeadline = done
     ? (successSnap?.isFirstOnBoard ? 'Success! Your Markee is Activated' :
        successSnap?.tookTop ? 'Success! Your message is now featured' :
        'Success! Your message is created')
+    : refundText ? refundText.headline
     : phase === 'creating'
       ? (isPending ? 'Confirm in your wallet' : 'Creating your Markee…')
       : phase === 'authorizing'
@@ -250,6 +268,7 @@ export function StreamActivateModal({
        successSnap?.additionalMonthlyWei
          ? `Stream ${parseFloat(formatEther(successSnap.additionalMonthlyWei)).toFixed(4)} ETH/mo more to take the #1 spot.`
          : 'Your stream is active on the leaderboard.')
+    : refundText ? refundText.detail
     : phase === 'creating'
       ? (isPending ? 'This transaction is free — it registers your message on-chain.' : 'Usually under 2 seconds on Base.')
       : phase === 'authorizing'
@@ -324,12 +343,12 @@ export function StreamActivateModal({
 
   return (
     <>
-    <ModalShell stepLabel={txActive ? txHeadline.replace(/[🎉✓]/g, '').trim().toUpperCase() : title} onClose={onClose} footer={footer}>
+    <ModalShell stepLabel={txActive ? txHeadline.replace(/[🎉✓]/g, '').trim().toUpperCase() : title} onClose={requestClose} footer={footer}>
       {txActive ? (
         <>
           <TxProgress isSuccess={done} headline={txHeadline} detail={txDetail} steps={activationSteps} />
-          {/* After the purchase confirms: refunds may not have connected on the one-transaction path. */}
-          {done && <div style={{ padding: '0 22px' }}><RefundConnectionNotice board={board} isOpen={isOpen} recheckKey={done} /></div>}
+          <RefundConnectActions refund={refund} skipConfirm={skipConfirm} setSkipConfirm={setSkipConfirm} />
+          {done && refund.state === 'unknown' && <div style={{ padding: '0 22px' }}><RefundConnectionNotice board={board} isOpen={isOpen} recheckKey={done} /></div>}
         </>
       ) : !hasActiveWalletConnection ? (
         <div style={{ padding: '48px 22px', textAlign: 'center', flex: 1 }}>

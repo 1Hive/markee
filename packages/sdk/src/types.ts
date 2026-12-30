@@ -34,6 +34,8 @@ export interface Entry {
   moderation?: EntryModeration; moderated: boolean | null; views: number | null;
   /** True when the API withheld `name` (sent as '') because it looked like another wallet's address or ENS name. Show the owner instead. */
   nameWithheld?: boolean;
+  /** On a board that requires approval: this Markee's own message is not approved. Missing means approved or not applicable. */
+  unapproved?: boolean;
 }
 export interface WalletState {
   address: Address; eth: string; markee: string | null; ethx: string;
@@ -53,6 +55,10 @@ export interface Snapshot {
   /** Missing means disabled; only upgraded rental boards advertise this. */
   features?: { createAndStream?: boolean };
   autoModerationEnabled?: boolean;
+  /** Missing means disabled. When true, the board's moderators approve a message before it is paid for, and unapproved messages stay hidden. */
+  requireApproval?: boolean;
+  /** On a board that requires approval, present while the first-ranked Markee's own message is not approved: the board's last approved leading message, which the sign shows in its place. */
+  lastApproved?: { message: string; name: string };
   freshness?: { updatedAt: number; freshUntil: number; staleUntil: number; stale: boolean; refreshing: boolean };
   apiVersion: 1; placement: Placement; board: Address | null; chainId: number;
   beneficiary?: Address | null;

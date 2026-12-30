@@ -146,7 +146,15 @@ export function BuyMessageModal({
   const [activeTab, setActiveTab] = useState<ModalTab>('create')
   const [message, setMessage] = useState('')
   const [name, setName] = useState('')
-  const messageModeration = useMessageModeration(message, isOpen, { name })
+  const messageModeration = useMessageModeration(message, isOpen, {
+    name: activeTab === 'updateMessage' ? userMarkee?.name ?? '' : name,
+    approval: {
+      board: customStrategyAddress || V13_LEADERBOARDS.COOPERATIVE,
+      markee: activeTab === 'updateMessage' ? userMarkee?.address : undefined,
+      exactName: activeTab === 'updateMessage',
+      onUse: (m, n) => { setMessage(m); if (activeTab !== 'updateMessage') setName(n) },
+    },
+  })
   const [amount, setAmount] = useState('')
   const [error, setError] = useState<string | null>(null)
   const [hasUserEdited, setHasUserEdited] = useState(false)

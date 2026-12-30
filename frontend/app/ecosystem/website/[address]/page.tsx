@@ -336,13 +336,13 @@ function WebsiteLeaderboard({ leaderboardAddress }: { leaderboardAddress: `0x${s
                 <div className="flex-1 min-w-0">
                   <div className="text-[#8A8FBF] text-xs uppercase tracking-wider mb-2">Top Message</div>
                   <div className="flex items-start gap-2">
-                    <ModeratedContent chainId={CANONICAL_CHAIN_ID} message={topMarkee.message ?? ''} markeeId={topMarkee.address} boardAdmin={boardAdmin} className="min-w-0 flex-1">
+                    <ModeratedContent boardFallback chainId={CANONICAL_CHAIN_ID} message={topMarkee.message ?? ''} markeeId={topMarkee.address} boardAdmin={boardAdmin} className="min-w-0 flex-1">
                       <p className="text-[#EDEEFF] font-mono text-base leading-relaxed">{topMarkee.message}</p>
                     </ModeratedContent>
                     <FlagButton chainId={CANONICAL_CHAIN_ID} markeeId={topMarkee.address} boardAdmin={boardAdmin} compact />
                   </div>
                   <div className="flex items-center gap-4 mt-3">
-                    {topAuthor && <span className="text-[#8A8FBF] text-xs">by <ModeratedAuthor chainId={CANONICAL_CHAIN_ID} name={topMarkee.name ?? ''} message={topMarkee.message ?? ''} markeeId={topMarkee.address} boardAdmin={boardAdmin}>{topAuthor}</ModeratedAuthor></span>}
+                    {topAuthor && <span className="text-[#8A8FBF] text-xs">by <ModeratedAuthor boardFallback chainId={CANONICAL_CHAIN_ID} name={topMarkee.name ?? ''} message={topMarkee.message ?? ''} markeeId={topMarkee.address} boardAdmin={boardAdmin}>{topAuthor}</ModeratedAuthor></span>}
                     <span className="text-[#F897FE] text-xs font-semibold">{formatFunds(topMarkee.totalFundsAdded)}</span>
                     {!NETWORK_PAUSED && (
                       <button
@@ -367,7 +367,7 @@ function WebsiteLeaderboard({ leaderboardAddress }: { leaderboardAddress: `0x${s
             <div className="flex items-center justify-between mb-4">
               <div className="flex items-center gap-2">
                 <CheckCircle2 size={15} className="text-[#1DB227]" />
-                <h2 className="text-sm font-semibold text-[#8A8FBF] uppercase tracking-wider">Verified integrations</h2>
+                <h2 className="text-sm font-semibold text-[#8A8FBF] uppercase tracking-wider">Verified embeds</h2>
               </div>
               <button
                 onClick={() => setVerifyModalOpen(true)}

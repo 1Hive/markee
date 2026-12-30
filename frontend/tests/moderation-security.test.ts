@@ -13,6 +13,8 @@ import { POST as view } from '../app/api/views/route'
 import { viewsWriteDeps } from '../lib/views/write-deps'
 import { moderateEmbed, embedModerationDeps } from '../lib/moderation/embed'
 import { boardPolicyDeps } from '../lib/moderation/board-policy'
+// No board in these tests requires pre-approval.
+automaticDeps.approvedDisplay = async () => new Map()
 
 const markee = '0x1111111111111111111111111111111111111111'
 const fake = '0x2222222222222222222222222222222222222222'
@@ -220,6 +222,7 @@ test('queue does not surface previously injected ordinary or automatic entries',
   const review = { status: 'pending', reviewedBy: null, reviewedAt: null }
   t.mock.method(queueDeps, 'readItems', async () => [fake, markee].map(id => ({ markee: id, board, message: 'shit', name: '', author: '', kind: 'created', previousMessage: null, blockNumber: '1', at: 1, reviews: { board: review, site: review } })))
   // Inject via this seam to independently test queue ingestion, not only softRecords cleanup.
+  t.mock.method(queueDeps, 'approvalBoards', async () => new Set<string>())
   t.mock.method(queueDeps, 'softRecords', async () => [{ markee: fake, board, state: 'soft-flagged', siteState: 'soft-flagged', contentHash: contentHash('shit'), policyVersion: AUTO_POLICY }])
   const result = await (await queue(new NextRequest(`https://www.markee.xyz/api/moderation/queue?moderator=${moderator}`))).json()
   assert.deepEqual(result.items.map((r: any) => r.markee), [markee])
@@ -233,6 +236,7 @@ test('queue never lists a blank seed Markee, even one carrying a flag', async t 
   t.mock.method(queueDeps, 'pipeline', () => { const p = { zrange() { return p }, async exec() { return [[markee]] } }; return p })
   const flaggedReview = { status: 'flagged', reviewedBy: null, reviewedAt: null }
   t.mock.method(queueDeps, 'readItems', async () => [{ markee, board, message: '', name: '', author: '', kind: 'created', previousMessage: null, blockNumber: '1', at: 1, reviews: { board: flaggedReview, site: flaggedReview } }])
+  t.mock.method(queueDeps, 'approvalBoards', async () => new Set<string>())
   t.mock.method(queueDeps, 'softRecords', async () => [])
   t.mock.method(automaticDeps, 'read', async () => [{ markee, board, message: '', blockNumber: '2' }])
   const result = await (await queue(new NextRequest(`https://www.markee.xyz/api/moderation/queue?moderator=${moderator}`))).json()
@@ -287,6 +291,7 @@ test('site-only false positives stay discoverable for an explicit SDK approval',
   t.mock.method(queueDeps, 'listModeratedBoards', async () => [{ address: board, name: 'Board', platform: null, strategy: 'fixed', moderators: [moderator] }])
   t.mock.method(queueDeps, 'readAllFlagged', async () => ({ board: [], site: [] }))
   t.mock.method(queueDeps, 'pipeline', () => { const p = { zrange() { return p }, async exec() { return [[]] } }; return p })
+  t.mock.method(queueDeps, 'approvalBoards', async () => new Set<string>())
   t.mock.method(queueDeps, 'softRecords', async () => [record])
   t.mock.method(queueDeps, 'readItems', async () => [])
   const response = await queue(new NextRequest(`https://www.markee.xyz/api/moderation/queue?moderator=${moderator}`))
@@ -303,6 +308,7 @@ test('pending queue refreshes current text before the scanner catches up and pre
   t.mock.method(queueDeps, 'listModeratedBoards', async () => [{ address: board, name: 'Board', platform: null, strategy: 'fixed', moderators: [moderator] }])
   t.mock.method(queueDeps, 'readAllFlagged', async () => ({ board: [], site: [] }))
   t.mock.method(queueDeps, 'pipeline', () => { const p = { zrange() { return p }, async exec() { return [[markee]] } }; return p })
+  t.mock.method(queueDeps, 'approvalBoards', async () => new Set<string>())
   t.mock.method(queueDeps, 'softRecords', async () => [])
   t.mock.method(queueDeps, 'readItems', async () => [old])
   t.mock.method(automaticDeps, 'read', async () => [{ markee, board, message: 'bullshit', blockNumber: '100' }])
@@ -328,6 +334,7 @@ test('queue refreshes only its candidates in batches of at most fifty', async t 
   t.mock.method(queueDeps, 'listModeratedBoards', async () => [{ address: board, name: 'Board', platform: null, strategy: 'fixed', moderators: [moderator] }])
   t.mock.method(queueDeps, 'readAllFlagged', async () => ({ board: [], site: [] }))
   t.mock.method(queueDeps, 'pipeline', () => { const p = { zrange() { return p }, async exec() { return [rows.map(row => row.markee)] } }; return p })
+  t.mock.method(queueDeps, 'approvalBoards', async () => new Set<string>())
   t.mock.method(queueDeps, 'softRecords', async () => [])
   t.mock.method(queueDeps, 'readItems', async () => rows)
   t.mock.method(automaticDeps, 'membership', async (pairs: unknown[]) => pairs.map(() => true))
@@ -367,6 +374,7 @@ test('queue keeps a flagged message listed after its text is cleared, so it can 
   t.mock.method(queueDeps, 'pipeline', () => { const p = { zrange() { return p }, async exec() { return [[markee]] } }; return p })
   const flaggedReview = { status: 'flagged', reviewedBy: moderator, reviewedAt: 1 }
   t.mock.method(queueDeps, 'readItems', async () => [{ markee, board, message: 'rude', name: '', author: '', kind: 'created', previousMessage: null, blockNumber: '1', at: 1, reviews: { board: flaggedReview, site: flaggedReview } }])
+  t.mock.method(queueDeps, 'approvalBoards', async () => new Set<string>())
   t.mock.method(queueDeps, 'softRecords', async () => [])
   // The owner cleared the message with a direct contract call.
   t.mock.method(automaticDeps, 'read', async () => [{ markee, board, message: '', blockNumber: '2' }])

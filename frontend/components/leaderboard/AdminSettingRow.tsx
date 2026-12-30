@@ -10,7 +10,8 @@
 // that page delegates to a dedicated modal), so it's a standalone component rather than inlined.
 
 import { useEffect, useState } from 'react'
-import { useAccount, useReadContract, useSwitchChain } from 'wagmi'
+import { useReadContract, useSwitchChain } from 'wagmi'
+import { useIsWrongChain } from '@/hooks/useIsWrongChain'
 import { useSponsoredWriteContract } from '@/hooks/useSponsoredWriteContract'
 import { useTrackedReceipt } from '@/hooks/useTrackedReceipt'
 import { formatEther, isAddress, type Abi } from 'viem'
@@ -67,7 +68,6 @@ function CopyAddr({ addr }: { addr: string }) {
 }
 
 export function AdminSettingRow({ label, contractAddress, abi, getterName, setterName, inputType, unit, ethPrice, dangerous, warning, validate, warnIf, acknowledge, onSuccess }: AdminSettingRowProps) {
-  const { chain } = useAccount()
   const { switchChain, isPending: switching } = useSwitchChain()
   const { data: current, refetch } = useReadContract({
     address: contractAddress, abi, functionName: getterName, chainId: CANONICAL_CHAIN.id,
@@ -98,7 +98,7 @@ export function AdminSettingRow({ label, contractAddress, abi, getterName, sette
     if (txReverted && hash) setLocalError(formatReceiptError(receiptError, 'AdminSettingRow.receipt'))
   }, [txReverted, hash, receiptError])
 
-  const isWrongChain = !!chain && chain.id !== CANONICAL_CHAIN.id
+  const isWrongChain = useIsWrongChain()
   const typed = value.trim()
   const ethAmount = unit && typed ? parseEthAmountInput(typed, unit === 'ethPerMonth' ? 'ETH per month' : 'ETH') : null
   const inputError = !typed ? null
