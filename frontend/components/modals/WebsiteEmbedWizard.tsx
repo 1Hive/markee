@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from 'react'
 import { useAccount } from 'wagmi'
-import { useSiteVerify } from '@/hooks/useSiteVerify'
+import { useSiteVerify, type SiteVerifyResult } from '@/hooks/useSiteVerify'
 import { useWalletAuthFetch } from '@/hooks/useWalletAuthFetch'
 import { Check, Copy } from 'lucide-react'
 import { CopyButton } from '@/components/board-detail/shared'
@@ -203,7 +203,7 @@ export function WebsiteEmbedWizard({ address, name, strategy, onHeaderChange, on
     let detectOk = false
     try {
       const [res] = await Promise.all([
-        verifySite(address, siteUrl).catch(() => ({ verified: false, unauthorized: false, error: 'Network error' })),
+        verifySite(address, siteUrl).catch((): SiteVerifyResult => ({ verified: false, unauthorized: false, error: 'Network error' })),
         wait(STEP_MIN_MS),
       ])
       detectOk = !!res.verified
@@ -215,6 +215,8 @@ export function WebsiteEmbedWizard({ address, name, strategy, onHeaderChange, on
         const reachIssue = /reach|HTTP \d|network/i.test(res.error || '')
         bail(reachIssue
           ? 'Make sure the URL is correct and the site is publicly accessible, then try again.'
+          : res.reason === 'client-rendered' && res.error
+          ? res.error
           : 'Make sure the data-markee-address attribute is present in your page’s server-rendered HTML, then try again.')
         return
       }

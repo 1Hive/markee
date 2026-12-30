@@ -39,6 +39,30 @@ export function hasSiteMarker(html: string, board: string): boolean {
   };
   return visit(parse(html));
 }
+// True when the page's <body> has no rendered content: no text and no elements besides scripts and
+// similar. That is a client-rendered app (an SPA, or a Next.js tree behind a mount guard or
+// ssr:false), where the SDK's marker only appears after JavaScript runs, so the verifier never sees it.
+const NON_CONTENT_TAGS = ['script', 'style', 'template', 'noscript', 'link', 'meta'];
+export function rendersClientSide(html: string): boolean {
+  const find = (node: DefaultTreeAdapterMap['node'], tag: string): DefaultTreeAdapterMap['node'] | undefined => {
+    if ('tagName' in node && node.tagName === tag) return node;
+    if (!('childNodes' in node)) return undefined;
+    for (const child of node.childNodes) { const hit = find(child, tag); if (hit) return hit; }
+    return undefined;
+  };
+  const hasContent = (node: DefaultTreeAdapterMap['node']): boolean => {
+    if (node.nodeName === '#text') return 'value' in node && node.value.trim().length > 0;
+    if ('tagName' in node) {
+      if (NON_CONTENT_TAGS.includes(node.tagName)) return false;
+      // An element is content unless it is only an empty mount point such as <div id="root"></div>.
+      return node.childNodes.length === 0 ? !['div', 'span', 'main'].includes(node.tagName) : node.childNodes.some(hasContent);
+    }
+    return 'childNodes' in node && node.childNodes.some(hasContent);
+  };
+  const body = find(parse(html), 'body');
+  return !!body && !hasContent(body);
+}
+export const CLIENT_RENDERED_MESSAGE = 'This page renders entirely in the browser, so its HTML has no content when fetched. Add the data-markee-address attribute to the server-rendered HTML (for example a hidden span in your root layout or index.html), then retry.';
 export async function fetchSiteHtml(url: URL): Promise<string> {
   const records = await lookup(url.hostname, { all: true, family: 4 });
   if (!records.length || records.some(r => !publicIPv4(r.address))) throw new SDKError('INVALID_SITE', 'Site must resolve to public IPv4 addresses.');
@@ -85,7 +109,11 @@ async function attachSite(p: BoardPlacement, url: URL, audit: { via: 'sdk' | 'bo
   const { board, legacyBoard } = await boardContext(p.chainId, p.address);
   let html: string;
   try { html = await fetchSiteHtml(url); } catch (e) { if (e instanceof SDKError) throw e; throw new SDKError('SITE_UNREACHABLE', 'Could not read this public site.', 422); }
-  if (!hasSiteMarker(html, p.address) && !hasSiteMarker(html, board)) return { verified: false, url: url.href, message: 'Publish a data-markee-address attribute containing this board address in the page HTML, then retry.' };
+  if (!hasSiteMarker(html, p.address) && !hasSiteMarker(html, board)) {
+    // `reason` is an additive optional field; older SDK clients ignore it and still get `message`.
+    if (rendersClientSide(html)) return { verified: false, url: url.href, reason: 'client-rendered' as const, message: CLIENT_RENDERED_MESSAGE };
+    return { verified: false, url: url.href, message: 'Publish a data-markee-address attribute containing this board address in the page HTML, then retry.' };
+  }
   const result = await kv.eval(MERGE, [`oi:meta:${board.toLowerCase()}`, ...(legacyBoard ? [`oi:meta:${legacyBoard.toLowerCase()}`] : [])], [url.href]);
   await kv.set('sdk:snapshots:generation', randomUUID());
   await Promise.all(['cache:openinternet:leaderboards', 'cache:forsale:leaderboards', 'cache:streaming:leaderboards', 'cache:ecosystem:leaderboards', ...['openinternet', 'forsale', 'streaming'].map(platform => `sdk:snapshots:v1:listings:cache:${platform}:leaderboards`)].map(key => kv.del(key)));

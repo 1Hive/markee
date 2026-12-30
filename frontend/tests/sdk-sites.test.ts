@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { siteUrl, publicIPv4, hasSiteMarker, sharedContentHost, verifySite, verifySiteForBoardAdmin } from '../lib/sdk/site-verification';
+import { siteUrl, publicIPv4, hasSiteMarker, rendersClientSide, sharedContentHost, verifySite, verifySiteForBoardAdmin } from '../lib/sdk/site-verification';
 const board = '0x1111111111111111111111111111111111111111';
 test('site URL normalization rejects credentials, private literals and alternate protocols/ports', () => {
   assert.equal(siteUrl('example.com/path?token=secret#fragment').href, 'https://example.com/path');
@@ -18,6 +18,15 @@ test('only the matching markup verifies, not script strings or comments', () => 
   assert.equal(hasSiteMarker(`<script>${JSON.stringify(marker)}</script>`, board), false);
   assert.equal(hasSiteMarker(`<!--${marker}-->`, board), false);
   assert.equal(hasSiteMarker(marker, '0x2222222222222222222222222222222222222222'), false);
+});
+test('pages with an empty body are reported as client-rendered', () => {
+  // Next.js app whose whole tree sits behind a client-only guard: the body holds only scripts.
+  assert.equal(rendersClientSide('<html><head><title>App</title></head><body><script src="/_next/a.js"></script><script>self.__next_f.push([1,"x"])</script></body></html>'), true);
+  // Vite/CRA style mount point.
+  assert.equal(rendersClientSide('<!doctype html><html><body><div id="root"></div><noscript>Enable JS</noscript><script type="module" src="/main.js"></script></body></html>'), true);
+  assert.equal(rendersClientSide('<html><body><div id="root"><h1>Loops</h1></div></body></html>'), false);
+  assert.equal(rendersClientSide('<html><body><div id="root"></div><img src="/logo.png"></body></html>'), false);
+  assert.equal(rendersClientSide('<html><body>Hello</body></html>'), false);
 });
 test('hosts where anyone can publish HTML are never verified sites', async () => {
   for (const host of ['webhook.site', 'WEBHOOK.SITE.', 'eo1x.m.pipedream.net', 'x.free.beeceptor.com', 'raw.githack.com', 'abc.oast.fun']) assert.equal(sharedContentHost(host), true, host);

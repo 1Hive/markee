@@ -13,6 +13,8 @@ export interface SiteVerifyResult {
   error?: string
   // The site was never checked because the wallet could not sign as the board admin.
   unauthorized?: boolean
+  // Why the marker was not found, when the server can tell, e.g. 'client-rendered'.
+  reason?: string
 }
 
 // Verifies a site for a board as the connected wallet, which must be the board admin. A Privy session
@@ -44,6 +46,7 @@ export function useSiteVerify() {
       verifiedUrls: body?.verifiedUrls,
       error: body?.error ?? (res.ok ? undefined : 'Could not verify this site.'),
       unauthorized: res.status === 401 || res.status === 403,
+      reason: body?.reason,
     }
   }, [owner, walletFetch])
 }
