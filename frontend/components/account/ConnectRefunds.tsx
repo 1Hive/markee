@@ -16,10 +16,11 @@ import { GDA_AGREEMENT_ID, STREAMING_BASE, SUPERFLUID_HOST_ABI, buildConnectPool
 import { REFUND_PROPOSED_NOTICE } from '@/lib/superfluid/refundPool'
 import { isOnChainTransaction, isSafeAccount } from '@/lib/tx/onChain'
 import { formatTransactionError, formatReceiptError } from '@/lib/transactionErrors'
-import { AMBER, BG, BORDER, DANGER, SANS, TEXT, TEXT2 } from '@/lib/design-tokens'
+import { AMBER, BG, BORDER, DANGER, SANS, TEXT } from '@/lib/design-tokens'
 import type { DepositManagerStream } from '@/components/modals/DepositManagerModal'
 import { WalletPending, isUserRejection } from '@/components/account/primitives'
 import { useToast } from '@/components/account/Toast'
+import { InfoTip } from '@/components/modals/StreamUI'
 
 const HOST = STREAMING_BASE.host as Address
 
@@ -40,7 +41,7 @@ export function ConnectRefunds({ streams, onDone }: { streams: DepositManagerStr
 
   useEffect(() => {
     if (!isSuccess) return
-    toast(pools.length === 1 ? 'Refunds connected' : `Refunds connected on ${pools.length} boards`)
+    toast('Refunds claimed. Future refunds for these messages now reach your wallet.')
     onDone()
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isSuccess])
@@ -70,14 +71,16 @@ export function ConnectRefunds({ streams, onDone }: { streams: DepositManagerStr
   }
 
   const busy = isPending || confirming
-  const boards = unconnected.map(s => s.boardName)
   return (
     <div style={{ padding: '12px 18px', borderBottom: `1px solid ${BORDER}`, background: 'rgba(255,181,71,0.06)' }}>
       <div style={{ display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
         <div style={{ flex: '1 1 260px', minWidth: 0 }}>
-          <div style={{ fontSize: 13, fontWeight: 700, color: AMBER }}>Refunds not connected</div>
-          <div style={{ fontSize: 12, color: TEXT2, marginTop: 4, lineHeight: 1.5 }}>
-            Your {boards.length === 1 ? `bid on ${boards[0]} sends` : `bids on ${boards.join(', ')} send`} refunds to a pool your wallet isn&apos;t connected to, so they collect there and your wallet pays the full rate. One transaction connects {pools.length === 1 ? 'it' : 'them all'}, and what has collected arrives with it.
+          <div style={{ display: 'flex', alignItems: 'center', fontSize: 13, fontWeight: 700, color: AMBER }}>
+            You have bids with unclaimed refunds
+            {/* Opens downward and right-aligned: the card sits at the top of a section that clips overflow. */}
+            <InfoTip side="bottom" align="right" width="min(280px, 70vw)">
+              While a message you back isn&apos;t the top message, what you stream to it is refunded to you. Some of those refunds are waiting in pools your wallet isn&apos;t connected to, so your streams cost the full rate. Claim Refunds collects them and sends future refunds for these messages straight to your wallet, in one transaction.
+            </InfoTip>
           </div>
         </div>
         {busy ? <WalletPending label={isPending ? 'Confirm in wallet…' : 'Confirming…'} /> : (
@@ -85,7 +88,7 @@ export function ConnectRefunds({ streams, onDone }: { streams: DepositManagerStr
             onClick={go}
             style={{ background: AMBER, color: BG, border: 'none', borderRadius: 8, padding: '0 16px', height: 36, fontSize: 13, fontWeight: 700, fontFamily: SANS, cursor: 'pointer', whiteSpace: 'nowrap' }}
           >
-            {wrongChain ? 'Switch to Base' : pools.length === 1 ? 'Connect refunds' : 'Connect all refunds'}
+            {wrongChain ? 'Switch to Base' : 'Claim Refunds'}
           </button>
         )}
       </div>
