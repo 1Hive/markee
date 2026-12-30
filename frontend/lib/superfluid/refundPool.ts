@@ -7,6 +7,7 @@ export const GDA_FORWARDER = '0x6DA13Bde224A05a288748d857b9e7DDEffd1dE08' as Add
 export const GDA_FORWARDER_ABI = parseAbi([
   'function isMemberConnected(address pool, address member) view returns (bool)',
   'function connectPool(address pool, bytes userData) returns (bool)',
+  'function getNetFlow(address token, address account) view returns (int96)',
 ])
 
 // Superfluid's GDA autoconnect (tryConnectPoolFor, which createMarkee calls for the creator) gives up

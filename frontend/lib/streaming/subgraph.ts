@@ -368,6 +368,42 @@ export async function fetchBackerPositions(
   return out
 }
 
+const RECEIVED_QUERY = `query ReceivedFromBoards($receiver: String!, $token: String!, $senders: [String!]!, $skip: Int!) {
+  streams(where: { receiver: $receiver, token: $token, sender_in: $senders }, first: ${PAGE}, skip: $skip) {
+    sender { id }
+    updatedAtTimestamp
+    currentFlowRate
+    streamedUntilUpdatedAt
+  }
+}`
+
+// Everything each board has streamed out to one account. Boards open CFA streams only to their
+// beneficiary (refunds go through GDA pools), so this is what the account earned as one.
+export async function fetchReceivedFromBoards(
+  receiver: string,
+  boards: readonly string[],
+  token: string,
+  atTimestamp: bigint,
+): Promise<Map<string, bigint>> {
+  const out = new Map<string, bigint>()
+  const addrs = boards.map(b => b.toLowerCase())
+  for (let i = 0; i < addrs.length; i += ADDR_BATCH) {
+    const senders = addrs.slice(i, i + ADDR_BATCH)
+    for (let skip = 0; ; skip += PAGE) {
+      const { streams } = await query<{ streams: Omit<CampaignStreamRow, 'receiver'>[] }>(
+        RECEIVED_QUERY, { receiver: receiver.toLowerCase(), token: token.toLowerCase(), senders, skip },
+      )
+      for (const row of streams) {
+        const board = row.sender.id.toLowerCase()
+        const streamed = carryForward(BigInt(row.streamedUntilUpdatedAt), BigInt(row.currentFlowRate), BigInt(row.updatedAtTimestamp), atTimestamp)
+        out.set(board, (out.get(board) ?? 0n) + streamed)
+      }
+      if (streams.length < PAGE) break
+    }
+  }
+  return out
+}
+
 const BOARD_SENDERS_QUERY = `query BoardSenders($token: String!, $receivers: [String!]!, $after: String!) {
   streams(
     where: { token: $token, receiver_in: $receivers, id_gt: $after }

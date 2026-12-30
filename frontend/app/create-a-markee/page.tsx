@@ -253,9 +253,11 @@ function ChooseStrategy({ selected, onSelect }: { selected: Strategy | null; onS
   )
 }
 
+const JUICEBOX_FORWARDER_DOCS = 'https://github.com/1Hive/markee/tree/main/contracts/integrations/juicebox'
+
 // ── Website setup ───────────────────────────────────────────────────────────
-function WebsiteSetupFields({ values, setValue, touched }: {
-  values: Record<string, string>; setValue: (k: string, v: string) => void; touched?: boolean
+function WebsiteSetupFields({ strategy, values, setValue, touched }: {
+  strategy: Strategy | null; values: Record<string, string>; setValue: (k: string, v: string) => void; touched?: boolean
 }) {
   const mono = 'var(--font-jetbrains-mono)'
   const nameOk = !!(values.siteName?.trim())
@@ -279,6 +281,12 @@ function WebsiteSetupFields({ values, setValue, touched }: {
           <input value={values.beneficiary ?? ''} onChange={e => setValue('beneficiary', e.target.value)} placeholder="0x... (receives ETH on Base Network)" style={{ ...fieldBase, fontFamily: mono }} />
         </label>
         {touched && beneMessage && <p style={{ ...errCss, margin: '6px 0 0' }}>{beneMessage}</p>}
+        {strategy === 'streaming' && (
+          <p style={{ margin: '8px 0 0', fontSize: 13, color: C.muted, lineHeight: 1.5 }}>
+            Rent streams to this address as ETHx, which the wallet converts to ETH from its Markee dashboard. A contract has to be built to handle ETHx. For Juicebox projects and Revnets, see the{' '}
+            <a href={JUICEBOX_FORWARDER_DOCS} target="_blank" rel="noopener noreferrer" style={{ color: C.text }}>Juicebox forwarder (beta)</a>.
+          </p>
+        )}
       </div>
     </div>
   )
@@ -527,7 +535,7 @@ function CreateWizardInner() {
               Your wallet still has a deploy request open with the details you submitted. Reject it in your wallet before changing anything here.
             </p>
           )}
-          <WebsiteSetupFields values={values} setValue={setValue} touched={setupTouched} />
+          <WebsiteSetupFields strategy={strategy} values={values} setValue={setValue} touched={setupTouched} />
           <h2 style={{ margin: '32px 0 20px', fontSize: 'clamp(22px,3vw,28px)', fontWeight: 800, letterSpacing: -0.5, color: C.text }}>Choose pricing strategy</h2>
           <ChooseStrategy selected={strategy} onSelect={s => { setStrategy(s); setSetupTouched(false) }} />
           {setupTouched && !strategy && (

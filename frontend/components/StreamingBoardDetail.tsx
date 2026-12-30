@@ -77,6 +77,8 @@ export function StreamingBoardDetail({ board }: { board: Address }) {
   // the same set the leaderboard rows below render from) only counts ones that were ever funded.
   const messageCount = markees.length
 
+  const isBeneficiary = !!address && meta.beneficiary?.toLowerCase() === address.toLowerCase()
+
   // ── Modal state ─────────────────────────────────────────────────────────────
   const [signOpen, setSignOpen] = useState(false)
   const [signTargetAddress, setSignTargetAddress] = useState<string | null>(null)
@@ -289,6 +291,11 @@ export function StreamingBoardDetail({ board }: { board: Address }) {
                 <div>
                   <h2 style={{ margin: '0 0 4px', fontSize: 'clamp(22px,3vw,30px)', fontWeight: 800, letterSpacing: -0.6, color: TEXT }}>Leaderboard</h2>
                   <p style={{ margin: 0, color: TEXT2, fontSize: 15 }}>Top message wins, and only payments to the top message are streamed</p>
+                  {isBeneficiary && (
+                    <Link href="/account?section=creator" style={{ display: 'inline-block', marginTop: 10, color: GREEN, fontFamily: MONO, fontSize: 13, fontWeight: 700, textDecoration: 'none' }}>
+                      This Markee pays your wallet. View and convert your earnings →
+                    </Link>
+                  )}
                 </div>
                 {(pendingEthWei > 0n || pending.accruing) && (
                   <div style={{
