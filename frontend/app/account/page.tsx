@@ -27,10 +27,10 @@ import { runwaySeconds, runwayTier } from '@/lib/superfluid/streaming'
 import { MONO, PINK, BLUE, GREEN, BG2, BG, TEXT2, TEXT, MUTED, BORDER, SANS, AMBER, DANGER, LAVENDER, HERO_BG, CARD_BG } from '@/lib/design-tokens'
 import type { BaseLeaderboard, LinkedFile, SuperfluidLeaderboard, GithubLeaderboard, WebsiteLeaderboard, AnyLeaderboard, MyMessage, FundedMessage } from '@/components/account/types'
 import { ToastProvider, useToast } from '@/components/account/Toast'
-import { RentEarnings } from '@/components/account/RentEarnings'
+import { YourBalance, useStreamSnapshot, winningRate } from '@/components/account/YourBalance'
 import { YourMarkees, compareByRaised } from '@/components/account/CreatorHub'
 import { ManageDrawer } from '@/components/account/ManageDrawer'
-import { BestBuys, StreamBalanceCard, YourMessages, useStreamSnapshot, winningRate, winPrice } from '@/components/account/BuyerHub'
+import { BestBuys, YourMessages, winPrice } from '@/components/account/BuyerHub'
 import { NeedsAttention } from '@/components/account/NeedsAttention'
 import { LatestActivity } from '@/components/account/ActivityFeed'
 import { fmtAddr, GlowDot, PanelHead, WalletPending } from '@/components/account/primitives'
@@ -982,7 +982,7 @@ function AccountDashboard() {
     if (!streamSnapshot || rate === 0n) return null
     const runway = runwaySeconds(BigInt(streamSnapshot.ethxBalanceRaw), rate)
     // Needs Attention only once it's under a day, the same point the low-budget email goes out. The
-    // Stream Balance card already turns amber from a week out.
+    // Your Balance card already turns amber from a week out.
     return runwayTier(runway) === 'danger' ? runway : null
   }, [streamSnapshot])
   const [addrCopied, setAddrCopied] = useState(false)
@@ -1626,10 +1626,13 @@ function AccountDashboard() {
                       { label: 'Earned per 1k Views', value: creatorCpm ? `$${creatorCpm.toFixed(2)}` : '-', ratio: stats ? { num: stats.creator.raised.map(weiToChart), den: stats.creator.views, per: 1000 } : undefined, since: laterDay(stats?.creator.raisedSince, stats?.creator.viewsSince), awaitingPrice: !ethPrice, format: v => `$${v.toFixed(2)}` },
                     ]}
                   />
-                  <RentEarnings
+                  <YourBalance
                     wallet={activeAddress}
+                    snapshot={streamSnapshot}
+                    failed={streamFailed}
                     ethPrice={ethPrice}
-                    onConverted={() => setStreamBalanceKey(k => k + 1)}
+                    onRetry={() => setStreamBalanceKey(k => k + 1)}
+                    onChanged={() => setStreamBalanceKey(k => k + 1)}
                   />
                   <YourMarkees
                     active={sortedActiveBoards}
@@ -1665,7 +1668,8 @@ function AccountDashboard() {
                       { label: 'Cost per 1k Views', value: buyerCpm ? `$${buyerCpm.toFixed(2)}` : '-', ratio: stats ? { num: stats.buyer.spent.map(weiToChart), den: stats.buyer.views, per: 1000 } : undefined, since: laterDay(stats?.buyer.spentSince, stats?.buyer.viewsSince), awaitingPrice: !ethPrice, format: v => `$${v.toFixed(2)}` },
                     ]}
                   />
-                  <StreamBalanceCard
+                  <YourBalance
+                    wallet={activeAddress}
                     snapshot={streamSnapshot}
                     failed={streamFailed}
                     ethPrice={ethPrice}

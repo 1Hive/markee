@@ -115,7 +115,7 @@ export function NeedsAttention({ modLoading, modItems, modRequests, modBoards, o
         )}
         {lowRunway != null && (
           <AttnGroup
-            title="Stream Balance"
+            title="Your Balance"
             sub="Your balance is running low."
             items={[lowRunway]}
             render={r => (

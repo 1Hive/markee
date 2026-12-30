@@ -2,7 +2,7 @@
 
 // A stream left open on a migrated board's legacy original. The board moved to a new contract and
 // its message isn't shown anywhere any more, but the stream keeps paying the old board until it's
-// stopped, so Stop is the only action. Used by the Buyer Hub's Stream Balance card and the Deposit
+// stopped, so Stop is the only action. Used by the Your Balance card and the Deposit
 // Manager modal (/api/streaming/deposit-manager returns these as legacyStreams).
 
 import { useEffect, useRef, useState } from 'react'

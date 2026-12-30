@@ -34,19 +34,6 @@ export function outgoingRate({ cfaNet, gdaNet, boardInflow }: { cfaNet: bigint; 
   return streamDrain + poolDrain
 }
 
-const RESERVE_SECONDS = 30n * 86_400n
-
-// Converting everything would liquidate the wallet's own Rent bids, which are paid from the same
-// ETHx balance, so 30 days of what they drain stays behind.
-export function convertReserve(outgoingRate: bigint): bigint {
-  return outgoingRate > 0n ? outgoingRate * RESERVE_SECONDS : 0n
-}
-
-export function convertibleBalance(balance: bigint, outgoingRate: bigint): bigint {
-  const reserve = convertReserve(outgoingRate)
-  return balance > reserve ? balance - reserve : 0n
-}
-
 // Streams can't move with a migrated board, so whatever its legacy original paid (and still pays)
 // the wallet is counted on the successor's row.
 export function earningBoards<T extends EarningsListingRow>(

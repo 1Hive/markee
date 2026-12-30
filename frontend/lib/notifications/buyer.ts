@@ -126,7 +126,7 @@ export async function notifyApprovalDecision(request: ApprovalRequest): Promise<
 }
 
 // ETHx runway for each subscribed wallet at its winning streams' rate (the same rule as the
-// dashboard's Stream Balance card). Runs at most every LOW_BUDGET_CHECK_EVERY seconds.
+// dashboard's Your Balance card). Runs at most every LOW_BUDGET_CHECK_EVERY seconds.
 export async function notifyLowBudgets(streamingBoards: string[]): Promise<number> {
   if (streamingBoards.length === 0) return 0
   if (!await kv.set(LOW_BUDGET_CHECK_KEY, Date.now(), { nx: true, ex: LOW_BUDGET_CHECK_EVERY })) return 0

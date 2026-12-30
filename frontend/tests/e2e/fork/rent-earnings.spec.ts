@@ -31,17 +31,23 @@ test('the sign page links its beneficiary to their earnings', async ({ page }) =
   await expect(link).toHaveAttribute('href', '/account?section=creator')
 })
 
-test('a beneficiary converts streamed ETHx to ETH in one click', async ({ page }) => {
+test('a beneficiary sees the board paying it and withdraws streamed ETHx as ETH', async ({ page }) => {
   await page.goto('/account?section=creator')
-  const card = page.getByRole('region', { name: 'Rent Earnings' })
-  await expect(card).toBeVisible({ timeout: TX_TIMEOUT })
-  await expect(card.locator(`a[href="/markee/${BOARD}" i]`)).toBeVisible()
+  const card = page.getByRole('region', { name: 'Your Balance' })
+  const withdraw = card.getByRole('button', { name: 'Withdraw', exact: true })
+  await expect(withdraw).toBeEnabled({ timeout: TX_TIMEOUT })
+  // The Markee list starts collapsed.
+  await expect(card.locator(`a[href="/markee/${BOARD}" i]`)).toHaveCount(0)
+  await card.getByRole('button', { name: /Show Markees/ }).click()
+  await expect(card.locator(`a[href="/markee/${BOARD}" i]`).first()).toBeVisible()
 
   const ethxBefore = await ethxBalance()
   const ethBefore = await chain.getBalance({ address: E2E_ACCOUNT })
   expect(ethxBefore).toBeGreaterThan(0n)
-  await card.getByRole('button', { name: 'Convert to ETH' }).click()
-  await expect(page.getByRole('status').filter({ hasText: /^Converted .+ ETHx to ETH$/ })).toBeVisible({ timeout: TX_TIMEOUT })
+  await withdraw.click()
+  await card.getByRole('button', { name: 'Max', exact: true }).click()
+  await card.getByRole('button', { name: 'Withdraw', exact: true }).click()
+  await expect(page.getByRole('status').filter({ hasText: /^Withdrew .+ ETH$/ })).toBeVisible({ timeout: TX_TIMEOUT })
 
   expect(await ethxBalance()).toBeLessThan(ethxBefore)
   const head = await chain.getBlock({ includeTransactions: true })
