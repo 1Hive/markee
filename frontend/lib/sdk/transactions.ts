@@ -1,6 +1,6 @@
 import type { ModerationSeverity } from '../moderation/severity';
 import { checkDraft, autoEnabled, automaticDeps } from '../moderation/automatic';
-import { hasLiveApproval } from '../moderation/approval';
+import { requestFor } from '../moderation/approval';
 import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 import { decodeEventLog, encodeAbiParameters, encodeFunctionData, formatEther, parseAbiItem, toHex, zeroAddress, type Address, type Hex } from 'viem';
 import type { Action, Placement, PreparedAction, TransactionResult } from '../../../packages/sdk/src/types';
@@ -83,7 +83,7 @@ export function draftModeration(action: Action, severity: ModerationSeverity, cu
 }
 
 // Reads the board setting through automaticDeps, the seam the snapshot and draft checks use too.
-export const approvalChecks = { requiresApproval: (board: string) => automaticDeps.requiresApproval(board), hasLiveApproval };
+export const approvalChecks = { requiresApproval: (board: string) => automaticDeps.requiresApproval(board), requestFor };
 
 // On a board whose owner requires approval, a new message or an edit is prepared only for the exact
 // message and name a moderator approved for this wallet, so nobody pays for text that stays hidden. This
@@ -107,9 +107,16 @@ export async function assertApprovedText(c: BoardContext, account: Address, acti
       ]);
     } catch { throw unavailable(); }
   }
-  let approved: boolean;
-  try { approved = await approvalChecks.hasLiveApproval(c.board, account, message, name); } catch { throw unavailable(); }
-  if (!approved) throw new SDKError('APPROVAL_REQUIRED', 'This Markee approves messages before they are bought. Request approval for this exact message and name at markee.xyz first.', 403);
+  let request: Awaited<ReturnType<typeof approvalChecks.requestFor>>;
+  try { request = await approvalChecks.requestFor(c.board, account, message, name); } catch { throw unavailable(); }
+  if (request?.state === 'approved') return;
+  // `account` is not authenticated here, but the request is found only by its exact message and name,
+  // which stay private to the requester and the board's moderators, so the reason goes to whoever typed them.
+  if (request?.state === 'rejected') {
+    throw new SDKError('APPROVAL_REJECTED', `A moderator rejected this message${request.reason ? `: “${request.reason}”` : '.'} Change it and request approval again at markee.xyz.`, 403);
+  }
+  if (request?.state === 'requested') throw new SDKError('APPROVAL_PENDING', 'This message is waiting for a moderator’s approval. You can buy it once it is approved.', 403);
+  throw new SDKError('APPROVAL_REQUIRED', 'This Markee approves messages before they are bought. Request approval for this exact message and name at markee.xyz first.', 403);
 }
 
 export async function prepare(p: Placement, account: Address, requested: Action, severity: ModerationSeverity = 'standard', clientMarker?: string | null): Promise<PreparedAction> {

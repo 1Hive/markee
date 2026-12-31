@@ -38,7 +38,7 @@ import { fmtAddr, GlowDot, PanelHead, WalletPending } from '@/components/account
 import { formatUsd } from '@/lib/utils'
 import { ModerationQueue, ModerationToast, useModeration } from '@/components/moderation'
 import { useModerationQueue } from '@/hooks/useModerationQueue'
-import { useMyApprovedRequests } from '@/hooks/useMyApprovalRequests'
+import { useMyApprovedRequests, useMyRejections } from '@/hooks/useMyApprovalRequests'
 import { CANONICAL_CHAIN_ID } from '@/lib/contracts/addresses'
 import { buyerBoards, walletSpend } from '@/lib/account/spend'
 import { boardLabel } from '@/lib/leaderboards/label'
@@ -1016,6 +1016,7 @@ function AccountDashboard() {
   const { isAdmin: isGlobalModerator } = useModeration()
   const moderationQueue = useModerationQueue()
   const approvedRequests = useMyApprovedRequests()
+  const { rejections: rejectedRequests } = useMyRejections()
 
   // Messages
   const [myMessages, setMyMessages]             = useState<MyMessage[]>([])
@@ -1585,7 +1586,7 @@ function AccountDashboard() {
             <SidebarNav
               section={section}
               setSection={setSection}
-              attentionCount={(isModerator ? moderationQueue.items.length + moderationQueue.requests.length + moderationQueue.lockedRequests.length : 0) + approvedRequests.length + draftBoards.length + (lowRunway != null ? 1 : 0)}
+              attentionCount={(isModerator ? moderationQueue.items.length + moderationQueue.requests.length + moderationQueue.lockedRequests.length : 0) + approvedRequests.length + rejectedRequests.length + draftBoards.length + (lowRunway != null ? 1 : 0)}
             />
 
             <main style={{ flex: 1, minWidth: 0 }}>

@@ -257,10 +257,15 @@ export async function submitRequest(input: { board: string; message: string; nam
   return result === 'busy' ? { status: 'busy' } : result
 }
 
+/** The requester's request for this exact message and name on the board, if it has one that hasn't expired. */
+export async function requestFor(board: string, requester: string, message: string, name: string): Promise<ApprovalRequest | null> {
+  const [request] = await readRequests([{ board: board.toLowerCase(), requester: requester.toLowerCase(), hash: approvalHash(message, name) }])
+  return request ?? null
+}
+
 /** Whether `requester` holds a live approval of this exact message and name on the board. */
 export async function hasLiveApproval(board: string, requester: string, message: string, name: string): Promise<boolean> {
-  const [request] = await readRequests([{ board: board.toLowerCase(), requester: requester.toLowerCase(), hash: approvalHash(message, name) }])
-  return request?.state === 'approved'
+  return (await requestFor(board, requester, message, name))?.state === 'approved'
 }
 
 const REVIEW_LOCK_SECONDS = 30

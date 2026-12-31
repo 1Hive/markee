@@ -53,11 +53,16 @@ function RequestCard({ request, onChange }: { request: ApprovalRequest; onChange
         {request.message}
         {request.name && <span style={{ color: TEXT2, fontWeight: 400 }}> - {request.name}</span>}
       </div>
+      {rejected && request.reason && (
+        <p style={{ margin: 0, fontSize: 13, color: DANGER, lineHeight: 1.5, overflowWrap: 'anywhere' }}>&ldquo;{request.reason}&rdquo;</p>
+      )}
       <div style={{ display: 'flex', alignItems: 'center', gap: 10, fontSize: 12, color: MUTED }}>
-        <ApprovalChip state={request.state} reason={request.reason} />
+        <ApprovalChip state={request.state} />
         <span>{formatDistanceToNow(at * 1000, { addSuffix: true })}</span>
         <span style={{ flex: 1 }} />
-        <button type="button" onClick={onChange} style={ghost}><Pencil size={12} /> Edit</button>
+        {rejected
+          ? <button type="button" onClick={onChange} style={{ ...ghost, background: PINK, color: BG, border: `1px solid ${PINK}` }}>New message</button>
+          : <button type="button" onClick={onChange} style={ghost}><Pencil size={12} /> Edit</button>}
       </div>
     </div>
   )

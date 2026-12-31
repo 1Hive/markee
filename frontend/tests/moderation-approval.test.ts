@@ -653,13 +653,16 @@ test('the SDK prepares a message on an approval board only for the exact approve
   let required: boolean | Error = false
   const asked: unknown[] = []
   t.mock.method(approvalChecks, 'requiresApproval', async () => { if (required instanceof Error) throw required; return required })
-  t.mock.method(approvalChecks, 'hasLiveApproval', async (...args: unknown[]) => { asked.push(args); return args[2] === 'Hello' && args[3] === 'Ann' })
+  const stored: Record<string, { state: string; reason?: string }> = { 'Hello|Ann': { state: 'approved' }, 'Rude|Ann': { state: 'rejected', reason: 'Keep it civil' }, 'Soon|Ann': { state: 'requested' } }
+  t.mock.method(approvalChecks, 'requestFor', async (...args: unknown[]) => { asked.push(args); return (stored[`${args[2]}|${args[3]}`] ?? null) as never })
   const code = (expected: string) => (e: unknown) => (e as { code?: string }).code === expected
   await assertApprovedText(context, buyer.address, create)
   assert.equal(asked.length, 0, 'boards without approval are not checked')
   required = true
   await assertApprovedText(context, buyer.address, create)
   await assert.rejects(assertApprovedText(context, buyer.address, { ...create, name: 'Mallory' } as typeof create), code('APPROVAL_REQUIRED'))
+  await assert.rejects(assertApprovedText(context, buyer.address, { ...create, message: 'Rude' } as typeof create), (e: unknown) => code('APPROVAL_REJECTED')(e) && /Keep it civil/.test((e as Error).message))
+  await assert.rejects(assertApprovedText(context, buyer.address, { ...create, message: 'Soon' } as typeof create), code('APPROVAL_PENDING'))
   required = new Error('kv down')
   await assert.rejects(assertApprovedText(context, buyer.address, create), code('MODERATION_UNAVAILABLE'))
   await assertApprovedText({ ...context, chainId: 10 } as typeof context, buyer.address, create)

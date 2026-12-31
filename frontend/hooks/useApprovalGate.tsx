@@ -119,7 +119,7 @@ export function useApprovalGate(message: string, name: string, enabled: boolean,
     : !activeAddress ? { text: 'This Markee reviews messages before purchase. Connect your wallet to request approval.', color: TEXT2 }
     : current?.state === 'approved' ? { text: `Approved. You can pay for this message for the next ${formatDistanceToNow(current.expiresAt * 1000)}.`, color: GREEN }
     : current?.state === 'requested' ? { text: 'Waiting for a moderator. You can close this and come back.', color: TEXT2 }
-    : current?.state === 'rejected' ? { text: 'A moderator did not approve this message. Edit it to ask again.', color: DANGER }
+    : current?.state === 'rejected' ? { text: current.reason ? `Not approved: “${current.reason}” Edit it to ask again.` : 'A moderator did not approve this message. Edit it to ask again.', color: DANGER }
     : { text: 'This Markee reviews messages before purchase. Requesting is free.', color: TEXT }
   const ui = !active || !requireApproval ? null : (
     <div ref={panel} style={{ marginTop: 6, padding: '7px 10px', border: `1px solid ${AMBER}55`, borderRadius: 8, display: 'flex', flexDirection: 'column', gap: 6 }}>
