@@ -522,7 +522,7 @@ function SettingsSection({ address, verifyOk, verifyError }: { address: string; 
               <button
                 key={f}
                 onClick={() => setFreqEdit(f)}
-                style={{ background: freqDraft === f ? 'rgba(123,106,244,0.55)' : 'transparent', color: freqDraft === f ? TEXT : MUTED, border: freqDraft === f ? `1px solid rgba(123,106,244,0.5)` : '1px solid transparent', borderRadius: 6, padding: '6px 12px', fontFamily: SANS, fontSize: 13, fontWeight: freqDraft === f ? 700 : 500, cursor: 'pointer', transition: 'all 150ms', whiteSpace: 'nowrap' as const }}
+                style={{ background: 'transparent', color: freqDraft === f ? PINK : MUTED, border: freqDraft === f ? `1px solid ${PINK}` : '1px solid transparent', borderRadius: 6, padding: '6px 12px', fontFamily: SANS, fontSize: 13, fontWeight: freqDraft === f ? 700 : 500, cursor: 'pointer', transition: 'all 150ms', whiteSpace: 'nowrap' as const }}
               >
                 {f === 'every' ? 'Every Time' : f === 'daily' ? 'Daily Round-up' : 'Off'}
               </button>
@@ -539,7 +539,7 @@ function SettingsSection({ address, verifyOk, verifyError }: { address: string; 
           ) : (
             <>
               {isDirty && (
-                <button onClick={discard} style={{ background: 'transparent', border: 'none', color: MUTED, fontSize: 13.5, fontFamily: SANS, cursor: 'pointer' }}>Discard</button>
+                <button onClick={discard} className="acct-btn-lg" style={{ background: 'transparent', border: `1px solid ${BORDER}`, borderRadius: 8, padding: '0 16px', height: 38, color: TEXT2, fontSize: 13.5, fontWeight: 600, fontFamily: SANS, cursor: 'pointer' }}>Cancel</button>
               )}
               <button
                 disabled={!isDirty || !!badEmail}
