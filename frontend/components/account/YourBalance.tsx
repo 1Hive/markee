@@ -23,6 +23,7 @@ import type { EarningBoard, StreamingEarnings } from '@/lib/streaming/earnings'
 import { formatTransactionError, formatReceiptError } from '@/lib/transactionErrors'
 import { AMBER, BG, BORDER, CARD_BG, DANGER, GREEN, MONO, MUTED, PINK, PURPLE, SANS, TEXT, TEXT2 } from '@/lib/design-tokens'
 import type { DepositManagerDeposit, DepositManagerStream } from '@/components/modals/DepositManagerModal'
+import { InfoTip } from '@/components/modals/StreamUI'
 import { PanelHead, SECONDS_PER_MONTH, WalletPending, fmtWeiUsd, isUserRejection } from '@/components/account/primitives'
 import { PulseDot } from '@/components/account/CreatorHub'
 import { BalanceAction } from '@/components/account/BalanceAction'
@@ -152,10 +153,46 @@ function PerMonth({ rate, ethPrice, color, sign = '' }: { rate: bigint; ethPrice
   )
 }
 
-function Stat({ title, children, flex = '1 1 120px' }: { title: string; children: React.ReactNode; flex?: string }) {
+// Deposit and Withdraw across the card. Once one is open the pair turns into tabs showing which is
+// selected, and the other switches to it.
+function ActionTabs({ mode, canWithdraw, onSelect }: { mode: 'deposit' | 'withdraw' | null; canWithdraw: boolean; onSelect: (m: 'deposit' | 'withdraw') => void }) {
+  const item = (m: 'deposit' | 'withdraw', text: string) => {
+    const on = mode === m
+    const disabled = m === 'withdraw' && !canWithdraw
+    const style: React.CSSProperties = mode === null
+      ? (m === 'deposit'
+        ? { background: PINK, color: BG, border: `1px solid ${PINK}` }
+        : { background: 'transparent', color: TEXT, border: `1px solid ${BORDER}` })
+      : on
+        ? { background: 'rgba(248,151,254,0.14)', color: PINK, border: `1px solid ${PINK}` }
+        : { background: 'transparent', color: MUTED, border: `1px solid ${BORDER}` }
+    return (
+      <button
+        key={m}
+        type="button"
+        // Plain buttons until one is chosen, then a tab pair, so the form's own submit is the only Deposit or Withdraw button.
+        role={mode === null ? undefined : 'tab'}
+        aria-selected={mode === null ? undefined : on}
+        disabled={disabled}
+        onClick={() => { if (!on) onSelect(m) }}
+        style={{ ...style, flex: 1, borderRadius: 8, height: 40, fontSize: 13.5, fontWeight: 700, fontFamily: SANS, cursor: disabled ? 'not-allowed' : on ? 'default' : 'pointer', opacity: disabled ? 0.4 : 1, whiteSpace: 'nowrap' }}
+      >
+        {text}
+      </button>
+    )
+  }
+  return (
+    <div role={mode === null ? undefined : 'tablist'} aria-label="Deposit or withdraw" style={{ display: 'flex', gap: 8, marginTop: 16 }}>
+      {item('deposit', 'Deposit')}
+      {item('withdraw', 'Withdraw')}
+    </div>
+  )
+}
+
+function Stat({ title, info, children, flex = '1 1 120px' }: { title: string; info?: React.ReactNode; children: React.ReactNode; flex?: string }) {
   return (
     <div style={{ flex, minWidth: 0 }}>
-      <div style={label}>{title}</div>
+      <div style={{ ...label, display: 'flex', alignItems: 'center' }}>{title}{info}</div>
       <div style={{ marginTop: 6, display: 'flex', alignItems: 'center', gap: 8, minHeight: 22 }}>{children}</div>
     </div>
   )
@@ -267,6 +304,8 @@ export function YourBalance({ wallet, snapshot: data, failed: snapshotFailed, et
   const earningBoards = (earnings?.boards ?? []).filter(b => BigInt(b.rateRaw) > 0n || b.earnedRaw === null || BigInt(b.earnedRaw) > 0n)
   const unpaid = (earnings?.boards.length ?? 0) - earningBoards.length
   const listCount = earningBoards.length + streams.length
+  // A deposit a live stream still needs in full can't be acted on; it shows up as that bid instead.
+  const reclaimable = (data?.deposits ?? []).filter(d => BigInt(d.reclaimableRaw) > 0n)
 
   if (!figures && snapshotFailed && earningsFailed) {
     return (
@@ -283,12 +322,25 @@ export function YourBalance({ wallet, snapshot: data, failed: snapshotFailed, et
   const net = figures?.netRate ?? 0n
   return (
     <section aria-label="Your Balance" style={{ background: CARD_BG, border: `1px solid ${BORDER}`, borderRadius: 14, overflow: 'hidden' }}>
-      <PanelHead label="Your Balance" sub="ETHx that rent streams in and your Rent bids stream out." />
+      <PanelHead
+        label="Your Balance"
+        info={<InfoTip side="bottom" align="left" width="min(280px, 70vw)">The ETH you keep on Markee for payments. Deposit ETH to fund your Rent bids, and rent from Markees that pay this wallet arrives here too. Withdraw it back to ETH any time.</InfoTip>}
+      />
       {data && <ConnectRefunds streams={[...streams, ...legacy]} onDone={refresh} />}
       <div style={{ padding: '16px 18px' }}>
         {earningsFailed && earnings && <div style={{ fontSize: 12, color: AMBER, marginBottom: 12 }}>Could not refresh. These amounts may be out of date.</div>}
         <div style={{ display: 'flex', alignItems: 'center', gap: 20, flexWrap: 'wrap' }}>
-          <Stat title="ETHx Balance" flex="1 1 200px">
+          <Stat
+            title="Balance"
+            flex="1 1 200px"
+            info={
+              <InfoTip side="bottom" align="left" width="min(280px, 70vw)">
+                Streaming payments on Markee are powered by{' '}
+                <a href="https://superfluid.org" target="_blank" rel="noopener noreferrer" style={{ color: PINK }}>Superfluid</a>.
+                {' '}This is your Super ETH (ETHx) balance, which pays for your Rent bids. Deposit wraps ETH into ETHx one to one, and Withdraw turns it back into ETH.
+              </InfoTip>
+            }
+          >
             {figures
               ? <span style={{ fontFamily: MONO, fontSize: 22, fontWeight: 700, color: TEXT, fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap' }}>{formatLiveEth(balance, 10)} <span style={{ fontSize: 12, color: MUTED, fontWeight: 500 }}>ETHx</span></span>
               : <Skeleton w={150} />}
@@ -306,13 +358,8 @@ export function YourBalance({ wallet, snapshot: data, failed: snapshotFailed, et
               ? <PerMonth rate={net < 0n ? -net : net} ethPrice={ethPrice} color={net > 0n ? GREEN : net < 0n ? PINK : TEXT2} sign={net > 0n ? '+' : net < 0n ? '−' : ''} />
               : <Skeleton w={80} />}
           </Stat>
-          {!mode && (
-            <div style={{ display: 'flex', gap: 8 }}>
-              <button className="acct-btn-lg" onClick={() => setMode('deposit')} style={{ background: PINK, color: BG, border: 'none', borderRadius: 8, padding: '0 16px', height: 38, fontSize: 13, fontWeight: 700, cursor: 'pointer', fontFamily: SANS, whiteSpace: 'nowrap' }}>Deposit</button>
-              <button className="acct-btn-lg" disabled={!figures} onClick={() => setMode('withdraw')} style={{ background: 'transparent', color: TEXT2, border: `1px solid ${BORDER}`, borderRadius: 8, padding: '0 14px', height: 38, fontSize: 13, fontWeight: 600, cursor: figures ? 'pointer' : 'not-allowed', fontFamily: SANS, whiteSpace: 'nowrap' }}>Withdraw</button>
-            </div>
-          )}
         </div>
+        <ActionTabs mode={mode} canWithdraw={!!figures} onSelect={setMode} />
         {mode && (
           <BalanceAction
             key={mode}
@@ -352,13 +399,13 @@ export function YourBalance({ wallet, snapshot: data, failed: snapshotFailed, et
         </div>
       )}
 
-      {(data?.deposits ?? []).length > 0 && (
+      {reclaimable.length > 0 && (
         <div style={{ borderTop: `1px solid ${BORDER}` }}>
           <div style={{ padding: '12px 18px 2px' }}>
             <div style={label}>Held by boards</div>
             <div style={{ fontSize: 12, color: TEXT2, marginTop: 4, lineHeight: 1.5 }}>Each stream leaves a small safety deposit on its board. What no live stream needs can come back to your wallet.</div>
           </div>
-          {data!.deposits!.map(d => <ReclaimDeposit key={d.boardAddress} deposit={d} onDone={refresh} />)}
+          {reclaimable.map(d => <ReclaimDeposit key={d.boardAddress} deposit={d} onDone={refresh} />)}
         </div>
       )}
       {legacy.length > 0 && (

@@ -89,8 +89,9 @@ export function BalanceAction({ mode, balance, netRate, hasWinningBids, onDone, 
   const busy = isPending || confirming
   return (
     <div style={{ marginTop: 14, display: 'flex', flexDirection: 'column', gap: 10 }}>
-      <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap', justifyContent: 'flex-end' }}>
-        <span style={{ position: 'relative', flex: '1 1 200px' }}>
+      {/* Amount, slider and presets, then the action: one row when wide, wrapping when narrow. */}
+      <div style={{ display: 'flex', gap: 12, alignItems: 'center', flexWrap: 'wrap', justifyContent: 'flex-end' }}>
+        <span style={{ position: 'relative', flex: '1 1 220px' }}>
           <input
             autoFocus
             inputMode="decimal"
@@ -103,8 +104,37 @@ export function BalanceAction({ mode, balance, netRate, hasWinningBids, onDone, 
           />
           <span style={{ position: 'absolute', right: 12, top: '50%', transform: 'translateY(-50%)', fontFamily: MONO, fontSize: 11, color: MUTED }}>ETH</span>
         </span>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap', flex: '2 1 340px' }}>
+          <input
+            type="range"
+            min={0}
+            max={100}
+            step={1}
+            value={pct}
+            disabled={busy || max === 0n}
+            onChange={e => setPct(Number(e.target.value))}
+            aria-label={`Share of your ${mode === 'deposit' ? 'wallet ETH' : 'ETHx balance'}`}
+            style={{ flex: '1 1 180px', accentColor: PINK, cursor: max === 0n ? 'not-allowed' : 'pointer' }}
+          />
+          <div style={{ display: 'flex', gap: 6, marginLeft: 'auto' }}>
+            {PRESETS.map(p => {
+              const on = max > 0n && wei > 0n && wei === presetAmount(max, p)
+              return (
+                <button
+                  key={p}
+                  type="button"
+                  disabled={busy || max === 0n}
+                  onClick={() => setPct(p)}
+                  style={{ background: on ? 'rgba(248,151,254,0.14)' : 'transparent', color: on ? PINK : TEXT2, border: `1px solid ${on ? PINK : BORDER}`, borderRadius: 99, padding: '0 10px', height: 26, fontFamily: MONO, fontSize: 11.5, fontWeight: 600, cursor: busy || max === 0n ? 'not-allowed' : 'pointer', opacity: max === 0n ? 0.4 : 1 }}
+                >
+                  {p === 100 ? 'Max' : `${p}%`}
+                </button>
+              )
+            })}
+          </div>
+        </div>
         {busy ? <WalletPending label={isPending ? 'Confirm in wallet…' : 'Confirming…'} /> : (
-          <>
+          <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
             <button onClick={onCancel} style={{ background: 'transparent', border: 'none', color: TEXT2, fontSize: 13, fontWeight: 600, fontFamily: SANS, cursor: 'pointer', padding: '0 6px', height: 38 }}>Cancel</button>
             <button
               disabled={bad}
@@ -113,37 +143,8 @@ export function BalanceAction({ mode, balance, netRate, hasWinningBids, onDone, 
             >
               {wrongChain ? 'Switch to Base' : mode === 'deposit' ? 'Deposit' : armed ? 'Withdraw anyway' : 'Withdraw'}
             </button>
-          </>
+          </div>
         )}
-      </div>
-      <div style={{ display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
-        <input
-          type="range"
-          min={0}
-          max={100}
-          step={1}
-          value={pct}
-          disabled={busy || max === 0n}
-          onChange={e => setPct(Number(e.target.value))}
-          aria-label={`Share of your ${mode === 'deposit' ? 'wallet ETH' : 'ETHx balance'}`}
-          style={{ flex: '1 1 180px', accentColor: PINK, cursor: max === 0n ? 'not-allowed' : 'pointer' }}
-        />
-        <div style={{ display: 'flex', gap: 6 }}>
-          {PRESETS.map(p => {
-            const on = max > 0n && wei > 0n && wei === presetAmount(max, p)
-            return (
-              <button
-                key={p}
-                type="button"
-                disabled={busy || max === 0n}
-                onClick={() => setPct(p)}
-                style={{ background: on ? 'rgba(248,151,254,0.14)' : 'transparent', color: on ? PINK : TEXT2, border: `1px solid ${on ? PINK : BORDER}`, borderRadius: 99, padding: '0 10px', height: 26, fontFamily: MONO, fontSize: 11.5, fontWeight: 600, cursor: busy || max === 0n ? 'not-allowed' : 'pointer', opacity: max === 0n ? 0.4 : 1 }}
-              >
-                {p === 100 ? 'Max' : `${p}%`}
-              </button>
-            )
-          })}
-        </div>
       </div>
       <div style={{ fontFamily: MONO, fontSize: 11, color: MUTED, textAlign: 'right' }}>
         {mode === 'deposit'

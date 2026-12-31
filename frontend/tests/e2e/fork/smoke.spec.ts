@@ -12,5 +12,5 @@ test('dashboard opens connected to the mock wallet on the fork', async ({ page }
   // KV): its Withdraw button is enabled once the balance has loaded.
   const card = page.getByRole('region', { name: 'Your Balance' })
   await expect(card.getByRole('button', { name: 'Withdraw', exact: true })).toBeEnabled()
-  await expect(card.getByText('ETHx Balance')).toBeVisible()
+  await expect(card.getByText('Balance', { exact: true })).toBeVisible()
 })
