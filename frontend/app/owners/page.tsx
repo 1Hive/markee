@@ -15,7 +15,7 @@ const C = {
 }
 
 const GARDENS_URL = 'https://app.gardens.fund/gardens/8453/0x9a378ebed22610e9fbb941fe27323fe00cdeebc6'
-const REVNET_URL = 'https://revnet.app/base/markee'
+const REVNET_URL = 'https://revnet.money/base:7'
 const GROWTH_FUND_URL = GARDENS_URL
 
 function currentPhaseIdx() {

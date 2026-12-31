@@ -1,0 +1,17 @@
+{
+  "name": "markee-docs",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "docs.markee.xyz: Markdown in, static HTML out.",
+  "scripts": {
+    "build": "node build.mjs",
+    "dev": "node build.mjs --serve",
+    "preview-file": "node build.mjs --single"
+  },
+  "dependencies": {
+    "highlight.js": "11.11.1",
+    "marked": "15.0.12"
+  },
+  "engines": { "node": ">=20" }
+}
