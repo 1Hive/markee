@@ -20,7 +20,7 @@ const REPO = 'https://github.com/1Hive/markee'
 const EDIT = `${REPO}/edit/main/docs-site/content/`
 
 const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c])
-const plain = html => html.replace(/<[^>]+>/g, '').replace(/&(amp|lt|gt|quot|#39);/g, (_, e) => ({ amp: '&', lt: '<', gt: '>', quot: '"', '#39': "'" })[e])
+const plain = html => html.replace(/<[^>]+>|</g, '').replace(/&(amp|lt|gt|quot|#39);/g, (_, e) => ({ amp: '&', lt: '<', gt: '>', quot: '"', '#39': "'" })[e])
 const slugify = s => plain(s).toLowerCase().replace(/[^\p{L}\p{N}\s-]/gu, '').trim().replace(/\s+/g, '-')
 
 const ICON = {
@@ -103,7 +103,7 @@ function render(page, pages, single, links) {
         seen.set(base, n + 1)
         const id = n ? `${base}-${n}` : base
         if (depth <= 3) toc.push({ id: headingId(id), base: id, text: plain(inner), depth })
-        sections.push({ id: headingId(id), title: plain(inner), text: '' })
+        sections.push({ id: headingId(id), base: id, title: plain(inner), text: '' })
         return `<h${depth} id="${esc(headingId(id))}"><a class="anchor" href="#${esc(headingId(id))}" aria-label="Link to this section">#</a>${inner}</h${depth}>\n`
       },
       link({ href: raw, tokens }) {
@@ -111,7 +111,8 @@ function render(page, pages, single, links) {
         return `<a href="${esc(url)}"${external ? ' target="_blank" rel="noopener noreferrer"' : ''}>${this.parser.parseInline(tokens)}</a>`
       },
       image({ href: src, text }) {
-        if (!/^\.?\/?images\/[\w.-]+$/.test(src)) throw new Error(`${page.file}: put images in content/images/ (got ${src})`)
+        const target = posix.normalize(posix.join(posix.dirname(page.file), src))
+        if (!/^images\/[\w.-]+$/.test(target)) throw new Error(`${page.file}: put images in content/images/ (got ${src})`)
         const name = src.split('/').pop()
         if (!existsSync(at('content', 'images', name))) throw new Error(`${page.file}: missing image ${src}`)
         const url = single ? dataUri(at('content', 'images', name)) : `/images/${name}`
@@ -165,7 +166,7 @@ function article(page, i, pages, single) {
     ? `<aside class="toc" aria-label="On this page"><p>On this page</p>${page.toc.map(t => `<a class="d${t.depth}" href="#${esc(t.id)}">${esc(t.text)}</a>`).join('')}</aside>`
     : '<aside class="toc"></aside>'
   return `<div class="page" data-page="${page.key}"${single && i ? ' hidden' : ''}>
-<main${single ? '' : ' id="main"'}>
+<main${single ? '' : ' id="ui_main"'}>
 <h1>${esc(page.title)}</h1>
 ${page.description ? `<p class="lede">${esc(page.description)}</p>` : ''}
 ${page.html}
@@ -180,19 +181,19 @@ const FONTS = 'https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;
 
 function shell({ groups, current, single, inner, logo }) {
   return `<header class="top">
-<button type="button" class="icon menu" id="menu" aria-label="Open navigation" aria-expanded="false" aria-controls="side">${ICON.menu}</button>
+<button type="button" class="icon menu" id="ui_menu" aria-label="Open navigation" aria-expanded="false" aria-controls="ui_side">${ICON.menu}</button>
 <a class="brand" href="${single ? '#welcome' : '/'}"><img src="${logo}" alt="Markee" width="30" height="30">Docs</a>
-<button type="button" class="find" id="find">${ICON.search}<span>Search docs</span><kbd>Ctrl K</kbd></button>
+<button type="button" class="find" id="ui_find">${ICON.search}<span>Search docs</span><kbd>Ctrl K</kbd></button>
 <nav class="links" aria-label="Markee links"><a href="${REPO}" target="_blank" rel="noopener noreferrer" aria-label="Markee on GitHub">${ICON.github}</a><a class="cta" href="${APP}" target="_blank" rel="noopener noreferrer">Open Markee</a></nav>
 </header>
 <div class="layout">
-<nav class="side" id="side" aria-label="Documentation">${sidebar(groups, current, single)}</nav>
-<div class="scrim" id="scrim" hidden></div>
+<nav class="side" id="ui_side" aria-label="Documentation">${sidebar(groups, current, single)}</nav>
+<div class="scrim" id="ui_scrim" hidden></div>
 ${inner}
 </div>
-<dialog id="search" aria-label="Search docs">
-<div class="q">${ICON.search}<input id="q" type="text" placeholder="Search docs" autocomplete="off" spellcheck="false" aria-label="Search docs"><button type="button" id="close">Esc</button></div>
-<div id="results" role="listbox" aria-label="Results"></div>
+<dialog id="ui_search" aria-label="Search docs">
+<div class="q">${ICON.search}<input id="ui_q" type="text" placeholder="Search docs" autocomplete="off" spellcheck="false" aria-label="Search docs"><button type="button" id="ui_close">Esc</button></div>
+<div id="ui_results" role="listbox" aria-label="Results"></div>
 </dialog>`
 }
 
@@ -211,7 +212,7 @@ export function build({ single = false } = {}) {
   const links = []
   const pages = flat.map(p => render(p, flat, single, links))
   for (const l of links) {
-    if (l.anchor && !pages.find(p => p.key === l.key).toc.some(t => t.base === l.anchor)) throw new Error(`${l.from}: no heading matches ${l.raw}`)
+    if (l.anchor && !pages.find(p => p.key === l.key).sections.some(s => s.base === l.anchor)) throw new Error(`${l.from}: no heading matches ${l.raw}`)
   }
   const index = pages.flatMap(p => p.sections.filter(s => s.title || s.text).map(s => ({
     page: p.title, title: s.title, text: s.text, url: single ? `#${s.id || p.key}` : `/${p.slug}${s.id ? `#${s.id}` : ''}`,
@@ -227,7 +228,7 @@ export function build({ single = false } = {}) {
 <link rel="stylesheet" href="${FONTS}">
 <style>${read('theme', 'style.css')}</style></head><body>
 ${shell({ groups, current: 'welcome', single, logo: dataUri(at('theme', 'logo.png')), inner: pages.map((p, i) => article(p, i, pages, true)).join('\n') })}
-<script type="application/json" id="index">${json}</script>
+<script type="application/json" id="ui_index">${json}</script>
 <script>${read('theme', 'app.js')}</script>
 </body></html>`)
     return pages.length
@@ -261,7 +262,7 @@ ${shell({ groups, current: page.key, single, logo: '/logo.png', inner })}
     writeFileSync(file, doc(page, article(page, i, pages, false)))
   })
   writeFileSync(join(out, '404.html'), doc({ slug: '404', key: '', title: 'Page not found', description: '' },
-    '<div class="page"><main id="main"><h1>Page not found</h1><p class="lede">That page may have moved.</p><p><a href="/">Back to the docs home</a></p></main></div>'))
+    '<div class="page"><main id="ui_main"><h1>Page not found</h1><p class="lede">That page may have moved.</p><p><a href="/">Back to the docs home</a></p></main></div>'))
   return pages.length
 }
 
@@ -271,7 +272,8 @@ function serve() {
   let timer
   for (const dir of ['content', 'theme']) watch(at(dir), { recursive: true }, () => { clearTimeout(timer); timer = setTimeout(run, 100) })
   createServer((req, res) => {
-    const path = posix.normalize(decodeURIComponent(new URL(req.url, 'http://x').pathname))
+    let path = '/_malformed'
+    try { path = posix.normalize(decodeURIComponent(new URL(req.url, 'http://x').pathname)) } catch { /* malformed */ }
     const base = path === '/' ? '/index.html' : path
     const file = [base, `${base}.html`].map(p => at('dist', p)).find(p => extname(p) && existsSync(p))
     res.writeHead(file ? 200 : 404, { 'Content-Type': MIME[extname(file ?? '.html')] ?? 'application/octet-stream' })

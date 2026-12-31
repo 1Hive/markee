@@ -16,7 +16,7 @@ Only the admin wallet, normally the one that created the Markee, can change thes
 | Beneficiary | The address that receives your share |
 | Max Message Characters | Message length limit |
 | Max Author Characters | Name length limit |
-| Transfer Admin | Hands control of the Markee to another wallet. Only the new admin can reverse it |
+| Transfer Admin | Hands control of the Markee to another wallet. On For Sale, the new wallet must accept on the Markee's page, and you can cancel until it does. On For Rent, it takes effect at once |
 
 ## Moderators
 

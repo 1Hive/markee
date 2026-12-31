@@ -26,7 +26,7 @@ By default a message can be up to 222 characters and a name up to 22. Owners can
 
 ## If the Markee approves messages first
 
-1. Write your message and select "Request to Buy". This is free. Add an email if you want to hear the decision.
+1. Write your message and select "Request approval". This is free. Add an email if you want to hear the decision.
 2. A moderator approves or rejects it. A rejected message can be changed and sent again.
 3. Once it is approved, pay to put it up.
 

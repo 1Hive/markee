@@ -92,11 +92,11 @@ dialog::backdrop{background:rgba(3,7,20,.72)}
 .q{display:flex;align-items:center;gap:12px;padding:0 10px 0 18px;border-bottom:1px solid var(--line)}
 .q input{flex:1;height:56px;border:0;outline:0;background:none;color:var(--text);font-size:16px}
 .q button{min-height:36px;padding:0 10px;border:1px solid var(--line);border-radius:7px;background:none;color:var(--muted);font:13px var(--mono)}
-#results{max-height:calc(70vh - 58px);overflow-y:auto;padding:8px}
-#results a{display:block;padding:10px 12px;border-radius:9px;color:var(--text2);text-decoration:none;font-size:14px;line-height:1.5}
-#results a[aria-selected=true]{background:rgba(248,151,254,.12)}
-#results b{display:block;color:var(--text);font-size:15px}
-#results p{margin:0;padding:20px 12px;font-size:14.5px}
+#ui_results{max-height:calc(70vh - 58px);overflow-y:auto;padding:8px}
+#ui_results a{display:block;padding:10px 12px;border-radius:9px;color:var(--text2);text-decoration:none;font-size:14px;line-height:1.5}
+#ui_results a[aria-selected=true]{background:rgba(248,151,254,.12)}
+#ui_results b{display:block;color:var(--text);font-size:15px}
+#ui_results p{margin:0;padding:20px 12px;font-size:14.5px}
 
 @media(max-width:1180px){.page{grid-template-columns:minmax(0,760px)}.toc{display:none}}
 @media(max-width:860px){
@@ -107,4 +107,5 @@ dialog::backdrop{background:rgba(3,7,20,.72)}
 .scrim{position:fixed;z-index:14;inset:var(--top) 0 0;background:rgba(3,7,20,.7)}
 .page{padding:32px 20px 56px}.anchor{display:none}}
 @media(max-width:560px){.find{width:40px;padding:0;justify-content:center;margin-inline-end:0;border:0;background:none}.find span,.find kbd{display:none}.steps{grid-template-columns:1fr}.steps span{display:none}}
+@media(min-width:861px){.scrim{display:none}}
 @media(prefers-reduced-motion:reduce){*{transition:none!important}}

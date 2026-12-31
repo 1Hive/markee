@@ -14,8 +14,8 @@ Until March 2027, when the issuance rate next changes:
 
 | You spend 1 ETH | MARKEE you receive |
 | --- | --- |
-| Buying directly | At least 3,875 |
-| On a message | At least 913 |
+| Buying directly | About 3,875 |
+| On a message | About 913 |
 
 A message gives less because 62% of the payment goes to the site.
 

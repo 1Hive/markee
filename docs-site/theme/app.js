@@ -5,13 +5,13 @@
 
   // Navigation drawer
   const setMenu = open => {
-    $('side').classList.toggle('open', open)
-    $('scrim').hidden = !open
-    $('menu').setAttribute('aria-expanded', String(open))
+    $('ui_side').classList.toggle('open', open)
+    $('ui_scrim').hidden = !open
+    $('ui_menu').setAttribute('aria-expanded', String(open))
   }
-  $('menu').addEventListener('click', () => setMenu(!$('side').classList.contains('open')))
-  $('scrim').addEventListener('click', () => setMenu(false))
-  $('side').addEventListener('click', e => { if (e.target.closest('a')) setMenu(false) })
+  $('ui_menu').addEventListener('click', () => setMenu(!$('ui_side').classList.contains('open')))
+  $('ui_scrim').addEventListener('click', () => setMenu(false))
+  $('ui_side').addEventListener('click', e => { if (e.target.closest('a')) setMenu(false) })
 
   // Outline highlight
   let headings = []
@@ -59,18 +59,18 @@
   let active = 0
   const load = async () => {
     if (index) return
-    index = single ? JSON.parse($('index').textContent) : await (await fetch('/search.json')).json()
+    index = single ? JSON.parse($('ui_index').textContent) : await (await fetch('/search.json')).json()
   }
   const mac = /Mac|iP(hone|ad)/.test(navigator.platform)
-  if (mac) $('find').querySelector('kbd').textContent = '⌘ K'
+  if (mac) $('ui_find').querySelector('kbd').textContent = '⌘ K'
 
   const note = text => {
     const p = document.createElement('p')
     p.textContent = text
-    $('results').replaceChildren(p)
+    $('ui_results').replaceChildren(p)
   }
   const mark = i => {
-    const items = [...$('results').querySelectorAll('a')]
+    const items = [...$('ui_results').querySelectorAll('a')]
     if (!items.length) return
     active = (i + items.length) % items.length
     items.forEach((a, n) => a.setAttribute('aria-selected', String(n === active)))
@@ -78,7 +78,7 @@
   }
   const search = () => {
     if (!index) return
-    const words = $('q').value.toLowerCase().split(/\s+/).filter(Boolean)
+    const words = $('ui_q').value.toLowerCase().split(/\s+/).filter(Boolean)
     if (!words.length) return note('Type to search every page.')
     const hits = index.map(s => {
       const title = `${s.page} ${s.title}`.toLowerCase()
@@ -87,10 +87,10 @@
       return { s, score: words.reduce((n, w) => n + (title.includes(w) ? 5 : 1), 0) }
     }).filter(Boolean).sort((a, b) => b.score - a.score).slice(0, 12)
     if (!hits.length) return note('Nothing matches. Try a shorter word.')
-    $('results').replaceChildren(...hits.map(({ s }) => {
+    $('ui_results').replaceChildren(...hits.map(({ s }) => {
       const a = document.createElement('a')
       const b = document.createElement('b')
-      a.href = s.url
+      a.href = encodeURI(s.url)
       a.setAttribute('role', 'option')
       b.textContent = s.title ? `${s.page}: ${s.title}` : s.page
       const found = s.text.toLowerCase().indexOf(words[0])
@@ -101,20 +101,20 @@
     mark(0)
   }
   const open = async () => {
-    if ($('search').open) return
-    $('search').showModal()
-    $('q').select()
+    if ($('ui_search').open) return
+    $('ui_search').showModal()
+    $('ui_q').select()
     if (!index) note('Loading…')
     try { await load(); search() } catch { note('Search could not load. Check your connection and reopen it.') }
   }
-  $('find').addEventListener('click', open)
-  $('close').addEventListener('click', () => $('search').close())
-  $('q').addEventListener('input', search)
-  $('search').addEventListener('click', e => { if (e.target === $('search') || e.target.closest('#results a')) $('search').close() })
-  $('q').addEventListener('keydown', e => {
+  $('ui_find').addEventListener('click', open)
+  $('ui_close').addEventListener('click', () => $('ui_search').close())
+  $('ui_q').addEventListener('input', search)
+  $('ui_search').addEventListener('click', e => { if (e.target === $('ui_search') || e.target.closest('#ui_results a')) $('ui_search').close() })
+  $('ui_q').addEventListener('keydown', e => {
     if (e.key === 'ArrowDown') { e.preventDefault(); mark(active + 1) }
     if (e.key === 'ArrowUp') { e.preventDefault(); mark(active - 1) }
-    if (e.key === 'Enter') { e.preventDefault(); $('results').querySelectorAll('a')[active]?.click() }
+    if (e.key === 'Enter') { e.preventDefault(); $('ui_results').querySelectorAll('a')[active]?.click() }
   })
   addEventListener('keydown', e => {
     if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); open() }

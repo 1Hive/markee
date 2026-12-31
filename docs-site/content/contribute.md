@@ -35,7 +35,7 @@ Details, in order of importance.
 
 ## Formatting
 
-Use basic Markdown only: headings, paragraphs, lists, tables, links, images and code. HTML is shown as text. Save images in `docs-site/content/images/`. Link to other pages with relative paths, such as `../buy-a-message.md`.
+Use basic Markdown only: headings, paragraphs, lists, tables, links, images and code. HTML is shown as text. Save images in `docs-site/content/images/`. Link to pages and images with relative paths, such as `../buy-a-message.md` or `../images/name.png`.
 
 ## Writing style
 
