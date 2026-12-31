@@ -9,7 +9,6 @@ Pick a Markee, write your message and bid more than the current one. It stays up
 
 - **For Sale payments are not refunded** if you are outbid.
 - **Sites can hide messages**, and hidden messages are not refunded.
-- **Some sites approve messages first.** You send a request and pay only once it is approved.
 
 ## What you need
 
@@ -23,12 +22,6 @@ A wallet with ETH on Base. You can connect your own wallet or sign in through Ma
 4. Confirm the payment in your wallet.
 
 By default a message can be up to 222 characters and a name up to 22. Owners can change these limits, and emoji count as more than one character.
-
-## If the Markee approves messages first
-
-1. Write your message and select "Request approval". This is free. Add an email if you want to hear the decision.
-2. A moderator approves or rejects it. A rejected message can be changed and sent again.
-3. Once it is approved, pay to put it up.
 
 ## For Sale or For Rent
 

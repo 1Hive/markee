@@ -8,7 +8,6 @@ description: Fixes for messages not showing, failed verification and missing ref
 | Check | What to do |
 | --- | --- |
 | Has someone bid more? | [Get back on top](manage-your-message.md#get-back-on-top) |
-| Is it waiting for approval? | Wait for a moderator's decision |
 | Was it hidden? | Check the site's [moderation rules](embed/moderation.md) |
 | Did your stream run out? | Add funds and reactivate it |
 | Did you just pay? | Sites and repos can take a few minutes to update |
@@ -23,7 +22,7 @@ description: Fixes for messages not showing, failed verification and missing ref
 
 - Both `MARKEE` lines are still in the file, with the address in lowercase.
 - You verified that exact repo and file.
-- Allow about 10 minutes, then select refresh on the file in your Markee's panel.
+- Allow about 10 minutes for an update.
 
 ## I cannot find my refund or deposit
 

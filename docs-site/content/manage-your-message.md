@@ -7,7 +7,7 @@ Your messages and bids are on your [account page](https://www.markee.xyz/account
 
 ## Edit a message
 
-Only the wallet that owns a message can edit it. Editing costs nothing beyond the network fee, which Markee covers for wallets created by signing in through Markee. On a Markee that approves messages, a new version needs approval too.
+Only the wallet that owns a message can edit it. Editing costs nothing beyond the network fee, which Markee covers for wallets created by signing in through Markee.
 
 ## Get back on top
 
@@ -21,8 +21,8 @@ Open your For Rent bid and select "Stop stream". Payment ends, and you can recla
 
 | What | When it is available |
 | --- | --- |
-| Board deposit | Whatever no live stream needs. Select "Reclaim" under Your Balance |
-| Refunds on an outbid stream | As they arrive. If Markee shows "Claim Refunds", claim them once to connect your wallet |
-| ETH kept on Markee for streaming | Any time. Withdraw it from Your Balance |
+| Board deposit | Whatever no live stream needs. Select "Reclaim" under "Held by boards" |
+| Refunds on an outbid stream | As they arrive. If Markee shows "Connect to receive refunds", connect once |
+| ETH kept on Markee for streaming | Any time. Withdraw it from Stream Balance |
 
 For Sale payments cannot be returned.

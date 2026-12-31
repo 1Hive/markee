@@ -28,7 +28,6 @@ Choose them when you [add your Markee to a site](website.md).
 
 ## Review by hand
 
-- **Approve before showing.** Turn on "Messages don't show until approved" in your [Markee settings](../manage-your-markee.md).
 - **Hide a message.** Use the moderation queue in Creator Hub on your [account page](https://www.markee.xyz/account).
 - **Get help.** Add moderators in your Markee's panel.
 
