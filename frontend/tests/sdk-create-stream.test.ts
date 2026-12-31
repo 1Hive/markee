@@ -3,7 +3,7 @@ import test from 'node:test';
 import { decodeAbiParameters, decodeFunctionData, parseAbi, zeroAddress } from 'viem';
 import { getEnvPublicClient } from '../lib/sdk/chains';
 import { migrationDeps, clearMigrationMemoryForTests } from '../lib/sdk/migration';
-import { prepare, verifyEnvelope, verifyTransaction } from '../lib/sdk/transactions';
+import { approvalChecks, prepare, verifyEnvelope, verifyTransaction } from '../lib/sdk/transactions';
 import { boardABI } from '../lib/sdk/abi';
 import { superfluidHostABI } from '../lib/sdk/gardens/streaming';
 import { parseAction } from '../lib/sdk/validation';
@@ -19,6 +19,7 @@ test('combined creation binds one Superfluid authorization and the purchase, sim
   const client = getEnvPublicClient(8453);
   clearMigrationMemoryForTests();
   t.mock.method(migrationDeps, 'boardSuccessor', async () => null);
+  t.mock.method(approvalChecks, 'requiresApproval', async () => false);
   process.env.MARKEE_SDK_FACTORIES_8453 = host;
   t.after(() => { delete process.env.MARKEE_SDK_FACTORIES_8453; clearMigrationMemoryForTests(); });
   let version = 'streaming-1.2.0', permissions = 2, flowAllowance = 0n, allowance = 0n, active = false, simulationFails = false;

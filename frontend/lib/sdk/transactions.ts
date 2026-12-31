@@ -1,5 +1,6 @@
 import type { ModerationSeverity } from '../moderation/severity';
-import { checkDraft, autoEnabled } from '../moderation/automatic';
+import { checkDraft, autoEnabled, automaticDeps } from '../moderation/automatic';
+import { hasLiveApproval } from '../moderation/approval';
 import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 import { decodeEventLog, encodeAbiParameters, encodeFunctionData, formatEther, parseAbiItem, toHex, zeroAddress, type Address, type Hex } from 'viem';
 import type { Action, Placement, PreparedAction, TransactionResult } from '../../../packages/sdk/src/types';
@@ -81,6 +82,36 @@ export function draftModeration(action: Action, severity: ModerationSeverity, cu
   return undefined;
 }
 
+// Reads the board setting through automaticDeps, the seam the snapshot and draft checks use too.
+export const approvalChecks = { requiresApproval: (board: string) => automaticDeps.requiresApproval(board), hasLiveApproval };
+
+// On a board whose owner requires approval, a new message or an edit is prepared only for the exact
+// message and name a moderator approved for this wallet, so nobody pays for text that stays hidden. This
+// also covers card checkout, which prepares through here. Older SDKs show the error text before any
+// wallet prompt; a read failure refuses rather than letting an unchecked message through.
+export async function assertApprovedText(c: BoardContext, account: Address, action: Action): Promise<void> {
+  if (action.kind !== 'create' && action.kind !== 'create-stream' && action.kind !== 'edit-message' && action.kind !== 'edit-name') return;
+  if (c.chainId !== 8453) return;
+  const unavailable = () => new SDKError('MODERATION_UNAVAILABLE', 'Could not check this Markee’s message approval. Try again.', 503);
+  let required: boolean;
+  try { required = await approvalChecks.requiresApproval(c.board); } catch { throw unavailable(); }
+  if (!required) return;
+  let message: string, name: string;
+  if (action.kind === 'create' || action.kind === 'create-stream') {
+    message = action.message; name = action.name ?? '';
+  } else {
+    try {
+      [message, name] = await Promise.all([
+        action.kind === 'edit-message' ? action.message : read<string>(c.client, action.markee, messageABI, 'message'),
+        action.kind === 'edit-name' ? action.name : read<string>(c.client, action.markee, messageABI, 'name'),
+      ]);
+    } catch { throw unavailable(); }
+  }
+  let approved: boolean;
+  try { approved = await approvalChecks.hasLiveApproval(c.board, account, message, name); } catch { throw unavailable(); }
+  if (!approved) throw new SDKError('APPROVAL_REQUIRED', 'This Markee approves messages before they are bought. Request approval for this exact message and name at markee.xyz first.', 403);
+}
+
 export async function prepare(p: Placement, account: Address, requested: Action, severity: ModerationSeverity = 'standard', clientMarker?: string | null): Promise<PreparedAction> {
   const resolved = await resolvePlacement(p);
   if (!resolved.board) throw new SDKError('INACTIVE_COMMUNITY', 'Activate the community Markee first.', 409);
@@ -106,6 +137,7 @@ export async function prepare(p: Placement, account: Address, requested: Action,
     const strategy = await read<Address>(c.client, action.markee, messageABI, 'pricingStrategy');
     if (strategy.toLowerCase() !== c.board.toLowerCase()) throw new SDKError('MIGRATED_MARKEE', 'This message has moved to another strategy.', 409);
   }
+  await assertApprovedText(c, account, action);
   const saleReward = c.revnetEnabled ? 'Any MARKEE issued goes to the paying wallet. The transaction receipt shows the final amount.' : 'This board does not issue MARKEE.';
   if (action.kind === 'create-stream') {
     if (c.strategy !== 'rent' || c.version !== 'streaming-1.2.0') throw new SDKError('UNSUPPORTED_ACTION', 'This board does not support atomic creation and streaming.', 422);

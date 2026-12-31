@@ -4,8 +4,9 @@
 // shows as soon as it has loaded, so a slow moderation queue never hides the Markee groups.
 
 import { ShieldCheck } from 'lucide-react'
-import { ApprovalRequestRow, ModerationItemRow, queueEntries, queueEntryKey } from '@/components/moderation'
+import { ApprovalRequestRow, LockedRequestsRow, ModerationItemRow, queueEntries, queueEntryKey } from '@/components/moderation'
 import { MONO, PINK, GREEN, BG, TEXT, TEXT2, MUTED, BORDER, SANS, AMBER, CARD_BG } from '@/lib/design-tokens'
+import { ExpiryChip } from '@/components/modals/ApprovalUI'
 import type { ModerationItem, QueueAction, QueueBoard } from '@/lib/moderation/queue'
 import type { ApprovalRequest, ApprovalReviewAction } from '@/lib/moderation/approval-message'
 import type { AnyLeaderboard } from '@/components/account/types'
@@ -20,7 +21,10 @@ function runsOutIn(seconds: bigint): string {
   return days > 0n ? `${days}d ${hours}h` : `${hours > 0n ? hours : 1n}h`
 }
 
-export function NeedsAttention({ modLoading, modItems, modRequests, modBoards, onReview, onReviewRequest, markeesLoading, inactive, awaiting, ethPrice, onActivate, onArchive, onAddToSite, lowRunway, onDeposit }: {
+export function NeedsAttention({ boardName, modLocked = 0, modLoading, modItems, modRequests, modBoards, onReview, onReviewRequest, markeesLoading, inactive, awaiting, ethPrice, onActivate, onArchive, onAddToSite, lowRunway, onDeposit }: {
+  boardName: (board: string) => string
+  // Requests the queue holds back until the moderator signs a read proof.
+  modLocked?: number
   modLoading: boolean
   modItems: ModerationItem[]
   // Pre-approval requests, listed first in the moderation queue.
@@ -40,7 +44,7 @@ export function NeedsAttention({ modLoading, modItems, modRequests, modBoards, o
 }) {
   const markees = markeesLoading ? [] : [...inactive, ...awaiting]
   const approved = useMyApprovedRequests()
-  const total = modRequests.length + modItems.length + markees.length + approved.length + (lowRunway != null ? 1 : 0)
+  const total = modLocked + modRequests.length + modItems.length + markees.length + approved.length + (lowRunway != null ? 1 : 0)
   const loading = modLoading || markeesLoading
 
   if (total === 0) {
@@ -73,19 +77,25 @@ export function NeedsAttention({ modLoading, modItems, modRequests, modBoards, o
       <div style={{ display: 'flex', flexDirection: 'column', gap: 22, padding: '18px 18px 20px' }}>
         {approved.length > 0 && (
           <AttnGroup
-            title="Approved Messages"
-            sub="A moderator approved these. Pay to publish them."
+            title="Approved"
+            sub=""
+            accent={GREEN}
             items={approved}
             noun={['message', 'messages']}
             pageSize={5}
             render={request => (
-              <div key={`${request.board}:${request.hash}`} style={{ background: CARD_BG, border: '1px solid rgba(138,143,191,0.18)', borderRadius: 14, boxShadow: `inset 3px 0 0 ${AMBER}`, padding: '12px 16px 12px 18px', display: 'flex', alignItems: 'center', gap: 12 }}>
-                <span style={{ flex: 1, minWidth: 0, fontSize: 14, fontWeight: 600, color: TEXT, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{request.message ?? 'Approved message'}</span>
-                <a href={`/markee/${request.board}`} style={{ background: PINK, color: BG, borderRadius: 8, padding: '0 14px', height: 32, display: 'inline-flex', alignItems: 'center', fontSize: 12.5, fontWeight: 700, fontFamily: SANS, textDecoration: 'none', whiteSpace: 'nowrap' }}>Open the Markee</a>
+              <div key={`${request.board}:${request.hash}`} style={{ background: CARD_BG, border: '1px solid rgba(138,143,191,0.18)', borderRadius: 14, boxShadow: `inset 3px 0 0 ${GREEN}`, padding: '12px 16px 12px 18px', display: 'flex', alignItems: 'center', gap: 12 }}>
+                <span style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', gap: 2 }}>
+                  {request.message && <span style={{ fontSize: 14, fontWeight: 600, color: TEXT, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{request.message}</span>}
+                  <span style={{ fontFamily: MONO, fontSize: 11.5, color: request.message ? MUTED : TEXT2, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{boardName(request.board)}</span>
+                </span>
+                <ExpiryChip expiresAt={request.expiresAt} />
+                <a href={`/markee/${request.board}?buy=1`} style={{ background: PINK, color: BG, borderRadius: 8, padding: '0 14px', height: 32, display: 'inline-flex', alignItems: 'center', fontSize: 12.5, fontWeight: 700, fontFamily: SANS, textDecoration: 'none', whiteSpace: 'nowrap' }}>Buy</a>
               </div>
             )}
           />
         )}
+        {modLocked > 0 && <LockedRequestsRow />}
         {(modRequests.length > 0 || modItems.length > 0) && (
           <AttnGroup
             title="Moderation Queue"

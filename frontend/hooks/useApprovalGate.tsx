@@ -5,7 +5,9 @@ import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { formatDistanceToNow } from 'date-fns'
 import { useActiveWallet } from '@/hooks/useActiveWallet'
 import { boardApprovalKey, fetchBoardApproval, useBoardApproval } from '@/hooks/useBoardApproval'
-import { useWalletAuthFetch, useWalletSessionHeaders } from '@/hooks/useWalletAuthFetch'
+import { useWalletAuthFetch } from '@/hooks/useWalletAuthFetch'
+import { useWalletReadAccess } from '@/hooks/useWalletReadAccess'
+import { rememberRequestText, withRememberedText } from '@/lib/moderation/request-text-store'
 import { approvalHash, approvalRequestMessage, hasRequestText, type ApprovalRequest, type ListedApprovalRequest } from '@/lib/moderation/approval-message'
 import { AMBER, BORDER, DANGER, GREEN, MUTED, PINK, TEXT, TEXT2 } from '@/lib/design-tokens'
 
@@ -22,11 +24,12 @@ export interface ApprovalGateOptions {
 
 export const requestsKey = (board: string | undefined, wallet: string | undefined) => ['approval-requests', board?.toLowerCase(), wallet?.toLowerCase()]
 
-// The server returns each request's text only to a session of the wallet that asked.
-export async function fetchRequests(board: string, wallet: string, session: Record<string, string> | null): Promise<ListedApprovalRequest[]> {
-  const res = await fetch(`/api/moderation/requests?requester=${wallet}&board=${board}`, { cache: 'no-store', headers: session ?? {} })
+// The server returns each request's text only to the wallet that asked (its session or read proof); text
+// this browser already knows is filled in by hash.
+export async function fetchRequests(board: string, wallet: string, headers: Record<string, string>): Promise<ListedApprovalRequest[]> {
+  const res = await fetch(`/api/moderation/requests?requester=${wallet}&board=${board}`, { cache: 'no-store', headers })
   if (!res.ok) throw new Error(`HTTP ${res.status}`)
-  return (await res.json()).requests ?? []
+  return withRememberedText((await res.json()).requests ?? [])
 }
 
 const small: React.CSSProperties = { fontSize: 12, margin: 0, lineHeight: 1.5 }
@@ -41,7 +44,7 @@ export function useApprovalGate(message: string, name: string, enabled: boolean,
   const active = enabled && !!board
   const { activeAddress } = useActiveWallet()
   const walletFetch = useWalletAuthFetch()
-  const sessionHeaders = useWalletSessionHeaders()
+  const { headersFor } = useWalletReadAccess()
   const queryClient = useQueryClient()
   const { requireApproval } = useBoardApproval(board, active)
   const publishedName = options?.exactName ? name : name.trim()
@@ -51,7 +54,7 @@ export function useApprovalGate(message: string, name: string, enabled: boolean,
   const requestsQuery = useQuery({
     queryKey: requestsKey(board, activeAddress),
     enabled: active && requireApproval && !!activeAddress,
-    queryFn: async () => fetchRequests(board!, activeAddress!, await sessionHeaders(activeAddress!)),
+    queryFn: async () => fetchRequests(board!, activeAddress!, await headersFor(activeAddress!)),
     refetchInterval: query => (query.state.data?.some(request => request.state === 'requested') ? 30_000 : false),
   })
   const requests = requestsQuery.data ?? []
@@ -71,7 +74,7 @@ export function useApprovalGate(message: string, name: string, enabled: boolean,
     if (!required) return true
     if (!activeAddress) { setNotice('Connect your wallet to request approval.'); return false }
     try {
-      const fresh = await queryClient.fetchQuery({ queryKey: requestsKey(board, activeAddress), queryFn: async () => fetchRequests(board!, activeAddress, await sessionHeaders(activeAddress)), staleTime: 0 })
+      const fresh = await queryClient.fetchQuery({ queryKey: requestsKey(board, activeAddress), queryFn: async () => fetchRequests(board!, activeAddress, await headersFor(activeAddress)), staleTime: 0 })
       const hash = approvalHash(text, options?.exactName ? rawName : rawName.trim())
       if (fresh.some(request => request.hash === hash && request.state === 'approved')) { setNotice(null); return true }
       setNotice('This message needs a moderator’s approval before you can pay for it.')
@@ -79,7 +82,7 @@ export function useApprovalGate(message: string, name: string, enabled: boolean,
       setNotice('Could not check your approval. Try again.')
     }
     return false
-  }, [active, board, activeAddress, name, options?.exactName, queryClient, sessionHeaders])
+  }, [active, board, activeAddress, name, options?.exactName, queryClient, headersFor])
 
   const submit = async () => {
     if (!board || !activeAddress || busy || !message.trim()) return
@@ -96,6 +99,7 @@ export function useApprovalGate(message: string, name: string, enabled: boolean,
       })
       const result = await response.json().catch(() => null)
       if (!response.ok) throw new Error(result?.error || 'Could not send the request. Try again.')
+      rememberRequestText(message, publishedName)
       await queryClient.invalidateQueries({ queryKey: requestsKey(board, activeAddress) })
     } catch (e) {
       const text = e instanceof Error ? e.message : ''

@@ -88,6 +88,8 @@ export function StreamingBoardDetail({ board }: { board: Address }) {
   const [claimOpen, setClaimOpen] = useState(false)
   const [embedOpen, setEmbedOpen] = useState(false)
   const [messageEditTarget, setMessageEditTarget] = useState<StreamingMarkee | null>(null)
+  // /account links here with ?buy=1 to open the buy modal, which loads the wallet's approved message.
+  useEffect(() => { if (new URLSearchParams(window.location.search).get('buy') === '1') setSignOpen(true) }, [])
 
   // Routes to the Fund sub-view for a message you don't yet back, or Manage for the one you do.
   const openSign = (m: StreamingMarkee, view: 'fund' | 'manage') => {

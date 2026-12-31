@@ -92,9 +92,11 @@ export function Pager({ page, total, pageSize, onPage }: { page: number; total: 
 }
 
 // pageSize pages the group instead of the default "show 3, then show more".
-export function AttnGroup<T>({ title, sub, items, render, noun = ['Markee', 'Markees'], right, pageSize }: {
+export function AttnGroup<T>({ title, sub, items, render, noun = ['Markee', 'Markees'], right, pageSize, accent = AMBER }: {
   title: string
   sub: string
+  // The group's colour: amber for work waiting on the wallet, green for something ready to finish.
+  accent?: string
   items: T[]
   render: (item: T) => React.ReactNode
   noun?: [string, string]
@@ -109,9 +111,9 @@ export function AttnGroup<T>({ title, sub, items, render, noun = ['Markee', 'Mar
   return (
     <section>
       <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 10, flexWrap: 'wrap' }}>
-        <span style={{ fontSize: 14.5, fontWeight: 700, color: AMBER }}>{title}</span>
-        <span style={{ fontFamily: MONO, fontSize: 11.5, color: AMBER, background: `${AMBER}24`, borderRadius: 99, padding: '1px 8px' }}>{items.length}</span>
-        <span style={{ fontSize: 12.5, color: MUTED }}>{sub}</span>
+        <span style={{ fontSize: 14.5, fontWeight: 700, color: accent }}>{title}</span>
+        {items.length > 1 && <span style={{ fontFamily: MONO, fontSize: 11.5, color: accent, background: `${accent}24`, borderRadius: 99, padding: '1px 8px' }}>{items.length}</span>}
+        {sub && <span style={{ fontSize: 12.5, color: MUTED }}>{sub}</span>}
         {right && <><span style={{ flex: 1 }} />{right}</>}
       </div>
       <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>

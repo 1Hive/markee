@@ -47,10 +47,13 @@ export async function matchesPublishedRevision(
 }
 
 export function usePublishedModeration(chainId: number | string, id: string, message?: string, name?: string) {
-  const { autoModerationEnabled } = useModeration()
+  const { autoModerationEnabled, approvalActive } = useModeration()
+  // With automatic moderation off, verdicts are still read while any board requires approval: they carry the
+  // approved text to show in place of what the contract holds.
+  const verdicts = autoModerationEnabled === true || approvalActive
   const query = useQuery({
     queryKey: ['message-moderation', chainId, id.toLowerCase(), message, name],
-    enabled: autoModerationEnabled === true && Number(chainId) === 8453 && /^0x[0-9a-f]{40}$/i.test(id) && message !== undefined,
+    enabled: verdicts && Number(chainId) === 8453 && /^0x[0-9a-f]{40}$/i.test(id) && message !== undefined,
     queryFn: async () => {
       const result = await load(id.toLowerCase())
       // The listing APIs already serve the approved text, or a placeholder for a hidden message, so
@@ -67,5 +70,5 @@ export function usePublishedModeration(chainId: number | string, id: string, mes
     refetchInterval: 30000,
     retry: 1,
   })
-  return { data: autoModerationEnabled ? query.data : undefined, unavailable: autoModerationEnabled === null || autoModerationEnabled === true && (!query.data || query.isError || query.data.siteState === 'unavailable') }
+  return { data: verdicts ? query.data : undefined, unavailable: autoModerationEnabled === null || autoModerationEnabled === true && (!query.data || query.isError || query.data.siteState === 'unavailable') }
 }

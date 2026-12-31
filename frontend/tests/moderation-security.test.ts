@@ -382,3 +382,21 @@ test('queue keeps a flagged message listed after its text is cleared, so it can 
   assert.deepEqual(result.items, [])
   assert.deepEqual(result.flagged.map((r: any) => [r.markee, r.message, r.previousMessage]), [[markee, '', 'rude']])
 })
+
+test('queue returns pending request text only to the moderator itself', async t => {
+  setup(t)
+  t.mock.method(queueDeps, 'listModeratedBoards', async () => [{ address: board, name: 'Board', platform: null, strategy: 'fixed', moderators: [moderator] }])
+  t.mock.method(queueDeps, 'readAllFlagged', async () => ({ board: [], site: [] }))
+  t.mock.method(queueDeps, 'pipeline', () => { const p = { zrange() { return p }, async exec() { return [[]] } }; return p })
+  t.mock.method(queueDeps, 'readItems', async () => [])
+  t.mock.method(queueDeps, 'softRecords', async () => [])
+  t.mock.method(queueDeps, 'approvalBoards', async () => new Set([board]))
+  const request = { board, hash: `0x${'ab'.repeat(32)}`, message: 'secret draft', name: 'Ann', requester: markee, state: 'requested', requestedAt: 1, reviewedBy: null, reviewedAt: null, expiresAt: 2 }
+  t.mock.method(queueDeps, 'pendingRequests', async () => [request])
+  let reader = false
+  t.mock.method(queueDeps, 'canReadAs', async () => reader)
+  const read = async () => (await (await queue(new NextRequest(`https://www.markee.xyz/api/moderation/queue?moderator=${moderator}`))).json()).requests
+  assert.deepEqual(await read(), [{ board, hash: request.hash, state: 'requested', requestedAt: 1, expiresAt: 2 }])
+  reader = true
+  assert.deepEqual(await read(), [request])
+})

@@ -2,10 +2,10 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { NextRequest } from 'next/server'
 import { privateKeyToAccount } from 'viem/accounts'
-import { approvalApprovedKey, approvalDeps, approvalLockKey, approvePublished, approvedDisplay, approvedTopRecords, enforceApproval, pendingRequests, requestsBy, reviewRequest, saveApprovalMode, submitRequest, unapprovedKeys } from '../lib/moderation/approval'
+import { approvalApprovedKey, approvalDeps, hasLiveApproval, approvalLockKey, approvePublished, approvedDisplay, approvedTopRecords, enforceApproval, pendingRequests, requestsBy, reviewRequest, saveApprovalMode, submitRequest, unapprovedKeys } from '../lib/moderation/approval'
 import { approvalRouteDeps as routeDeps } from '../lib/moderation/approval-deps'
 import {
-  APPROVED_TTL_SECONDS, MAX_OPEN_REQUESTS, REJECTED_TTL_SECONDS, approvalHash, approvalModeMessage, approvalPublishedMessage, approvalRequestMessage, approvalReviewMessage, newMessageRequests, type ListedApprovalRequest,
+  APPROVED_TTL_SECONDS, REJECTED_TTL_SECONDS, approvalHash, approvalModeMessage, approvalPublishedMessage, approvalRequestMessage, approvalReviewMessage, newMessageRequests, type ListedApprovalRequest,
 } from '../lib/moderation/approval-message'
 import { observeMessage, type ModerationItem } from '../lib/moderation/queue'
 import { flagKey } from '../lib/moderation/server'
@@ -57,6 +57,7 @@ function memoryStore(t: any) {
   })
   t.mock.method(approvalDeps, 'zscore', async (key: string, member: string) => sorted.get(key)?.get(member) ?? null)
   t.mock.method(approvalDeps, 'zrange', async (key: string) => [...(sorted.get(key) ?? new Map()).keys()])
+  t.mock.method(approvalDeps, 'expire', async () => 1)
   const flagged: string[] = []
   t.mock.method(approvalDeps, 'flagged', async () => flagged)
   return Object.assign(clock, { live, board, flagged })
@@ -65,7 +66,7 @@ function memoryStore(t: any) {
 const observed = (message: string, prev: ModerationItem | null = null) =>
   observeMessage(prev, { markee, board, message, name: 'Ann', author: buyer.address.toLowerCase(), blockNumber: '10', at: now() }, { flagged: { board: false, site: false }, preexisting: false })!
 
-test('a request is stored once, listed for its requester and moderators, and capped per wallet', async t => {
+test('a request is stored once, listed for its requester and moderators, and a new one replaces it', async t => {
   memoryStore(t)
   const first = await submitRequest({ board, message: 'Hello', name: 'Ann', requester: buyer.address })
   assert.equal(first.status, 'created')
@@ -74,14 +75,42 @@ test('a request is stored once, listed for its requester and moderators, and cap
   assert.equal((await requestsBy(buyer.address, board)).length, 1)
   assert.equal((await requestsBy(stranger.address)).length, 1)
   assert.deepEqual((await pendingRequests([board])).map(request => request.requester).sort(), [buyer.address, stranger.address].map(a => a.toLowerCase()).sort())
-  for (let i = 1; i < MAX_OPEN_REQUESTS; i++) assert.equal((await submitRequest({ board, message: `Hello ${i}`, name: 'Ann', requester: buyer.address })).status, 'created')
-  assert.equal((await submitRequest({ board, message: 'One more', name: 'Ann', requester: buyer.address })).status, 'too-many')
+  // One request per wallet per board: a new text replaces the open one.
+  assert.equal((await submitRequest({ board, message: 'Hello again', name: 'Ann', requester: buyer.address })).status, 'created')
+  const mine = await requestsBy(buyer.address, board)
+  assert.deepEqual(mine.map(request => request.message), ['Hello again'])
+  assert.deepEqual((await pendingRequests([board])).filter(request => request.requester === buyer.address.toLowerCase()).map(request => request.message), ['Hello again'])
 })
 
-test('submissions racing from one wallet cannot pass the cap together', async t => {
+test('a new request withdraws an unpublished approval, which stays live for another holder of the same text', async t => {
   memoryStore(t)
-  const results = await Promise.all(Array.from({ length: MAX_OPEN_REQUESTS + 2 }, (_, i) => submitRequest({ board, message: `Race ${i}`, name: 'Ann', requester: buyer.address })))
-  assert.deepEqual(results.map(result => result.status).sort(), ['created', ...Array(MAX_OPEN_REQUESTS + 1).fill('busy')].sort())
+  const hash = approvalHash('Shared', 'Ann')
+  await submitRequest({ board, message: 'Shared', name: 'Ann', requester: buyer.address })
+  await submitRequest({ board, message: 'Shared', name: 'Ann', requester: stranger.address })
+  await reviewRequest({ board, requester: buyer.address, hash }, 'approve', owner.address)
+  await reviewRequest({ board, requester: stranger.address, hash }, 'approve', owner.address)
+  assert.equal(await hasLiveApproval(board, buyer.address, 'Shared', 'Ann'), true)
+  await submitRequest({ board, message: 'Something else', name: 'Ann', requester: buyer.address })
+  assert.equal(await hasLiveApproval(board, buyer.address, 'Shared', 'Ann'), false)
+  assert.equal(await hasLiveApproval(board, stranger.address, 'Shared', 'Ann'), true)
+  assert.ok(await approvalDeps.zscore(approvalApprovedKey(board), hash))
+  await submitRequest({ board, message: 'Also else', name: 'Ann', requester: stranger.address })
+  assert.equal(await approvalDeps.zscore(approvalApprovedKey(board), hash), null)
+})
+
+test('a new-message request leaves the wallet\u2019s edit request for a live Markee alone', async t => {
+  memoryStore(t)
+  await submitRequest({ board, message: 'Edit of mine', name: 'Ann', requester: buyer.address, markee })
+  await submitRequest({ board, message: 'A new one', name: 'Ann', requester: buyer.address })
+  assert.deepEqual((await requestsBy(buyer.address, board)).map(request => request.message).sort(), ['A new one', 'Edit of mine'])
+  await submitRequest({ board, message: 'Edit again', name: 'Ann', requester: buyer.address, markee })
+  assert.deepEqual((await requestsBy(buyer.address, board)).map(request => request.message).sort(), ['A new one', 'Edit again'])
+})
+
+test('submissions racing from one wallet leave one request', async t => {
+  memoryStore(t)
+  const results = await Promise.all(Array.from({ length: 4 }, (_, i) => submitRequest({ board, message: `Race ${i}`, name: 'Ann', requester: buyer.address })))
+  assert.deepEqual(results.map(result => result.status).sort(), ['busy', 'busy', 'busy', 'created'])
   assert.equal((await requestsBy(buyer.address, board)).length, 1)
   assert.equal((await submitRequest({ board, message: 'After the race', name: 'Ann', requester: buyer.address })).status, 'created')
 })
@@ -128,7 +157,7 @@ test('a rejected text can be sent again after a week', async t => {
   assert.equal((await submitRequest(request)).status, 'created')
 })
 
-test('a changed message replaces the wallet\u2019s waiting or rejected request, never an approved one', async t => {
+test('a changed message replaces the wallet\u2019s request, and a rejection still blocks its text', async t => {
   memoryStore(t)
   await submitRequest({ board, message: 'Hello', name: 'Ann', requester: buyer.address })
   const first = approvalHash('Hello', 'Ann')
@@ -142,13 +171,15 @@ test('a changed message replaces the wallet\u2019s waiting or rejected request, 
   await reviewRequest({ board, requester: buyer.address, hash: second }, 'reject', owner.address, 'Too vague')
   assert.equal((await requestsBy(buyer.address, board))[0].reason, 'Too vague')
   await submitRequest({ board, message: 'Hello, world', name: 'Ann', requester: buyer.address, replaces: second })
-  assert.deepEqual((await requestsBy(buyer.address, board)).map(request => [request.message, request.state, request.reason]), [['Hello, world', 'requested', undefined]])
+  // The newest request is the wallet's current one; the rejection stays until it expires so its text can't be resent.
+  assert.deepEqual(newMessageRequests(await requestsBy(buyer.address, board)).open.map(request => [request.message, request.state]), [['Hello, world', 'requested']])
+  assert.equal((await submitRequest({ board, message: 'Hello there', name: 'Ann', requester: buyer.address })).status, 'existing')
 
   const third = approvalHash('Hello, world', 'Ann')
   await reviewRequest({ board, requester: buyer.address, hash: third }, 'approve', owner.address)
   await submitRequest({ board, message: 'Another', name: 'Ann', requester: buyer.address, replaces: third })
-  assert.deepEqual((await requestsBy(buyer.address, board)).map(request => request.state).sort(), ['approved', 'requested'])
-  // Only the requester's own requests can be replaced.
+  assert.deepEqual((await requestsBy(buyer.address, board)).map(request => request.state).sort(), ['rejected', 'requested'], 'an edit withdraws the unpublished approval')
+  // Only the requester's own requests are replaced.
   await submitRequest({ board, message: 'Mine', name: '', requester: stranger.address, replaces: approvalHash('Another', 'Ann') })
   assert.equal((await requestsBy(buyer.address, board)).length, 2)
 })
@@ -225,11 +256,12 @@ test('an approved message paid for below first place does not become the board\u
   store.live.push({ markee, message: 'Leading text', name: 'Ann' })
   store.board.top = markee
   await saveApprovalMode(board, true, owner.address, now())
-  for (const text of ['Low message', 'Top message']) {
-    await submitRequest({ board, message: text, name: 'Ann', requester: buyer.address })
-    await reviewRequest({ board, requester: buyer.address, hash: approvalHash(text, 'Ann') }, 'approve', owner.address)
+  // A wallet holds one request per board, so the two messages come from two wallets.
+  for (const [text, wallet] of [['Low message', stranger.address], ['Top message', buyer.address]] as const) {
+    await submitRequest({ board, message: text, name: 'Ann', requester: wallet })
+    await reviewRequest({ board, requester: wallet, hash: approvalHash(text, 'Ann') }, 'approve', owner.address)
   }
-  assert.deepEqual(await shown({ markee: other, message: 'Low message', owner: buyer.address.toLowerCase(), isTop: true }), { status: 'approved' })
+  assert.deepEqual(await shown({ markee: other, message: 'Low message', owner: stranger.address.toLowerCase(), isTop: true }), { status: 'approved' })
   assert.equal((await approvedTopRecords([board]))[0]?.message, 'Leading text', 'a cached view that ranks it first is checked against the chain')
   store.board.top = third
   assert.deepEqual(await shown({ markee: third, message: 'Top message', owner: buyer.address.toLowerCase() }), { status: 'approved' })
@@ -487,6 +519,12 @@ test('listing responses show the approved top message and never an unapproved or
   assert.deepEqual(fallback.leaderboards[1], { ...rows[1], topMessage: 'Last leading text', topMessageOwner: 'Ann', topMessageMarkee: markee }, 'an unapproved leader shows the last approved leading message')
   assert.deepEqual(held, [other])
 
+  // The approved text under a name written straight to the contract shows the approved name.
+  const renamed = await hideFlaggedTops({ leaderboards: [{ address: board, topMarkeeAddress: markee, topMessage: 'Approved text', topMessageOwner: 'Mallory' }] })
+  assert.equal(renamed.leaderboards[0].topMessageOwner, 'Ann')
+  const kept = { address: board, topMarkeeAddress: markee, topMessage: 'Approved text', topMessageOwner: 'Ann' }
+  assert.equal((await hideFlaggedTops({ leaderboards: [kept] })).leaderboards[0], kept, 'an unchanged row is passed through')
+
   t.mock.method(listingModerationDeps, 'hiddenKeys', async () => { throw new Error('KV down') })
   const closed = await hideFlaggedTops(payload)
   assert.deepEqual(closed.leaderboards.map(row => row.topMessage), [HIDDEN_TOP_MESSAGE, HIDDEN_TOP_MESSAGE, HIDDEN_TOP_MESSAGE, HIDDEN_TOP_MESSAGE, null], 'unknown state hides every message')
@@ -515,9 +553,9 @@ test('an approved request listed without its text is reported as hidden, not off
     board, hash, requester: buyer.address, state: 'approved', requestedAt: 1, reviewedBy: owner.address, reviewedAt: 2, expiresAt: 3, ...extra,
   })
   const readable = listed('0x01', { message: 'hello', name: '' })
-  assert.deepEqual(newMessageRequests([listed('0x02')]), { approved: null, open: [], hidden: true })
-  assert.deepEqual(newMessageRequests([readable]), { approved: readable, open: [], hidden: false })
-  assert.deepEqual(newMessageRequests([listed('0x03', { publishedAt: 4 }), listed('0x04', { markee })]), { approved: null, open: [], hidden: false })
+  assert.deepEqual(newMessageRequests([listed('0x02')]), { approved: null, open: [], hidden: true, listed: listed('0x02') })
+  assert.deepEqual(newMessageRequests([readable]), { approved: readable, open: [], hidden: false, listed: readable })
+  assert.deepEqual(newMessageRequests([listed('0x03', { publishedAt: 4 }), listed('0x04', { markee })]), { approved: null, open: [], hidden: false, listed: null })
 })
 
 test('embeds show the approved text, never what was written straight to the contract', async t => {
@@ -571,4 +609,58 @@ test('a listing ignores an approved record that belongs to another board', async
   t.mock.method(listingModerationDeps, 'approvedTopRecords', async () => [null])
   const result = await hideFlaggedTops({ leaderboards: [row] })
   assert.deepEqual(result.leaderboards[0], { ...row, topMessage: HIDDEN_TOP_MESSAGE, topMessageOwner: null, topMessageHidden: true })
+})
+
+test('SDK snapshots still apply approval when the board\u2019s setting could not be read', async t => {
+  const prior = process.env.FLAG_AUTO_MODERATION
+  process.env.FLAG_AUTO_MODERATION = 'false'
+  t.after(() => prior === undefined ? delete process.env.FLAG_AUTO_MODERATION : process.env.FLAG_AUTO_MODERATION = prior)
+  t.mock.method(automaticDeps, 'requiresApproval', async () => { throw new Error('kv down') })
+  t.mock.method(automaticDeps, 'approvedDisplay', async () => new Map<string, unknown>([[markee, { status: 'substituted', message: 'Approved text', name: 'Ann' }]]))
+  const snapshot = { chainId: 8453, board, top: markee, entries: [{ address: markee, owner: buyer.address, message: 'Unapproved edit', name: 'Mallory', moderated: false }], warnings: [] } as unknown as Snapshot
+  const result = await applySnapshotModeration(snapshot)
+  assert.equal(result.requireApproval, undefined, 'the flag is left out when unknown')
+  assert.equal(result.entries[0].message, 'Approved text')
+})
+
+test('a signed read proof lets a wallet read its own data for 12 hours, and only its own', async t => {
+  const { canReadAs, readAccessDeps } = await import('../lib/moderation/read-access')
+  const { verifyMessage } = await import('viem')
+  const { walletReadMessage, READ_WALLET_HEADER, READ_ISSUED_HEADER, READ_SIGNATURE_HEADER, READ_PROOF_MAX_AGE_SECONDS } = await import('../lib/moderation/approval-message')
+  const clock = { at: now() }
+  t.mock.method(readAccessDeps, 'now', () => clock.at)
+  t.mock.method(readAccessDeps, 'verify', (address: `0x${string}`, message: string, signature: `0x${string}`) => verifyMessage({ address, message, signature }))
+  const wallet = buyer.address.toLowerCase()
+  const issuedAt = clock.at
+  const signature = await buyer.signMessage({ message: walletReadMessage(wallet, issuedAt) })
+  const req = (headers: Record<string, string>) => new Request('http://localhost/', { headers })
+  const proof = { [READ_WALLET_HEADER]: wallet, [READ_ISSUED_HEADER]: String(issuedAt), [READ_SIGNATURE_HEADER]: signature }
+  const noSession = async () => null
+  assert.equal(await canReadAs(req(proof), buyer.address, noSession), true)
+  assert.equal(await canReadAs(req(proof), stranger.address, noSession), false, 'a proof covers only its own wallet')
+  assert.equal(await canReadAs(req({ ...proof, [READ_WALLET_HEADER]: stranger.address.toLowerCase() }), stranger.address, noSession), false, 'another wallet cannot reuse it')
+  assert.equal(await canReadAs(req({ ...proof, [READ_ISSUED_HEADER]: String(issuedAt + 1) }), buyer.address, noSession), false, 'the time is signed')
+  clock.at += READ_PROOF_MAX_AGE_SECONDS + 1
+  assert.equal(await canReadAs(req(proof), buyer.address, noSession), false, 'it expires')
+  assert.equal(await canReadAs(req({}), buyer.address, async () => [wallet]), true, 'a session for the wallet still works')
+  assert.equal(await canReadAs(req({}), buyer.address, async () => { throw new Error('privy down') }), false)
+})
+
+test('the SDK prepares a message on an approval board only for the exact approved text', async t => {
+  const { approvalChecks, assertApprovedText } = await import('../lib/sdk/transactions')
+  const context = { chainId: 8453, board } as unknown as Parameters<typeof assertApprovedText>[0]
+  const create = { kind: 'create', message: 'Hello', name: 'Ann', amount: '1' } as Parameters<typeof assertApprovedText>[2]
+  let required: boolean | Error = false
+  const asked: unknown[] = []
+  t.mock.method(approvalChecks, 'requiresApproval', async () => { if (required instanceof Error) throw required; return required })
+  t.mock.method(approvalChecks, 'hasLiveApproval', async (...args: unknown[]) => { asked.push(args); return args[2] === 'Hello' && args[3] === 'Ann' })
+  const code = (expected: string) => (e: unknown) => (e as { code?: string }).code === expected
+  await assertApprovedText(context, buyer.address, create)
+  assert.equal(asked.length, 0, 'boards without approval are not checked')
+  required = true
+  await assertApprovedText(context, buyer.address, create)
+  await assert.rejects(assertApprovedText(context, buyer.address, { ...create, name: 'Mallory' } as typeof create), code('APPROVAL_REQUIRED'))
+  required = new Error('kv down')
+  await assert.rejects(assertApprovedText(context, buyer.address, create), code('MODERATION_UNAVAILABLE'))
+  await assertApprovedText({ ...context, chainId: 10 } as typeof context, buyer.address, create)
 })

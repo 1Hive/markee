@@ -3,7 +3,7 @@
 import { useMessageModeration } from '@/hooks/useMessageModeration'
 import { useBuyRequests } from '@/hooks/useBuyRequests'
 import { RequestToBuyModal } from '@/components/modals/RequestToBuyModal'
-import { ApprovedMessageNote } from '@/components/modals/ApprovedMessageNote'
+import { ApprovedControls, lockedFieldStyle, useApprovedEdit } from '@/components/modals/ApprovalUI'
 import { authorName } from '@/lib/moderation/author-name'
 
 // Streaming ("For Rent") analog of MarkeeSignModal.tsx — same "Change the Markee Sign" list+fund
@@ -426,10 +426,9 @@ export function StreamSignModal({ isOpen, onClose, board, initialView, initialTa
   const [depositManagerOpen, setDepositManagerOpen] = useState(false)
   const [reviewOpen, setReviewOpen] = useState(false)
   // On a board that requires approval, a new message is requested first (RequestToBuyModal) and only
-  // an approved one is bought, with its text locked. `requesting`: the buyer chose to ask for another.
+  // an approved one is bought, with its text locked until the buyer edits it (which needs a new approval).
   const buyRequests = useBuyRequests(board, isOpen)
-  const [requesting, setRequesting] = useState(false)
-  const locked = buyRequests.required && !requesting ? buyRequests.approved : null
+  const locked = buyRequests.required ? buyRequests.approved : null
 
   const { authenticated } = usePrivy()
   const { data: balanceData, refetch: refetchBalance } = useBalance({ address: activeAddress as Address | undefined, chainId: CANONICAL_CHAIN.id })
@@ -755,7 +754,7 @@ export function StreamSignModal({ isOpen, onClose, board, initialView, initialTa
     // correct it -- that gap was a visible flash of the wrong screen (e.g. Reactivate briefly showing
     // "Change the Markee Sign" before snapping to "Add Funds").
     setView(initialView ?? 'list'); setTarget(null); setMessage(''); setName(''); setMonthly(''); setNewMonthly('')
-    setError(null); setHasUserEdited(false); setLastPreset(null); setReviewOpen(false); setRequesting(false)
+    setError(null); setHasUserEdited(false); setLastPreset(null); setReviewOpen(false)
     setCancelTxHash(undefined); setCancelError(null)
     setEditingMessage(false); setEditMessageText(''); setEditMessageError(null); setEditMessageTxHash(undefined)
   }, [isOpen, initialView])
@@ -767,6 +766,8 @@ export function StreamSignModal({ isOpen, onClose, board, initialView, initialTa
     setMessage(locked.message); setName(locked.name)
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [lockedHash, view])
+  const approvedEdit = useApprovedEdit({ board, locked, message, name, setMessage, setName })
+  const fieldsLocked = !!locked && !approvedEdit.editing
 
   const pendingStreams = usePendingTxsFor(activeAddress, board)
   const busyRef = useRef(false)
@@ -843,7 +844,8 @@ export function StreamSignModal({ isOpen, onClose, board, initialView, initialTa
   if (!isOpen) return null
 
   if (view === 'list' && buyRequests.required && !locked && createFlow.phase === 'idle' && !createFlow.isSuccess && !reviewOpen) {
-    return <RequestToBuyModal board={board} requests={buyRequests} maxLen={maxLen} maxNameLen={maxNameLen} onClose={onClose} />
+    return <RequestToBuyModal board={board} requests={buyRequests} maxLen={maxLen} maxNameLen={maxNameLen} onClose={onClose}
+      priceToWin={minMonthlyWei ? `${formatEther(roundUpToNearestThousandth(topMonthlyWei && topMonthlyWei > 0n ? (topMonthlyWei / minMonthlyWei + 1n) * minMonthlyWei : minMonthlyWei))} ETH/mo` : null} />
   }
 
   const busy = view === 'list'
@@ -871,7 +873,9 @@ export function StreamSignModal({ isOpen, onClose, board, initialView, initialTa
   const btnDisabled = busy || activeIsSuccess || blocksOnMessage || blocksOnBalance || fundReadsLoading || !!boardBlockedReason || streamPaymentPending
   // On a board that requires approval, the main button asks for it until this message is approved.
   // Requesting approval is free, so a draft that can be sent for approval comes before topping up the wallet.
-  const approvalStep = busy ? null : messageModeration.approvalStep
+  const approvalStep = busy ? null
+    : approvedEdit.changed ? { label: approvedEdit.busy ? 'Sending…' : 'Request approval', disabled: approvedEdit.busy || !message.trim(), run: () => { void approvedEdit.request() } }
+    : messageModeration.approvalStep
   const mainAddFunds = showAddFunds && (!approvalStep || approvalStep.disabled)
   const mainDisabled = mainAddFunds ? false : approvalStep ? approvalStep.disabled : btnDisabled
   const btnDisabledReason = busy ? 'Transaction in progress'
@@ -1088,31 +1092,38 @@ export function StreamSignModal({ isOpen, onClose, board, initialView, initialTa
                           <span style={{ letterSpacing: 1, textTransform: 'uppercase', whiteSpace: 'nowrap' }}>Set your message</span>
                           {messageModeration.checkingLabel}
                         </span>
-                        <span style={{ flexShrink: 0 }}>{utf8Length(message)}/{maxLen} bytes</span>
+                        {locked
+                          ? <ApprovedControls request={locked} editing={approvedEdit.editing} onEdit={approvedEdit.start} onCancel={approvedEdit.cancel} />
+                          : <span style={{ flexShrink: 0 }}>{utf8Length(message)}/{maxLen} bytes</span>}
                       </div>
                       <textarea
                         value={message}
                         onChange={e => { setHasUserEdited(true); setMessage(truncateUtf8(e.target.value, maxLen)); if (error) setError(null) }}
-                        placeholder={`Your message here... (${maxLen} bytes max)`}
+                        placeholder="Your message here..."
                         rows={2}
-                        style={{ ...messageBoxStyle, resize: 'vertical' }}
-                        disabled={busy}
-                        readOnly={!!locked}
-                      />{locked ? <ApprovedMessageNote request={locked} onRequestAnother={() => setRequesting(true)} /> : messageModeration.ui}
+                        style={{ ...messageBoxStyle, resize: 'vertical', ...(fieldsLocked ? lockedFieldStyle : {}) }}
+                        disabled={busy || approvedEdit.busy}
+                        readOnly={fieldsLocked}
+                        tabIndex={fieldsLocked ? -1 : undefined}
+                      />{locked ? null : messageModeration.ui}
+                      {approvedEdit.error && <p style={{ fontSize: 12, color: '#FF8E8E', margin: 0 }}>{approvedEdit.error}</p>}
                     </div>
 
+                    {!(fieldsLocked && !locked.name) && (
                     <div>
                       <div style={{ fontFamily: MONO, fontSize: 11.5, color: MUTED, letterSpacing: 1, textTransform: 'uppercase', marginBottom: 6 }}>Your Name (optional)</div>
                       <input
                         type="text"
                         value={name}
                         onChange={e => { setHasUserEdited(true); setName(truncateUtf8(e.target.value, maxNameLen)) }}
-                        placeholder={locked ? '' : 'tell the world who wrote this...'}
-                        style={inputStyle}
-                        disabled={busy}
-                        readOnly={!!locked}
+                        placeholder="tell the world who wrote this..."
+                        style={{ ...inputStyle, ...(fieldsLocked ? lockedFieldStyle : {}) }}
+                        disabled={busy || approvedEdit.busy}
+                        readOnly={fieldsLocked}
+                        tabIndex={fieldsLocked ? -1 : undefined}
                       />
                     </div>
+                    )}
                   </div>
 
                   {/* Rate + submit -- affixed footer, always visible regardless of how tall either

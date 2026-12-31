@@ -2,7 +2,7 @@ import 'server-only'
 import { randomUUID } from 'node:crypto'
 import { kv } from '@vercel/kv'
 import {
-  APPROVAL_CHAIN_ID, APPROVED_TTL_SECONDS, MAX_OPEN_REQUESTS, REJECTED_TTL_SECONDS, REQUEST_TTL_SECONDS, approvalHash,
+  APPROVAL_CHAIN_ID, APPROVED_TTL_SECONDS, REJECTED_TTL_SECONDS, REQUEST_TTL_SECONDS, approvalHash,
   type ApprovalRequest, type ApprovalReviewAction,
 } from './approval-message'
 import { isBlankMessage, type ModerationItem } from './queue'
@@ -16,6 +16,9 @@ export const approvalRequestKey = (board: string, requester: string, hash: strin
 export const approvalPendingKey = (board: string) => `${PREFIX}:pending:${APPROVAL_CHAIN_ID}:${board.toLowerCase()}`
 export const approvalRequesterKey = (wallet: string) => `${PREFIX}:by:${APPROVAL_CHAIN_ID}:${wallet.toLowerCase()}`
 export const approvalApprovedKey = (board: string) => `${PREFIX}:approved:${APPROVAL_CHAIN_ID}:${board.toLowerCase()}`
+// The wallets holding a live approval of one text on a board, scored by expiry, so taking one wallet's
+// approval away leaves the text approved for the others.
+export const approvalApprovedByKey = (board: string, hash: string) => `${PREFIX}:approved-by:${APPROVAL_CHAIN_ID}:${board.toLowerCase()}:${hash}`
 export const approvalDisplayKey = (markee: string) => `${PREFIX}:display:${APPROVAL_CHAIN_ID}:${markee.toLowerCase()}`
 export const approvalUnapprovedKey = (board: string) => `${PREFIX}:unapproved:${APPROVAL_CHAIN_ID}:${board.toLowerCase()}`
 export const approvalTopKey = (board: string) => `${PREFIX}:top:${APPROVAL_CHAIN_ID}:${board.toLowerCase()}`
@@ -91,6 +94,7 @@ export const approvalDeps = {
   zscore: (key: string, member: string) => kv.zscore(key, member),
   zremrangebyscore: (key: string, min: number, max: number) => kv.zremrangebyscore(key, min, max),
   del: (key: string) => kv.del(key),
+  expire: (key: string, ttlSeconds: number) => kv.expire(key, ttlSeconds),
   lock: async (key: string, token: string, ttlSeconds: number) => (await kv.set(key, token, { nx: true, ex: ttlSeconds })) === 'OK',
   unlock: (key: string, token: string): Promise<unknown> => kv.eval('if redis.call("GET", KEYS[1]) == ARGV[1] then return redis.call("DEL", KEYS[1]) else return 0 end', [key], [token]),
   setMany: async (entries: [string, unknown][]) => {
@@ -193,33 +197,49 @@ export async function pendingRequests(boards: string[]): Promise<ApprovalRequest
 
 export type SubmitResult =
   | { status: 'created' | 'existing'; request: ApprovalRequest }
-  | { status: 'too-many' }
   | { status: 'busy' }
 
 const SUBMIT_LOCK_SECONDS = 30
 
-// Removes the requester's own request when it is still waiting or was rejected. An approved one is kept.
-async function withdraw(board: string, requester: string, hash: string): Promise<void> {
-  const [request] = await readRequests([{ board, requester, hash }])
-  if (!request || request.state === 'approved') return
+// Takes `requester`'s approval of `hash` off the board's approved set, leaving the text approved while
+// another wallet still holds a live approval of it.
+async function releaseApproval(board: string, requester: string, hash: string): Promise<void> {
+  const byKey = approvalApprovedByKey(board, hash)
+  await approvalDeps.zrem(byKey, [requester.toLowerCase()])
+  await approvalDeps.zremrangebyscore(byKey, 0, approvalDeps.now())
+  const holders = (await approvalDeps.zrange(byKey)) ?? []
+  if (holders.length === 0) await approvalDeps.zrem(approvalApprovedKey(board), [hash])
+}
+
+// Removes the requester's own request. A rejected one is kept, so its text stays refused until it expires.
+async function withdraw(request: ApprovalRequest): Promise<void> {
+  const { board, requester, hash } = request
   await approvalDeps.del(approvalRequestKey(board, requester, hash))
   await Promise.all([
     approvalDeps.zrem(approvalPendingKey(board), [joined(requester, hash)]),
     approvalDeps.zrem(approvalRequesterKey(requester), [joined(board, hash)]),
   ])
+  if (request.state === 'approved') await releaseApproval(board, requester, hash)
 }
 
-// `replaces` is the hash of the requester's earlier request on this board that the new text takes the place of.
+/**
+ * Stores a wallet's request for one exact message and name. A wallet has one request per board at a time:
+ * a new one replaces whatever it had there that is still waiting, or approved and not yet published. The
+ * same text again returns the stored request, including a rejection, which refuses that text until it
+ * expires. `replaces` is accepted from clients that sign it, but every submission replaces.
+ */
 export async function submitRequest(input: { board: string; message: string; name: string; requester: string; markee?: string; replaces?: string; notify?: boolean }): Promise<SubmitResult> {
   const board = input.board.toLowerCase()
   const requester = input.requester.toLowerCase()
   const hash = approvalHash(input.message, input.name)
   const result = await exclusive<SubmitResult>(`request:${board}:${requester}`, SUBMIT_LOCK_SECONDS, async () => {
-    if (input.replaces && input.replaces !== hash) await withdraw(board, requester, input.replaces)
     const [existing] = await readRequests([{ board, requester, hash }])
     if (existing) return { status: 'existing', request: existing }
-    const open = (await requestsBy(requester, board)).filter(request => request.state === 'requested')
-    if (open.length >= MAX_OPEN_REQUESTS) return { status: 'too-many' }
+    // One current request per wallet for a new message on the board, and one per live Markee it edits.
+    const markee = input.markee?.toLowerCase()
+    const current = (await requestsBy(requester, board)).filter(request => (request.markee ?? undefined) === markee
+      && (request.state === 'requested' || (request.state === 'approved' && !request.publishedAt)))
+    for (const request of current) await withdraw(request)
     const now = approvalDeps.now()
     const request: ApprovalRequest = {
       board, hash, message: input.message, name: input.name, requester,
@@ -235,6 +255,12 @@ export async function submitRequest(input: { board: string; message: string; nam
     return { status: 'created', request }
   })
   return result === 'busy' ? { status: 'busy' } : result
+}
+
+/** Whether `requester` holds a live approval of this exact message and name on the board. */
+export async function hasLiveApproval(board: string, requester: string, message: string, name: string): Promise<boolean> {
+  const [request] = await readRequests([{ board: board.toLowerCase(), requester: requester.toLowerCase(), hash: approvalHash(message, name) }])
+  return request?.state === 'approved'
 }
 
 const REVIEW_LOCK_SECONDS = 30
@@ -258,7 +284,9 @@ export function reviewRequest(ref: RequestRef, action: ApprovalReviewAction, rev
     if (action === 'approve') {
       await approvalDeps.zremrangebyscore(approvalApprovedKey(board), 0, now)
       await approvalDeps.zadd(approvalApprovedKey(board), reviewed.expiresAt, hash)
-    } else await approvalDeps.zrem(approvalApprovedKey(board), [hash])
+      await approvalDeps.zadd(approvalApprovedByKey(board, hash), reviewed.expiresAt, requester.toLowerCase())
+      await approvalDeps.expire(approvalApprovedByKey(board, hash), APPROVED_TTL_SECONDS)
+    } else if (existing.state === 'approved') await releaseApproval(board, requester, hash)
     return reviewed
   })
 }

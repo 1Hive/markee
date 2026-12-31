@@ -8,7 +8,8 @@ import { CANONICAL_CHAIN_ID } from '@/lib/contracts/addresses'
 import { MODERATION_API } from '@/lib/moderation/config'
 import { useModeration } from '@/components/moderation/ModerationProvider'
 import { useWalletAuthFetch } from '@/hooks/useWalletAuthFetch'
-import { MAX_REVIEW_BATCH, reviewMessage, type QueueAction, type QueueResponse } from '@/lib/moderation/queue'
+import { useWalletReadAccess } from '@/hooks/useWalletReadAccess'
+import { MAX_REVIEW_BATCH, isLockedRequest, reviewMessage, type LockedApprovalRequest, type QueueAction, type QueueResponse } from '@/lib/moderation/queue'
 import { approvalHash, approvalPublishedMessage, approvalReviewMessage, type ApprovalRequest, type ApprovalReviewAction } from '@/lib/moderation/approval-message'
 
 const POLL_MS = 60_000
@@ -17,13 +18,15 @@ const IDLE_POLL_MS = 5 * 60_000
 export const moderationQueueKey = (address: string | undefined) => ['moderation-queue', address?.toLowerCase()]
 
 // Shared by the account nav badge and the /account queue: both read the same query, so only one
-// poll runs. Reading the queue is public; flag and unflag (including false-positive clears) require a
+// poll runs. Reading the queue is public, but a request's text comes back only with the moderator's
+// session or read proof: without either, requests arrive locked and `unlock` signs a read proof; flag and unflag (including false-positive clears) require a
 // signature, while approval also accepts the Privy session for the moderator wallet.
 export function useModerationQueue() {
   const { address } = useAccount()
   const { signMessageAsync } = useSignMessage()
   const walletFetch = useWalletAuthFetch()
   const { replaceFlagged } = useModeration()
+  const { headersFor, prove } = useWalletReadAccess()
   const queryClient = useQueryClient()
   const addr = address?.toLowerCase()
   const queryKey = moderationQueueKey(addr)
@@ -34,7 +37,7 @@ export function useModerationQueue() {
     // A wallet that moderates nothing checks back less often, in case an owner adds it.
     refetchInterval: query => (query.state.data?.boards.length ? POLL_MS : IDLE_POLL_MS),
     queryFn: async (): Promise<QueueResponse> => {
-      const res = await fetch(`${MODERATION_API}/queue?moderator=${addr}`, { cache: 'no-store' })
+      const res = await fetch(`${MODERATION_API}/queue?moderator=${addr}`, { cache: 'no-store', headers: await headersFor(addr!) })
       if (!res.ok) throw new Error(`HTTP ${res.status}`)
       return res.json()
     },
@@ -109,16 +112,24 @@ export function useModerationQueue() {
       })
       if (!response.ok) throw new Error((await response.json().catch(() => null))?.error || `HTTP ${response.status}`)
       queryClient.setQueryData<QueueResponse>(moderationQueueKey(addr), prev =>
-        prev ? { ...prev, requests: (prev.requests ?? []).filter(r => !(r.board === request.board && r.requester === request.requester && r.hash === request.hash)) } : prev)
+        prev ? { ...prev, requests: (prev.requests ?? []).filter(r => { const listed = r as Partial<ApprovalRequest>; return !(listed.board === request.board && listed.requester === request.requester && listed.hash === request.hash) }) } : prev)
     } finally {
       queryClient.invalidateQueries({ queryKey: moderationQueueKey(addr) })
     }
   }, [addr, walletFetch, queryClient])
 
+  const unlock = useCallback(async () => {
+    if (addr && await prove(addr)) await queryClient.invalidateQueries({ queryKey: moderationQueueKey(addr) })
+  }, [addr, prove, queryClient])
+
+  const allRequests = queueQuery.data?.requests ?? []
   return {
     review,
     reviewRequest,
-    requests: queueQuery.data?.requests ?? [],
+    unlock,
+    // Requests whose text this moderator can read, and those waiting on `unlock`.
+    requests: allRequests.filter((r): r is ApprovalRequest => !isLockedRequest(r)),
+    lockedRequests: allRequests.filter(isLockedRequest) as LockedApprovalRequest[],
     items: queueQuery.data?.items ?? [],
     flagged: queueQuery.data?.flagged ?? [],
     boards: queueQuery.data?.boards ?? [],

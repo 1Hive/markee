@@ -89,6 +89,8 @@ function FixedMarkeeDetail({ leaderboardAddress, version }: { leaderboardAddress
   const [modalTarget,  setModalTarget]  = useState<LeaderboardMarkee | null>(null)
 
   const openBuy = useCallback(() => setBuyOpen(true), [])
+  // /account links here with ?buy=1 to open the buy modal, which loads the wallet's approved message.
+  useEffect(() => { if (new URLSearchParams(window.location.search).get('buy') === '1') setBuyOpen(true) }, [])
   const openAddFunds = useCallback((m: LeaderboardMarkee) => { setModalTarget(m); setAddFundsOpen(true) }, [])
   const openEdit = useCallback((m: LeaderboardMarkee) => { setModalTarget(m); setEditOpen(true) }, [])
   const refreshAfterTransaction = useCallback(() => {

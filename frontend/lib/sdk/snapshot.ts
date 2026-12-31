@@ -287,10 +287,13 @@ function lastApprovedOf(approved: Awaited<ReturnType<typeof approvedEntries>>): 
 }
 
 // Additive and optional: a client that does not know the field behaves as before, and a failed read
-// omits it. Unapproved text is hidden by moderation either way.
+// omits it. `approvalUnknown` says the read failed, so the approval check still runs: a board must never be
+// taken as not requiring approval because its setting could not be read.
+const approvalUnknown = new WeakSet<Snapshot>();
 async function withApprovalFlag(result: Snapshot): Promise<Snapshot> {
   if (result.chainId !== 8453 || !result.board) return result;
-  const required = await automaticDeps.requiresApproval(result.board).catch(() => false);
+  const required = await automaticDeps.requiresApproval(result.board).catch(() => null);
+  if (required === null) { const unknown = { ...result }; approvalUnknown.add(unknown); return unknown; }
   return required ? { ...result, requireApproval: true } : result;
 }
 
@@ -346,8 +349,9 @@ export async function applySnapshotModeration(result: Snapshot, severity: Modera
       });
       result = { ...result, entries: result.entries.map(entry => ({ ...entry, moderated: null })), warnings: [...result.warnings, 'Moderation check unavailable'] };
     }
-  } else if (result.requireApproval) {
-    // Approval still decides the text when automatic moderation is switched off.
+  } else if (result.requireApproval || approvalUnknown.has(result)) {
+    // Approval still decides the text when automatic moderation is switched off, and is checked when the
+    // board's setting could not be read (approvedEntries reads the set of boards itself).
     try {
       const approved = await approvedEntries(result);
       const lastApproved = lastApprovedOf(approved);

@@ -8,6 +8,7 @@ import { itemKey, listModeratedBoards, readBoardModerators, readBoardOwners, rea
 import { sessionWallets } from '../auth/wallet-session'
 import { notifyApprovalDecision } from '../notifications/buyer'
 import { underRateLimit } from '../rate-limit'
+import { canReadAs } from './read-access'
 
 // The stored queue item keeps saying the text was published without approval until the scan sees it
 // change, so a moderator's approval of that text settles it here.
@@ -22,4 +23,5 @@ export const approvalRouteDeps = {
   sendNewItemNotifications, notifyApprovalDecision, underRateLimit, approvePublished, approvedTopRecords,
   readPublished: (ids: string[]) => automaticDeps.read(ids),
   settleQueueItem,
+  canReadAs: (request: Request, wallet: string) => canReadAs(request, wallet, approvalRouteDeps.sessionWallets),
 }

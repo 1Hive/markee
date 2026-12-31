@@ -31,6 +31,7 @@ import { YourBalance, useStreamSnapshot, winningRate } from '@/components/accoun
 import { YourMarkees, compareByRaised } from '@/components/account/CreatorHub'
 import { ManageDrawer } from '@/components/account/ManageDrawer'
 import { BestBuys, YourMessages, winPrice } from '@/components/account/BuyerHub'
+import { YourRequests } from '@/components/account/YourRequests'
 import { NeedsAttention } from '@/components/account/NeedsAttention'
 import { LatestActivity } from '@/components/account/ActivityFeed'
 import { fmtAddr, GlowDot, PanelHead, WalletPending } from '@/components/account/primitives'
@@ -1584,7 +1585,7 @@ function AccountDashboard() {
             <SidebarNav
               section={section}
               setSection={setSection}
-              attentionCount={(isModerator ? moderationQueue.items.length + moderationQueue.requests.length : 0) + approvedRequests.length + draftBoards.length + (lowRunway != null ? 1 : 0)}
+              attentionCount={(isModerator ? moderationQueue.items.length + moderationQueue.requests.length + moderationQueue.lockedRequests.length : 0) + approvedRequests.length + draftBoards.length + (lowRunway != null ? 1 : 0)}
             />
 
             <main style={{ flex: 1, minWidth: 0 }}>
@@ -1592,9 +1593,11 @@ function AccountDashboard() {
               {section === 'feed' && (
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 40 }}>
                   <NeedsAttention
+                    boardName={b => boardNames.get(b.toLowerCase()) ?? fmtAddr(b)}
                     modLoading={moderationQueue.isLoading}
                     modItems={isModerator ? moderationQueue.items : []}
                     modRequests={isModerator ? moderationQueue.requests : []}
+                    modLocked={isModerator ? moderationQueue.lockedRequests.length : 0}
                     modBoards={moderationQueue.boards}
                     onReview={moderationQueue.review}
                     onReviewRequest={moderationQueue.reviewRequest}
@@ -1688,6 +1691,7 @@ function AccountDashboard() {
                     onChanged={() => setStreamBalanceKey(k => k + 1)}
                     withBids
                   />
+                  <YourRequests boardName={b => boardNames.get(b.toLowerCase()) ?? fmtAddr(b)} />
 
                   {isLoadingMessages || isLoadingFunded || myMessages.length > 0 || fundedMessages.length > 0 ? (
                     <YourMessages

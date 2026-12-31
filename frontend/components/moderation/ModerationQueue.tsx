@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from 'react'
 import { formatDistanceToNow } from 'date-fns'
-import { Eye, EyeOff, ShieldAlert, X } from 'lucide-react'
+import { Eye, EyeOff, Lock, ShieldAlert, X } from 'lucide-react'
 import { useAccount } from 'wagmi'
 import { MODERATION_API } from '@/lib/moderation/config'
 import { useModerationQueue } from '@/hooks/useModerationQueue'
@@ -60,6 +60,31 @@ export const queueEntryKey = (entry: QueueEntry) => entry.kind === 'request' ? `
 
 // A message a buyer wants to publish on a board that requires approval. Nothing is paid until it is
 // approved. Rejecting asks for an optional reason, which the buyer sees with their request.
+// Requests whose text the queue held back because this moderator's session or read proof wasn't sent.
+// One signature (it grants reads only, for 12 hours) shows them.
+export function LockedRequestsRow() {
+  const { lockedRequests, unlock } = useModerationQueue()
+  const [busy, setBusy] = useState(false)
+  if (lockedRequests.length === 0) return null
+  return (
+    <div style={{ background: CARD_BG, border: '1px solid rgba(138,143,191,0.18)', borderRadius: 14, boxShadow: `inset 3px 0 0 ${AMBER}`, padding: '12px 16px 12px 18px', display: 'flex', alignItems: 'center', gap: 12 }}>
+      <Lock size={14} color={AMBER} aria-hidden />
+      <span style={{ flex: 1, fontSize: 14, fontWeight: 600, color: TEXT }}>
+        {lockedRequests.length} {lockedRequests.length === 1 ? 'request' : 'requests'}
+      </span>
+      <button
+        type="button"
+        disabled={busy}
+        onClick={async () => { setBusy(true); try { await unlock() } finally { setBusy(false) } }}
+        title="Sign with your wallet to read requests. It costs nothing."
+        style={{ ...ghost, color: TEXT, border: '1px solid rgba(237,238,255,0.55)', opacity: busy ? 0.5 : 1 }}
+      >
+        {busy ? 'Signing…' : 'Show'}
+      </button>
+    </div>
+  )
+}
+
 export function ApprovalRequestRow({ request, board, onReview }: {
   request: ApprovalRequest
   board: QueueBoard | undefined
@@ -328,7 +353,7 @@ const LIST_PAGE = 10
 // toggled between the ones showing (winning first, flaggable) and the ones its flags hide (unflaggable).
 export function ModerationQueue() {
   const { address } = useAccount()
-  const { review, reviewRequest, requests, items, flagged, boards, isLoading, error } = useModerationQueue()
+  const { review, reviewRequest, requests, lockedRequests, items, flagged, boards, isLoading, error } = useModerationQueue()
   const [view, setView] = useState<'visible' | 'flagged'>('visible')
   const [flaggedPage, setFlaggedPage] = useState(0)
   const [visiblePage, setVisiblePage] = useState(0)
@@ -389,7 +414,7 @@ export function ModerationQueue() {
 
   return (
     <section style={{ background: CARD_BG, border: `1px solid ${BORDER}`, borderRadius: 14, overflow: 'hidden' }}>
-      <PanelHead label="Moderation" n={isLoading ? undefined : items.length + requests.length}>
+      <PanelHead label="Moderation" n={isLoading ? undefined : items.length + requests.length + lockedRequests.length}>
         <SegToggle
           label="Show"
           value={view}
@@ -407,6 +432,7 @@ export function ModerationQueue() {
         <div style={{ padding: '18px', fontSize: 13, color: MUTED }}>You do not moderate any boards yet.</div>
       ) : (
         <>
+          {lockedRequests.length > 0 && <div style={{ padding: '18px 18px 0' }}><LockedRequestsRow /></div>}
           {(requests.length > 0 || items.length > 0) && (
             <div style={{ padding: '18px 18px 20px', borderBottom: `1px solid ${BORDER}` }}>
               <AttnGroup

@@ -66,7 +66,11 @@ export async function hideFlaggedTops<T extends Record<string, unknown>>(payload
       const leader = state.leading.get(board)
       return leader ? { ...row, topMessage: leader.message, topMessageOwner: authorName(leader.name) || null, topMessageMarkee: leader.markee } : withheld(row)
     }
-    return record.message === row.topMessage ? row : { ...row, topMessage: record.message, topMessageOwner: authorName(record.name) || null }
+    // The approval covers the message and the name together, so a name changed on its own is not shown either.
+    // `topMessageOwner` is already the shown name (authorName), null when there is none or it is withheld.
+    const shownName = typeof row.topMessageOwner === 'string' ? row.topMessageOwner : ''
+    const sameName = shownName === record.name || (!shownName && !authorName(record.name))
+    return record.message === row.topMessage && sameName ? row : { ...row, topMessage: record.message, topMessageOwner: authorName(record.name) || null }
   }
   const masked = new Map<unknown, Row>(rows.map(row => [row, mask(row)]))
   const shown = (row: Row) => masked.get(row) ?? row

@@ -23,7 +23,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { moderationWriteDeps } from '@/lib/moderation/write-deps'
 import { authorizeWallet } from '@/lib/auth/wallet-session'
 import { softRecords, autoEnabled } from '@/lib/moderation/automatic'
-import { unapprovedKeys } from '@/lib/moderation/approval'
+import { approvalBoards, unapprovedKeys } from '@/lib/moderation/approval'
 import { randomUUID } from 'node:crypto'
 import { ADDRESS_PATTERN, MAX_REVIEW_BATCH, reviewItem, reviewMessage, type ModerationAction, type ModerationItem, type ScopeReview } from '@/lib/moderation/queue'
 import { clientIp } from '@/lib/rate-limit'
@@ -57,8 +57,10 @@ export async function GET() {
     const { board, site } = await readAllFlagged()
     // Sites that read text straight from the contract hide whatever this list names, so it also
     // carries Markees whose published text was not approved on a board that requires approval.
-    const [soft, unapproved] = await Promise.all([softRecords(), unapprovedKeys()])
-    return NextResponse.json({ flagged: [...new Set([...board, ...soft.map(r => flagKey(r.markee)), ...unapproved])], manualFlagged: board, siteFlagged: site, autoModerationEnabled: autoEnabled() }, { headers: CORS })
+    // `approvalActive`: some board requires approval, so markee.xyz asks for per-message verdicts (which carry
+    // the approved text) even when automatic moderation is off.
+    const [soft, unapproved, gated] = await Promise.all([softRecords(), unapprovedKeys(), approvalBoards()])
+    return NextResponse.json({ flagged: [...new Set([...board, ...soft.map(r => flagKey(r.markee)), ...unapproved])], manualFlagged: board, siteFlagged: site, autoModerationEnabled: autoEnabled(), approvalActive: gated.size > 0 }, { headers: CORS })
   } catch (error) {
     console.error('[moderation] GET error:', error)
     // Never turn a storage outage into an apparently unmoderated board.

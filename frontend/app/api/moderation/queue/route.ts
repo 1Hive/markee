@@ -4,7 +4,9 @@ import { contentHash, automaticDeps } from '@/lib/moderation/automatic'
 // Moderation items for every board the moderator reviews: boards they own or were added to (board
 // scope) and, for global admins, every board (site scope). Public, like the on-chain text and the
 // flag lists it is built from, so the dashboard polls it without a wallet signature. Every action
-// on it still needs one (POST /api/moderation).
+// on it still needs one (POST /api/moderation). Pre-approval requests are drafts nobody has paid
+// for, so their text, name and requester are returned only to the moderator itself (a Privy session
+// or a signed read proof, see canReadAs); anyone else gets how many are waiting on which board.
 
 import { NextRequest, NextResponse } from 'next/server'
 import { queueDeps } from '@/lib/moderation/queue-deps'
@@ -90,7 +92,9 @@ export async function GET(req: NextRequest) {
     flagged.sort((a, b) => b.at - a.at)
 
     const approvalBoards = await queueDeps.approvalBoards()
-    const requests = await queueDeps.pendingRequests(boardScoped.map(b => b.address).filter(address => approvalBoards.has(address)))
+    const waiting = await queueDeps.pendingRequests(boardScoped.map(b => b.address).filter(address => approvalBoards.has(address)))
+    const readable = waiting.length > 0 && await queueDeps.canReadAs(req, moderator)
+    const requests = readable ? waiting : waiting.map(({ board, hash, state, requestedAt, expiresAt }) => ({ board, hash, state, requestedAt, expiresAt }))
 
     const response: QueueResponse = { boards, items, flagged, requests }
     return NextResponse.json(response, { headers: { 'Cache-Control': 'private, no-store' } })

@@ -29,14 +29,24 @@ export type ListedApprovalRequest = Omit<ApprovalRequest, 'message' | 'name' | '
 
 export const hasRequestText = (request: ListedApprovalRequest): request is ApprovalRequest => typeof request.message === 'string' && typeof request.name === 'string'
 
-/** A wallet's requests for new messages: the newest approved one to buy, the undecided or rejected ones, and whether any came without text. */
-export function newMessageRequests(listed: ListedApprovalRequest[]): { approved: ApprovalRequest | null; open: ApprovalRequest[]; hidden: boolean } {
-  const unpublished = listed.filter(request => !request.markee && !request.publishedAt)
-  const readable = unpublished.filter(hasRequestText)
+/**
+ * A wallet's request for a new message on one board. A wallet has one request per board at a time (a new one
+ * replaces it), so this is the newest unpublished one: `approved` when a moderator approved it, otherwise in
+ * `open` (waiting, or rejected with a reason). `listed` is that same request with or without its text, so its
+ * state can be shown when this browser doesn't know the text (`hidden`).
+ */
+// Newest first. A rejection kept to block its text loses a tie to the request that replaced it.
+export const byCurrentRequest = (a: ListedApprovalRequest, b: ListedApprovalRequest) =>
+  b.requestedAt - a.requestedAt || Number(a.state === 'rejected') - Number(b.state === 'rejected')
+
+export function newMessageRequests(listed: ListedApprovalRequest[]): { approved: ApprovalRequest | null; open: ApprovalRequest[]; hidden: boolean; listed: ListedApprovalRequest | null } {
+  const current = listed.filter(request => !request.markee && !request.publishedAt).sort(byCurrentRequest)[0] ?? null
+  const readable = current && hasRequestText(current) ? current : null
   return {
-    approved: readable.filter(request => request.state === 'approved').sort((a, b) => (b.reviewedAt ?? 0) - (a.reviewedAt ?? 0))[0] ?? null,
-    open: readable.filter(request => request.state !== 'approved').sort((a, b) => b.requestedAt - a.requestedAt),
-    hidden: readable.length < unpublished.length,
+    approved: readable?.state === 'approved' ? readable : null,
+    open: readable && readable.state !== 'approved' ? [readable] : [],
+    hidden: !!current && !readable,
+    listed: current,
   }
 }
 
@@ -45,10 +55,21 @@ export const REQUEST_TTL_SECONDS = 30 * 86_400
 export const APPROVED_TTL_DAYS = 30
 export const APPROVED_TTL_SECONDS = APPROVED_TTL_DAYS * 86_400
 export const REJECTED_TTL_SECONDS = 7 * 86_400
-export const MAX_OPEN_REQUESTS = 3
 export const MAX_REQUEST_BYTES = 4096
 export const MAX_REASON_BYTES = 280
 export const HASH_PATTERN = /^0x[0-9a-f]{64}$/
+// An approval this close to expiring shows when it expires.
+export const EXPIRY_NOTICE_SECONDS = 3 * 86_400
+
+// A signed read proof lets a wallet without a Privy session read its own request text (and a moderator the
+// text of the requests it reviews). It only grants reads, so it lasts longer than a write signature.
+export const READ_PROOF_MAX_AGE_SECONDS = 12 * 3600
+export const READ_WALLET_HEADER = 'x-markee-read-wallet'
+export const READ_ISSUED_HEADER = 'x-markee-read-issued'
+export const READ_SIGNATURE_HEADER = 'x-markee-read-signature'
+export function walletReadMessage(wallet: string, issuedAt: number): string {
+  return `markee-moderation:read:v1:${JSON.stringify([APPROVAL_CHAIN_ID, wallet.toLowerCase(), issuedAt])}`
+}
 
 /** An approval covers one exact message and display name, published on one board by the wallet that asked. */
 export function approvalHash(message: string, name: string): string {
@@ -59,7 +80,8 @@ export function approvalModeMessage(board: string, required: boolean, timestamp:
   return `markee-moderation:approval-mode:v1:${JSON.stringify([APPROVAL_CHAIN_ID, board.toLowerCase(), required, timestamp])}`
 }
 
-// `replaces` names the requester's own unreviewed or rejected request that this one takes the place of.
+// `replaces` names the requester's own request that this one takes the place of. Any new request replaces the
+// wallet's current one on the board, so it is kept only for clients that sign it.
 export function approvalRequestMessage(board: string, hash: string, requester: string, timestamp: number, replaces?: string): string {
   const fields = [APPROVAL_CHAIN_ID, board.toLowerCase(), hash, requester.toLowerCase(), timestamp]
   return replaces
