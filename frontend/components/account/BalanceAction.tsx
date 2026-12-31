@@ -89,22 +89,29 @@ export function BalanceAction({ mode, balance, netRate, hasWinningBids, onDone, 
   const busy = isPending || confirming
   return (
     <div style={{ marginTop: 14, display: 'flex', flexDirection: 'column', gap: 10 }}>
-      {/* Amount, slider and presets, then the action: one row when wide, wrapping when narrow. */}
-      <div style={{ display: 'flex', gap: 12, alignItems: 'center', flexWrap: 'wrap', justifyContent: 'flex-end' }}>
-        <span style={{ position: 'relative', flex: '1 1 220px' }}>
-          <input
-            autoFocus
-            inputMode="decimal"
-            disabled={busy}
-            value={amount}
-            onChange={e => { const v = sanitizeDecimalInput(e.target.value); if (v === null) return; setAmount(v); setError(null); setArmed(false) }}
-            onKeyDown={e => { if (e.key === 'Enter' && !bad) go(); if (e.key === 'Escape') onCancel() }}
-            placeholder={mode === 'deposit' ? 'Amount to deposit' : `Up to ${(Number(balance) / 1e18).toFixed(6)}`}
-            style={{ ...inputStyle, paddingRight: 48, borderColor: amount && tooMuch ? 'rgba(255,138,155,0.5)' : BORDER }}
-          />
-          <span style={{ position: 'absolute', right: 12, top: '50%', transform: 'translateY(-50%)', fontFamily: MONO, fontSize: 11, color: MUTED }}>ETH</span>
-        </span>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap', flex: '2 1 340px' }}>
+      {/* Three columns on a wide card (amount, share, action), stacked on a narrow one. */}
+      <div className="bal-form">
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 6, minWidth: 0 }}>
+          <span style={{ position: 'relative' }}>
+            <input
+              autoFocus
+              inputMode="decimal"
+              disabled={busy}
+              value={amount}
+              onChange={e => { const v = sanitizeDecimalInput(e.target.value); if (v === null) return; setAmount(v); setError(null); setArmed(false) }}
+              onKeyDown={e => { if (e.key === 'Enter' && !bad) go(); if (e.key === 'Escape') onCancel() }}
+              placeholder={mode === 'deposit' ? 'Amount to deposit' : `Up to ${(Number(balance) / 1e18).toFixed(6)}`}
+              style={{ ...inputStyle, paddingRight: 48, borderColor: amount && tooMuch ? 'rgba(255,138,155,0.5)' : BORDER }}
+            />
+            <span style={{ position: 'absolute', right: 12, top: '50%', transform: 'translateY(-50%)', fontFamily: MONO, fontSize: 11, color: MUTED }}>ETH</span>
+          </span>
+          <div style={{ fontFamily: MONO, fontSize: 11, color: MUTED }}>
+            {mode === 'deposit'
+              ? <>Wallet: {walletBalance ? (Number(walletBalance.value) / 1e18).toFixed(6) : '-'} ETH</>
+              : <>Balance: {(Number(balance) / 1e18).toFixed(6)} ETHx</>}
+          </div>
+        </div>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 8, minWidth: 0, paddingTop: 4 }}>
           <input
             type="range"
             min={0}
@@ -114,9 +121,9 @@ export function BalanceAction({ mode, balance, netRate, hasWinningBids, onDone, 
             disabled={busy || max === 0n}
             onChange={e => setPct(Number(e.target.value))}
             aria-label={`Share of your ${mode === 'deposit' ? 'wallet ETH' : 'ETHx balance'}`}
-            style={{ flex: '1 1 180px', accentColor: PINK, cursor: max === 0n ? 'not-allowed' : 'pointer' }}
+            style={{ width: '100%', margin: '6px 0', accentColor: PINK, cursor: max === 0n ? 'not-allowed' : 'pointer' }}
           />
-          <div style={{ display: 'flex', gap: 6, marginLeft: 'auto' }}>
+          <div style={{ display: 'flex', gap: 6 }}>
             {PRESETS.map(p => {
               const on = max > 0n && wei > 0n && wei === presetAmount(max, p)
               return (
@@ -125,7 +132,7 @@ export function BalanceAction({ mode, balance, netRate, hasWinningBids, onDone, 
                   type="button"
                   disabled={busy || max === 0n}
                   onClick={() => setPct(p)}
-                  style={{ background: on ? 'rgba(248,151,254,0.14)' : 'transparent', color: on ? PINK : TEXT2, border: `1px solid ${on ? PINK : BORDER}`, borderRadius: 99, padding: '0 10px', height: 26, fontFamily: MONO, fontSize: 11.5, fontWeight: 600, cursor: busy || max === 0n ? 'not-allowed' : 'pointer', opacity: max === 0n ? 0.4 : 1 }}
+                  style={{ background: on ? 'rgba(248,151,254,0.14)' : 'transparent', color: on ? PINK : TEXT2, border: `1px solid ${on ? PINK : BORDER}`, flex: 1, borderRadius: 99, padding: '0 10px', height: 26, fontFamily: MONO, fontSize: 11.5, fontWeight: 600, cursor: busy || max === 0n ? 'not-allowed' : 'pointer', opacity: max === 0n ? 0.4 : 1 }}
                 >
                   {p === 100 ? 'Max' : `${p}%`}
                 </button>
@@ -134,7 +141,7 @@ export function BalanceAction({ mode, balance, netRate, hasWinningBids, onDone, 
           </div>
         </div>
         {busy ? <WalletPending label={isPending ? 'Confirm in wallet…' : 'Confirming…'} /> : (
-          <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+          <div className="bal-form-actions" style={{ display: 'flex', gap: 8, alignItems: 'center', justifyContent: 'flex-end' }}>
             <button onClick={onCancel} style={{ background: 'transparent', border: 'none', color: TEXT2, fontSize: 13, fontWeight: 600, fontFamily: SANS, cursor: 'pointer', padding: '0 6px', height: 38 }}>Cancel</button>
             <button
               disabled={bad}
@@ -145,11 +152,6 @@ export function BalanceAction({ mode, balance, netRate, hasWinningBids, onDone, 
             </button>
           </div>
         )}
-      </div>
-      <div style={{ fontFamily: MONO, fontSize: 11, color: MUTED, textAlign: 'right' }}>
-        {mode === 'deposit'
-          ? <>Wallet: {walletBalance ? (Number(walletBalance.value) / 1e18).toFixed(6) : '-'} ETH</>
-          : <>Balance: {(Number(balance) / 1e18).toFixed(6)} ETHx</>}
       </div>
       {runwayLeft !== null && runwayLeft < LOW_RUNWAY && (
         <div style={{ fontSize: 12, color: AMBER, textAlign: 'right' }}>

@@ -321,7 +321,7 @@ export function YourBalance({ wallet, snapshot: data, failed: snapshotFailed, et
 
   const net = figures?.netRate ?? 0n
   return (
-    <section aria-label="Your Balance" style={{ background: CARD_BG, border: `1px solid ${BORDER}`, borderRadius: 14, overflow: 'hidden' }}>
+    <section aria-label="Your Balance" className="bal-card" style={{ background: CARD_BG, border: `1px solid ${BORDER}`, borderRadius: 14, overflow: 'hidden' }}>
       <PanelHead
         label="Your Balance"
         info={<InfoTip side="bottom" align="left" width="min(280px, 70vw)">The ETH you keep on Markee for payments. Deposit ETH to fund your Rent bids, and rent from Markees that pay this wallet arrives here too. Withdraw it back to ETH any time.</InfoTip>}
@@ -375,7 +375,7 @@ export function YourBalance({ wallet, snapshot: data, failed: snapshotFailed, et
 
       {hasBids && (
         <div style={{ borderTop: `1px solid ${BORDER}` }}>
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(130px, 1fr))' }}>
+          <div className="bal-bids">
             {[
               { l: 'Total Bids', v: <span style={{ fontFamily: MONO, fontSize: 15, fontWeight: 700, color: TEXT }}>{streams.length}{legacy.length > 0 && <span style={{ fontSize: 11.5, fontWeight: 500, color: MUTED }}> + {legacy.length} old</span>}</span> },
               { l: 'Winning Bids', v: <span style={{ fontFamily: MONO, fontSize: 15, fontWeight: 700, color: winning + legacyWinning > 0 ? PINK : TEXT }}>{winning}{legacyWinning > 0 && <span style={{ fontSize: 11.5, fontWeight: 500, color: MUTED }}> + {legacyWinning} old</span>}</span> },
@@ -386,8 +386,8 @@ export function YourBalance({ wallet, snapshot: data, failed: snapshotFailed, et
                   {!figures ? '-' : runway !== null ? `${rateUnknown ? 'Under ' : ''}${formatRunway(runway)}` : figures.payingRate > 0n ? 'Covered by earnings' : 'Not streaming'}
                 </span>,
               },
-            ].map((c, i) => (
-              <div key={c.l} style={{ padding: '12px 18px', borderLeft: i ? `1px solid ${BORDER}` : 'none' }}>
+            ].map(c => (
+              <div key={c.l} style={{ padding: '12px 18px' }}>
                 <div style={label}>{c.l}</div>
                 <div style={{ marginTop: 6, display: 'flex' }}>{c.v}</div>
               </div>
