@@ -234,8 +234,8 @@ function YourBids({ streams, legacy, ethPrice, runway, low, runwayPct }: {
   streams: DepositManagerStream[]
   legacy: DepositManagerStream[]
   ethPrice: number | null
-  /** Runs Out In, already worded. */
-  runway: string
+  /** Runs Out In, already worded; null while the balance loads. */
+  runway: string | null
   low: boolean
   runwayPct: number
 }) {
@@ -254,7 +254,7 @@ function YourBids({ streams, legacy, ethPrice, runway, low, runwayPct }: {
           { l: 'Total Bids', v: <span style={{ fontFamily: MONO, fontSize: 15, fontWeight: 700, color: TEXT }}>{streams.length}{old(legacy.length)}</span> },
           { l: 'Winning Bids', v: <span style={{ fontFamily: MONO, fontSize: 15, fontWeight: 700, color: winning + legacyWinning > 0 ? PINK : TEXT }}>{winning}{old(legacyWinning)}</span> },
           { l: 'Active Bid Total', v: <PerMonth rate={bidTotal} ethPrice={ethPrice} color={TEXT} /> },
-          { l: 'Runs Out In', v: <span style={{ fontFamily: MONO, fontSize: 15, fontWeight: 700, color: low ? AMBER : TEXT, fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap' }}>{runway}</span> },
+          { l: 'Runs Out In', v: runway === null ? <Skeleton w={110} /> : <span style={{ fontFamily: MONO, fontSize: 15, fontWeight: 700, color: low ? AMBER : TEXT, fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap' }}>{runway}</span> },
         ].map(c => (
           <div key={c.l} style={{ padding: '12px 18px' }}>
             <div style={label}>{c.l}</div>
@@ -420,7 +420,7 @@ export function YourBalance({ wallet, snapshot: data, failed: snapshotFailed, et
         streams={streams}
         legacy={legacy}
         ethPrice={ethPrice}
-        runway={figures ? (runway !== null ? `${rateUnknown ? 'Under ' : ''}${formatRunway(runway)}` : figures.payingRate > 0n ? 'Covered by earnings' : 'Not streaming') : '-'}
+        runway={figures ? (runway !== null ? `${rateUnknown ? 'Under ' : ''}${formatRunway(runway)}` : figures.payingRate > 0n ? 'Covered by earnings' : 'Not streaming') : null}
         low={low}
         runwayPct={runwayPct}
       />

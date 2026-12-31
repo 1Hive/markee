@@ -705,6 +705,8 @@ interface ChartMetric {
   since: string | null
   format: (v: number) => string
   awaitingPrice?: boolean
+  // The value is still loading: shown as a skeleton, so '-' only ever means there is no value.
+  pending?: boolean
 }
 
 const RANGES: ChartRange[] = [7, 30, 90]
@@ -839,7 +841,9 @@ function StatsChart({ metrics, days, loading, failed }: { metrics: ChartMetric[]
             >
               <div style={{ fontFamily: MONO, fontSize: 9.5, fontWeight: 700, letterSpacing: 0.7, textTransform: 'uppercase' as const, color: on ? LAVENDER : MUTED, marginBottom: 3 }}>{m.label}</div>
               <div style={{ display: 'flex', alignItems: 'baseline', gap: 5 }}>
-                <span style={{ fontFamily: MONO, fontSize: 17, fontWeight: 700, color: on ? PINK : TEXT }}>{m.value}</span>
+                {m.pending
+                  ? <span className="skeleton" style={{ display: 'inline-block', width: 64, height: 18, margin: '2px 0', background: 'rgba(138,143,191,0.08)', borderRadius: 6 }} />
+                  : <span style={{ fontFamily: MONO, fontSize: 17, fontWeight: 700, color: on ? PINK : TEXT }}>{m.value}</span>}
                 {delta !== null && (
                   <span title={`vs the previous ${effRange} days`} style={{ fontFamily: MONO, fontSize: 10.5, color: delta >= 0 ? GREEN : DANGER }}>
                     {delta >= 0 ? '▲' : '▼'} {Math.abs(delta).toFixed(1)}%
@@ -908,8 +912,15 @@ function StatsChart({ metrics, days, loading, failed }: { metrics: ChartMetric[]
           <text x={PAD.l - 5} y={yTick2} textAnchor="end" dominantBaseline="middle" fill={MUTED} fontSize="11" fontFamily="JetBrains Mono,monospace">{metric.format(dMax * 0.33)}</text>
         </>}
 
-        {busy && (
-          <text x={PAD.l + innerW / 2} y={PAD.t + innerH / 2} textAnchor="middle" dominantBaseline="middle" fill={MUTED} fontSize="11.5" fontFamily="JetBrains Mono,monospace">{failed && loading ? 'Could not load history' : 'Loading…'}</text>
+        {busy && (failed && loading
+          ? <text x={PAD.l + innerW / 2} y={PAD.t + innerH / 2} textAnchor="middle" dominantBaseline="middle" fill={MUTED} fontSize="11.5" fontFamily="JetBrains Mono,monospace">Could not load history</text>
+          // The site's loading skeleton, shaped like the bars it stands in for.
+          : <g className="skeleton">
+              {Array.from({ length: nSlots }, (_, i) => {
+                const h = innerH * (0.25 + 0.5 * ((Math.sin(i * 1.7) + 1) / 2))
+                return <rect key={i} x={xMid(i) - barW / 2} y={PAD.t + innerH - h} width={barW} height={h} rx={3} fill="rgba(138,143,191,0.08)" />
+              })}
+            </g>
         )}
 
         {/* Days before tracking began */}
@@ -1621,9 +1632,9 @@ function AccountDashboard() {
                     loading={!stats}
                     failed={statsFailed}
                     metrics={[
-                      { label: 'Revenue', value: ethPrice && !isLoading ? formatUsd(Number(totalRaisedWei) / 1e18 * ethPrice) : '-', daily: stats?.creator.raised.map(weiToChart), since: stats?.creator.raisedSince ?? null, awaitingPrice: !ethPrice, format: formatUsd },
-                      { label: 'Views', value: !isLoading ? activeBoards.reduce((s, lb) => s + (boardViews[lb.address.toLowerCase()] ?? 0), 0).toLocaleString() : '-', daily: stats?.creator.views, since: stats?.creator.viewsSince ?? null, format: v => Math.round(v).toLocaleString() },
-                      { label: 'Earned per 1k Views', value: creatorCpm ? `$${creatorCpm.toFixed(2)}` : '-', ratio: stats ? { num: stats.creator.raised.map(weiToChart), den: stats.creator.views, per: 1000 } : undefined, since: laterDay(stats?.creator.raisedSince, stats?.creator.viewsSince), awaitingPrice: !ethPrice, format: v => `$${v.toFixed(2)}` },
+                      { label: 'Revenue', value: ethPrice && !isLoading ? formatUsd(Number(totalRaisedWei) / 1e18 * ethPrice) : '-', pending: !ethPrice || isLoading, daily: stats?.creator.raised.map(weiToChart), since: stats?.creator.raisedSince ?? null, awaitingPrice: !ethPrice, format: formatUsd },
+                      { label: 'Views', pending: isLoading, value: !isLoading ? activeBoards.reduce((s, lb) => s + (boardViews[lb.address.toLowerCase()] ?? 0), 0).toLocaleString() : '-', daily: stats?.creator.views, since: stats?.creator.viewsSince ?? null, format: v => Math.round(v).toLocaleString() },
+                      { label: 'Earned per 1k Views', value: creatorCpm ? `$${creatorCpm.toFixed(2)}` : '-', pending: !ethPrice || isLoading, ratio: stats ? { num: stats.creator.raised.map(weiToChart), den: stats.creator.views, per: 1000 } : undefined, since: laterDay(stats?.creator.raisedSince, stats?.creator.viewsSince), awaitingPrice: !ethPrice, format: v => `$${v.toFixed(2)}` },
                     ]}
                   />
                   <YourBalance
@@ -1663,9 +1674,9 @@ function AccountDashboard() {
                     loading={!stats}
                     failed={statsFailed}
                     metrics={[
-                      { label: 'Spent', value: ethPrice && !isLoadingMessages && totalContribWei !== null ? formatUsd(Number(totalContribWei) / 1e18 * ethPrice) : '-', daily: stats?.buyer.spent.map(weiToChart), since: stats?.buyer.spentSince ?? null, awaitingPrice: !ethPrice, format: formatUsd },
-                      { label: 'Views', value: !isLoadingMessages ? [...new Set(myMessages.map(m => m.strategyId.toLowerCase()))].reduce((s, addr) => s + (boardViews[addr] ?? 0), 0).toLocaleString() : '-', daily: stats?.buyer.views, since: stats?.buyer.viewsSince ?? null, format: v => Math.round(v).toLocaleString() },
-                      { label: 'Cost per 1k Views', value: buyerCpm ? `$${buyerCpm.toFixed(2)}` : '-', ratio: stats ? { num: stats.buyer.spent.map(weiToChart), den: stats.buyer.views, per: 1000 } : undefined, since: laterDay(stats?.buyer.spentSince, stats?.buyer.viewsSince), awaitingPrice: !ethPrice, format: v => `$${v.toFixed(2)}` },
+                      { label: 'Spent', value: ethPrice && !isLoadingMessages && totalContribWei !== null ? formatUsd(Number(totalContribWei) / 1e18 * ethPrice) : '-', pending: !ethPrice || isLoadingMessages || isLoadingFunded, daily: stats?.buyer.spent.map(weiToChart), since: stats?.buyer.spentSince ?? null, awaitingPrice: !ethPrice, format: formatUsd },
+                      { label: 'Views', pending: isLoadingMessages, value: !isLoadingMessages ? [...new Set(myMessages.map(m => m.strategyId.toLowerCase()))].reduce((s, addr) => s + (boardViews[addr] ?? 0), 0).toLocaleString() : '-', daily: stats?.buyer.views, since: stats?.buyer.viewsSince ?? null, format: v => Math.round(v).toLocaleString() },
+                      { label: 'Cost per 1k Views', value: buyerCpm ? `$${buyerCpm.toFixed(2)}` : '-', pending: !ethPrice || isLoadingMessages || isLoadingFunded, ratio: stats ? { num: stats.buyer.spent.map(weiToChart), den: stats.buyer.views, per: 1000 } : undefined, since: laterDay(stats?.buyer.spentSince, stats?.buyer.viewsSince), awaitingPrice: !ethPrice, format: v => `$${v.toFixed(2)}` },
                     ]}
                   />
                   <YourBalance
