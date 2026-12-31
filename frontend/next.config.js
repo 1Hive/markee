@@ -136,6 +136,8 @@ const nextConfig = {
       { source: '/ecosystem/platforms/github', destination: '/marketplace', permanent: true },
       { source: '/ecosystem/platforms/github/:address', destination: '/markee/:address', permanent: true },
       { source: '/own-the-network', destination: '/owners', permanent: false },
+      // Temporary, so it can point at the docs site once that is live.
+      { source: '/how-it-works', destination: '/raise-funding', permanent: false },
     ]
   },
 

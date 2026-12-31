@@ -43,7 +43,7 @@ Targeted tests are configured in package.json. Run the relevant suites and TypeS
 - `/` — Leaderboard home (client component)
 - `/markee/[address]` — Individual markee detail
 - `/ecosystem` + `/ecosystem/[partner]` — Partner showcase
-- `/how-it-works`, `/owners` — Static pages
+- `/owners` — Static page
 - `/api/reactions`, `/api/views`, `/api/moderation` — Internal REST endpoints backed by Vercel KV (Redis)
 - `/api/cron/superfluid-points` — Hourly Vercel cron for Superfluid S5 rewards
 
