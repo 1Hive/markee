@@ -20,7 +20,17 @@ const REPO = 'https://github.com/1Hive/markee'
 const EDIT = `${REPO}/edit/main/docs-site/content/`
 
 const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c])
-const plain = html => html.replace(/<[^>]+>|</g, '').replace(/&(amp|lt|gt|quot|#39);/g, (_, e) => ({ amp: '&', lt: '<', gt: '>', quot: '"', '#39': "'" })[e])
+// Repeats until nothing changes, so removing one tag cannot leave another behind.
+const untag = html => {
+  let out = html
+  let before
+  do {
+    before = out
+    out = out.replace(/<[^>]*>/g, '')
+  } while (out !== before)
+  return out
+}
+const plain = html => untag(html).replace(/&(amp|lt|gt|quot|#39);/g, (_, e) => ({ amp: '&', lt: '<', gt: '>', quot: '"', '#39': "'" })[e])
 const slugify = s => plain(s).toLowerCase().replace(/[^\p{L}\p{N}\s-]/gu, '').trim().replace(/\s+/g, '-')
 
 const ICON = {
