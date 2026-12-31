@@ -1,47 +1,44 @@
 ---
-description: What Markee is, why it exists and how it works.
+description: A Markee is a paid message on a website or GitHub repo that anyone can pay to change.
 ---
-# About Markee
+# Get paid for one message on your site
 
-Markee's mission is to help the open internet find sustainable funding.
+A Markee is a sign on a website or GitHub repo that anyone can pay to change. The message with the highest bid is shown. The site keeps 62% of every payment, and the buyer gets MARKEE, a share in the network.
 
-It is an open source network of paid messages on websites and code repositories. Anyone can pay to change a message. The payment funds the site that displays it and the cooperative that owns the network.
-
-## Why it exists
-
-The open internet depends on sites and software that many people use and few people pay for. Donations alone are often not enough. Traditional ads can bring in more, but often at the expense of the people visiting.
-
-Markee is hybrid infrastructure, part public good and part private good. One payment can be both:
-
-- **A gift.** It supports a site the buyer values.
-- **A purchase.** It buys attention, which has a market price.
-
-We believe that serving both motives gives websites and their users a better experience than traditional ads.
+| If you want to | Start with |
+| --- | --- |
+| Earn from your site or repo | [Raise funding](raise-funding.md) |
+| Put your message on a site | [Buy a message](buy-a-message.md) |
+| Own part of the network | [Hold MARKEE](hold-markee.md) |
+| Build Markee into an app | [SDK](embed/sdk.md) |
 
 ## How it works
 
-1. A site owner creates a Markee and adds it to their site.
-2. Buyers pay to add messages to it.
-3. The message with the most funding is displayed.
-4. The site receives 62% of each payment. The other 38% goes to the Markee Revnet, which issues MARKEE tokens to the buyer.
+1. A site owner creates a Markee and adds it to their page.
+2. A buyer pays to put a message on it.
+3. The message stays up until someone bids more.
+4. Each payment is split automatically: 62% to the site and 38% to the Markee Revnet, the network's treasury.
 
 Payments and messages are recorded on [Base](https://base.org), an Ethereum network.
 
-## Find what you need
+## Why it exists
 
-| If you want to | Read |
-| --- | --- |
-| Put a message on a site | [Buy a message](buy-a-message.md) |
-| Raise money with your site or repo | [Raise funding for your site](raise-funding.md) |
-| Own part of the network | [Hold MARKEE](hold-markee.md) |
-| Understand prices and payouts | [Where payments go](economics/payments.md) |
+Many people use open websites and software, and few pay for them. Donations are often not enough, and traditional ads usually come at the visitor's expense.
 
-## Terms
+One Markee payment can be two things at once:
 
-- **Markee:** a sign on a site that displays a paid message.
+- **A gift** that supports a site the buyer values.
+- **A purchase** of that site's attention, which has a market price.
+
+Our mission is to help the open internet find sustainable funding.
+
+## Words used in these docs
+
+- **Markee:** the sign on a site.
+- **Message:** what a buyer pays to show on it.
+- **Leaderboard:** the ranking of messages competing for one Markee.
 - **MARKEE:** the token that represents ownership of the network.
-- **Beneficiary:** the address that receives a site's share of payments.
-- **Leaderboard:** the ranked list of messages competing for one sign.
-- **Revnet:** the contract that holds the network's treasury and issues MARKEE.
+- **Beneficiary:** the address that receives a site's share.
+- **Revnet:** the contract that holds the treasury and issues MARKEE.
 
-Questions not answered here can go to [Discord](https://discord.gg/QtDMJsSDJK).
+Still stuck? See [Troubleshooting](troubleshooting.md) or ask in [Discord](https://discord.gg/QtDMJsSDJK).

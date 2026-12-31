@@ -3,7 +3,7 @@ description: Issuance, supply and cash out terms for the MARKEE token.
 ---
 # MARKEE token
 
-MARKEE is issued by the Markee Revnet, a contract that takes in payments and creates tokens on a fixed schedule. The schedule, split and cash out tax were set at launch and cannot be changed by anyone.
+MARKEE is issued by the Markee Revnet, a contract that takes in payments and creates tokens on a fixed schedule. The schedule, reserve and cash out fee were set at launch and cannot be changed by anyone.
 
 ## Issuance schedule
 
@@ -15,7 +15,7 @@ The number of tokens created per ETH falls about every 91 days, so each token co
 | 2 | Dec 2026 to Dec 2028 | 6,250 per ETH | 20% |
 | 3 | Dec 2028 onward | 1,049 per ETH | 10% |
 
-The [Revnet terms page](https://revnet.money/base:7/terms) shows the current rate.
+The [Revnet page](https://revnet.money/base:7) shows the current rate.
 
 ## How tokens are divided
 
@@ -34,7 +34,7 @@ About 50.3 million MARKEE was created at launch without payment. This includes 4
 | --- | --- |
 | Issuance price | The cost to create a new token. It rises on schedule |
 | Market price | What tokens trade for in the liquidity pool |
-| Cash out value | What the treasury pays when a token is burned |
+| Cash out value | What you get for giving a token up |
 
 If the market offers more tokens for your payment than issuance does, the Revnet buys from the market instead. The issuance rate is therefore the minimum a buyer receives.
 
@@ -42,15 +42,8 @@ A rising issuance price does not mean the market price will rise.
 
 ## Cashing out
 
-Burning MARKEE returns a share of the ETH in the treasury. The cash out tax is 0.1, which stays in the treasury for remaining holders. A small holder receives about 90% of their proportional share, before protocol fees. Larger cash outs receive slightly more per token.
+Cashing out burns MARKEE and returns a share of the ETH in the treasury, with a 10% fee. The fee stays in the treasury for remaining holders.
 
-For example, if you hold 1% of all tokens, cashing out returns about 0.9% of the treasury.
+If the Revnet's buyback hook finds a better rate on the market, you get that rate and do not pay the fee.
 
-## Borrowing
-
-Holders can borrow from the treasury against their tokens, up to roughly their cash out value. The tokens are burned when the loan opens and issued again when it is repaid.
-
-## What affects the treasury
-
-- **Payments** increase it. This includes 38% of every message purchase.
-- **Cash outs and loans** reduce it.
+For example, if you hold 1% of all tokens, cashing out from the treasury returns about 0.9% of it.

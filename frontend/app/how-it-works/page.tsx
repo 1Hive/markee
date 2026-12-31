@@ -366,7 +366,7 @@ function CondensedFAQ() {
       answer: (
         <div>
           <p className="mb-3">MARKEE tokens are the governance and ownership token of the Markee Network. Holding any amount of MARKEE makes you an Owner, giving you access to governance through the Gardens community.</p>
-          <p className="mb-3">Token issuance will resume when the network migrates to RevNet v6. In the meantime, tokens can be allocated from the Community Reserve to organizations and participants who advance the Cooperative's mission.</p>
+          <p className="mb-3">You can buy MARKEE directly, or receive it when you buy a message. Tokens from the community reserve also go to organizations and participants who advance the Cooperative's mission.</p>
           <Link href="/owners" className="text-soft-pink hover:underline font-semibold">
             Learn about ownership →
           </Link>
@@ -380,7 +380,7 @@ function CondensedFAQ() {
           <p>MARKEE is the governance and ownership token of the Markee Network. Holding MARKEE means you are a co-owner of the network and its assets.</p>
           <p><strong className="text-soft-white">Governance:</strong> Vote on proposals in the Gardens community using conviction voting to direct the future of the network.</p>
           <p><strong className="text-soft-white">Ownership:</strong> MARKEE holders collectively own the Markee Network, including its smart contracts, domains, brand, and treasury.</p>
-          <p><strong className="text-soft-white">Revenue sharing:</strong> Revenue sharing with token holders via RevNet will resume once the network migrates to v6.</p>
+          <p><strong className="text-soft-white">Revenue sharing:</strong> Part of every message payment goes to the Markee Revnet treasury, and holders can cash out MARKEE for a share of it.</p>
         </div>
       )
     },

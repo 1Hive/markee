@@ -1,24 +1,26 @@
 ---
-description: How to display a Markee in a README or other Markdown file.
+description: Display your Markee in a README or other Markdown file.
 ---
 # Add Markee to a GitHub repo
 
-A Markee can be displayed as text in any Markdown file, such as a README. You need an [activated Markee](../raise-funding.md) and write access to the repo.
+A Markee appears as a text sign in any Markdown file, such as a README. You need an [activated Markee](../raise-funding.md) and write access to the repo.
 
 ## Steps
 
-1. Add these two lines to your file where the sign should appear. Use your board address in lowercase.
+1. Add these two lines where the sign should appear, with your Markee address in lowercase.
 
 ```html
 <!-- MARKEE:START:0xyour_board_address -->
 <!-- MARKEE:END:0xyour_board_address -->
 ```
 
-2. Find your Markee on your [account page](https://www.markee.xyz/account), choose GitHub Repo and connect GitHub.
-3. Select the repo and file to verify it.
+2. On your [account page](https://www.markee.xyz/account), select your Markee, then "Add to Your Site" and GitHub Repo.
+3. Connect GitHub, then select the repo and file to verify.
 
 ## Updates
 
-Markee commits the new message to your file whenever the top message changes. Everything between the two lines is replaced each time, so keep your own content outside them.
+Markee commits changes to your file, usually within about 10 minutes. Everything between the two lines is replaced each time, so keep your own content outside them.
 
-The [Markee README](https://github.com/1Hive/markee#readme) shows a working example.
+If moderation hides the top message, the sign reads "This message was hidden by moderation."
+
+The [Markee README](https://github.com/1Hive/markee#readme) shows a live example.

@@ -1,27 +1,31 @@
 ---
-description: What MARKEE tokens represent and how to use them.
+description: MARKEE is ownership of the Markee network. How to get it and what you can do with it.
 ---
 # Hold MARKEE
 
-MARKEE is the ownership token of the Markee network. Holders collectively own the network's contracts, websites, brand, revenue and treasury through the Markee Cooperative. There is no company behind it.
+MARKEE is the ownership token of the Markee network. Holders collectively own its contracts, websites, brand, revenue and treasury through the Markee Cooperative. There is no company behind it.
 
 ## How to get it
 
+- **Buy it directly** at [Own the Network](https://www.markee.xyz/owners).
 - **Buy a message.** Part of your payment issues MARKEE to you.
-- **Buy it directly** at [Own the Network](https://www.markee.xyz/own-the-network).
 
-Buying directly gives more MARKEE per ETH, because none of the payment goes to a site.
+Until March 2027, when the issuance rate next changes:
+
+| You spend 1 ETH | MARKEE you receive |
+| --- | --- |
+| Buying directly | At least 3,875 |
+| On a message | At least 913 |
+
+A message gives less because 62% of the payment goes to the site.
 
 ## What you can do with it
 
 | Action | How it works |
 | --- | --- |
 | Vote | Stake it in the [Markee Garden](https://app.gardens.fund/gardens/8453/0x9a378ebed22610e9fbb941fe27323fe00cdeebc6) and sign the Covenant |
-| Cash out | Burn it for a share of the treasury |
-| Borrow | Use it as collateral for a loan from the treasury |
+| Cash out | Burn it for a share of the treasury on the [Markee Revnet](https://revnet.money/base:7) |
 | Transfer | Send or trade it freely |
-
-Cash outs and loans are handled on the [Markee Revnet](https://revnet.money/base:7). See [MARKEE token](economics/markee-token.md) for the terms.
 
 ## Voting
 

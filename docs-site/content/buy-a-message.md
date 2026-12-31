@@ -1,41 +1,48 @@
 ---
-description: How to put a message on a site in the Markee network.
+description: Pick a Markee, write your message and outbid the current one.
 ---
-# Buy a message
+# Put your message on a site
 
-Buying a message places your text on a sign's leaderboard. The top message is displayed on the site. You need a wallet with ETH on Base.
+Pick a Markee, write your message and bid more than the current one. It stays up until someone bids more than you.
+
+## Before you pay
+
+- **For Sale payments are not refunded** if you are outbid.
+- **Sites can hide messages**, and hidden messages are not refunded.
+- **Some sites approve messages first.** You send a request and pay only once it is approved.
+
+## What you need
+
+A wallet with ETH on Base. You can connect your own wallet or sign in through Markee, which creates one for you.
 
 ## Steps
 
-1. Choose a sign in the [Marketplace](https://www.markee.xyz/marketplace). Each listing shows the current message, views and price to change.
-2. Write your message and, if you want credit, a display name.
-3. Set your amount. To be displayed, it must exceed the current top message.
-4. Confirm the transaction in your wallet.
+1. Choose a Markee in the [Marketplace](https://www.markee.xyz/marketplace). Each listing shows its views and the price to take the top spot.
+2. Write your message. A name is optional.
+3. Set your amount. To be shown, it must be higher than the current top bid.
+4. Confirm the payment in your wallet.
 
-## What it costs
+By default a message can be up to 222 characters and a name up to 22. Owners can change these limits, and emoji count as more than one character.
 
-There are two kinds of sign.
+## If the Markee approves messages first
+
+1. Write your message and select "Request to Buy". This is free. Add an email if you want to hear the decision.
+2. A moderator approves or rejects it. A rejected message can be changed and sent again.
+3. Once it is approved, pay to put it up.
+
+## For Sale or For Rent
 
 | | For Sale | For Rent |
 | --- | --- | --- |
-| Payment | One time, in ETH | Continuous, in ETH per month |
-| Displayed message | Highest total funding | Highest monthly rate |
-| If you are outbid | Your payment is not returned, and still counts toward your total | Your payments are refunded while you are not on top |
+| How you pay | Once, in ETH | Continuously, at a monthly rate |
+| Who is shown | Highest total paid | Highest monthly rate |
+| Default minimum | 0.001 ETH | 0.001 ETH per month |
+| If you are outbid | No refund. Your total still counts | Your payments come back while you are not on top |
 
-Each sign sets its own minimum. See [Bidding](economics/bidding.md) and [Streaming](economics/streaming.md) for details.
+See [Bidding](economics/bidding.md) and [Streaming](economics/streaming.md) for examples.
 
 ## What you get
 
-- **The display spot**, for as long as your message is on top.
-- **Free edits.** You can change your message or name at any time. You pay only the network fee.
+- **The display spot** for as long as your message is on top.
 - **MARKEE tokens**, which make you a part owner of the network. See [Where payments go](economics/payments.md).
-
-## Common questions
-
-**Can someone else edit my message?** No. Only the wallet that owns it can.
-
-**Can other people support my message?** Yes. Anyone can add funds to any message.
-
-**Can my message be hidden?** Yes. Sites set their own [moderation rules](embed/moderation.md), and payments are not refunded if a message is hidden. Check the rules before you buy.
-
-**Where do I find my messages?** On your [account page](https://www.markee.xyz/account).
+- **Edits at no charge.** See [Manage your message](manage-your-message.md).

@@ -40,17 +40,34 @@ import { MarkeeSign } from '@markee_team/sdk/react';
 To control the modal yourself, pair the sign with `MarkeeModal`:
 
 ```tsx
+'use client';
+
+import { useState } from 'react';
 import { MarkeeModal, MarkeeSign } from '@markee_team/sdk/react';
 
-<MarkeeSign placement={placement} onOpen={() => setOpen(true)} />
-<MarkeeModal
-  open={open}
-  onClose={() => setOpen(false)}
-  placement={placement}
-  onEvent={event => {
-    if (event.type === 'confirmed') refreshYourApp();
-  }}
-/>
+const placement = {
+  kind: 'board',
+  chainId: 8453,
+  address: '0xYOUR_BOARD_ADDRESS',
+} as const;
+
+export function Sign() {
+  const [open, setOpen] = useState(false);
+
+  return (
+    <>
+      <MarkeeSign placement={placement} onOpen={() => setOpen(true)} />
+      <MarkeeModal
+        open={open}
+        onClose={() => setOpen(false)}
+        placement={placement}
+        onEvent={event => {
+          if (event.type === 'confirmed') console.log('Payment confirmed');
+        }}
+      />
+    </>
+  );
+}
 ```
 
 ## Plain JavaScript
@@ -79,6 +96,19 @@ const theme = {
   colors: { primary: '#743a84', primaryText: '#ffffff' },
 } as const;
 ```
+
+## Moderation
+
+Flagged messages are withheld from the sign. Scam and phishing checks always run, and you can choose the other [rules](moderation.md):
+
+```ts
+const moderation = {
+  version: 1,
+  rules: { profanity: true, links: false, addresses: false, ens: false },
+} as const;
+```
+
+Pass `moderation` to the sign, modal or `createMarkee`.
 
 ## Confirming payments
 

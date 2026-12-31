@@ -1,28 +1,36 @@
 # Summary
 
+## Start here
+
 - [About Markee](README.md)
 
-## Guides
+## Buy messages
 
 - [Buy a message](buy-a-message.md)
-- [Raise funding for your site](raise-funding.md)
-- [Hold MARKEE](hold-markee.md)
-
-## Economics
-
-- [Where payments go](economics/payments.md)
+- [Manage your message](manage-your-message.md)
 - [Bidding](economics/bidding.md)
 - [Streaming](economics/streaming.md)
-- [MARKEE token](economics/markee-token.md)
 
-## Embed
+## Earn with your site
 
-- [Website](embed/website.md)
-- [GitHub repo](embed/github.md)
-- [SDK](embed/sdk.md)
+- [Raise funding](raise-funding.md)
+- [Manage your Markee](manage-your-markee.md)
+- [Add to a website](embed/website.md)
+- [Add to a GitHub repo](embed/github.md)
 - [Moderation](embed/moderation.md)
 
-## Reference
+## Own the network
 
+- [Hold MARKEE](hold-markee.md)
+- [Where payments go](economics/payments.md)
+- [MARKEE token](economics/markee-token.md)
+
+## Developers
+
+- [SDK](embed/sdk.md)
 - [Contracts](reference/contracts.md)
+
+## Help
+
+- [Troubleshooting](troubleshooting.md)
 - [Edit these docs](contribute.md)
