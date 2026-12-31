@@ -3,14 +3,16 @@ import test from 'node:test';
 import { createPublicClient, createWalletClient, http, parseEther, keccak256, toHex, type Hex } from 'viem';
 import { base } from 'viem/chains';
 import { privateKeyToAccount } from 'viem/accounts';
-import { prepare, verifyTransaction } from '../lib/sdk/transactions';
+import { approvalChecks, prepare, verifyTransaction } from '../lib/sdk/transactions';
 import { boardContext, walletState } from '../lib/sdk/snapshot';
 import type { Action, Placement } from '../../packages/sdk/src/types';
 
 // Opt-in integration suite. Refuse all non-loopback RPC URLs; this uses Anvil's
 // public development key and must NEVER run against a live chain.
 const url = process.env.MARKEE_SDK_FORK_RPC;
-test('Base fork: sale and rental lifecycle uses the real deployed contracts', { skip: !url, timeout: 240_000 }, async () => {
+test('Base fork: sale and rental lifecycle uses the real deployed contracts', { skip: !url, timeout: 240_000 }, async t => {
+  // These boards don't require approval; the suite has no KV to read that from.
+  t.mock.method(approvalChecks, 'requiresApproval', async () => false);
   assert.match(url!, /^http:\/\/(127\.0\.0\.1|localhost):\d+\/?$/);
   process.env.MARKEE_RPC_8453 = url!;
   const account = privateKeyToAccount(keccak256(toHex('Markee SDK fork-only integration tests v1')));

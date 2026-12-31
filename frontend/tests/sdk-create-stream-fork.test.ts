@@ -11,10 +11,13 @@ import { MarkeeClient } from '../../packages/sdk/src/client';
 import type { EIP1193Provider, Placement } from '../../packages/sdk/src/types';
 import { boardContext, walletState } from '../lib/sdk/snapshot';
 import { boardPolicyDeps } from '../lib/moderation/board-policy';
+import { approvalChecks } from '../lib/sdk/transactions';
 
 const url = process.env.MARKEE_SDK_FORK_RPC;
 test('Base fork: new SDK batches creation, plain EOAs use two transactions, published clients retain old flow', { skip: !url, timeout: 300_000 }, async t => {
   t.mock.method(boardPolicyDeps, 'get', async () => null);
+  // These boards don't require approval; the suite has no KV to read that from.
+  t.mock.method(approvalChecks, 'requiresApproval', async () => false);
   const priorAuto = process.env.FLAG_AUTO_MODERATION;
   process.env.FLAG_AUTO_MODERATION = 'false';
   t.after(() => { if (priorAuto === undefined) delete process.env.FLAG_AUTO_MODERATION; else process.env.FLAG_AUTO_MODERATION = priorAuto; });
