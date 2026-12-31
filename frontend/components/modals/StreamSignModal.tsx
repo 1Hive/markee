@@ -3,7 +3,7 @@
 import { useMessageModeration } from '@/hooks/useMessageModeration'
 import { useBuyRequests } from '@/hooks/useBuyRequests'
 import { RequestToBuyModal } from '@/components/modals/RequestToBuyModal'
-import { ApprovedControls, lockedFieldStyle, useApprovedEdit } from '@/components/modals/ApprovalUI'
+import { ApprovedControls, ApprovedEditNotice, lockedFieldStyle, useApprovedEdit } from '@/components/modals/ApprovalUI'
 import { authorName } from '@/lib/moderation/author-name'
 
 // Streaming ("For Rent") analog of MarkeeSignModal.tsx — same "Change the Markee Sign" list+fund
@@ -1106,6 +1106,7 @@ export function StreamSignModal({ isOpen, onClose, board, initialView, initialTa
                         readOnly={fieldsLocked}
                         tabIndex={fieldsLocked ? -1 : undefined}
                       />{locked ? null : messageModeration.ui}
+                      {approvedEdit.editing && <ApprovedEditNotice />}
                       {approvedEdit.error && <p style={{ fontSize: 12, color: '#FF8E8E', margin: 0 }}>{approvedEdit.error}</p>}
                     </div>
 

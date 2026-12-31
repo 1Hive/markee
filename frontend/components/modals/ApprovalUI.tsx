@@ -7,7 +7,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 import { formatDistanceToNowStrict } from 'date-fns'
-import { Check, Lock, Pencil } from 'lucide-react'
+import { AlertTriangle, Check, Lock, Pencil } from 'lucide-react'
 import { useActiveWallet } from '@/hooks/useActiveWallet'
 import { useWalletAuthFetch } from '@/hooks/useWalletAuthFetch'
 import { requestsKey } from '@/hooks/useApprovalGate'
@@ -41,6 +41,16 @@ export function ExpiryChip({ expiresAt }: { expiresAt: number }) {
     <span style={{ fontFamily: MONO, fontSize: 10.5, color: AMBER, whiteSpace: 'nowrap' }}>
       expires in {formatDistanceToNowStrict(expiresAt * 1000)}
     </span>
+  )
+}
+
+/** Under an approved message that is open for editing: a changed message has to be approved again. */
+export function ApprovedEditNotice() {
+  return (
+    <p role="note" style={{ display: 'flex', alignItems: 'center', gap: 6, margin: 0, fontSize: 12, color: AMBER, lineHeight: 1.45 }}>
+      <AlertTriangle size={13} aria-hidden style={{ flexShrink: 0 }} />
+      If you change your message, a Moderator needs to approve it again before you can buy.
+    </p>
   )
 }
 
