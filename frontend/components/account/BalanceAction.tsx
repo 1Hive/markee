@@ -20,6 +20,8 @@ import { useToast } from '@/components/account/Toast'
 
 const PRESETS = [25, 50, 75, 100]
 const LOW_RUNWAY = 7n * 86_400n
+// Below this a withdrawal all but ends the winning bids, so it takes a second click.
+const CONFIRM_RUNWAY = 3_600n
 const inputStyle: React.CSSProperties = { width: '100%', boxSizing: 'border-box', background: BG, border: `1px solid ${BORDER}`, borderRadius: 8, padding: '10px 12px', color: TEXT, fontSize: 13.5, outline: 'none', fontFamily: MONO }
 
 const toInput = (wei: bigint) => (wei > 0n ? formatEther(wei) : '')
@@ -42,17 +44,20 @@ export function BalanceAction({ mode, balance, netRate, hasWinningBids, onDone, 
   const { isLoading: confirming, isSuccess, isError: reverted, error: receiptError } = useTrackedReceipt({ hash, chainId: CANONICAL_CHAIN.id })
   const [amount, setAmount] = useState('')
   const [error, setError] = useState<string | null>(null)
+  const [armed, setArmed] = useState(false)
   const toast = useToast()
   const wrongChain = useIsWrongChain()
 
   const max = mode === 'deposit' ? maxDeposit(walletBalance?.value ?? 0n) : maxWithdraw(balance, netRate)
   const wei = parseEthInput(amount)
-  const tooMuch = mode === 'withdraw' ? wei > balance : !!walletBalance && wei > walletBalance.value
+  // A withdrawal is held to Max: past it, a shrinking balance can be short by the time it lands.
+  const tooMuch = mode === 'withdraw' ? wei > max : !!walletBalance && wei > walletBalance.value
   const bad = wei <= 0n || tooMuch
   const pct = percentOf(wei, max)
   const left = balance > wei ? balance - wei : 0n
   // Only a withdrawal shortens the runway, and only bids that are winning draw on it.
   const runwayLeft = mode === 'withdraw' && hasWinningBids && wei > 0n && !tooMuch ? runwayOf(left, netRate) : null
+  const needsConfirm = runwayLeft !== null && runwayLeft < CONFIRM_RUNWAY
 
   useEffect(() => {
     if (!isSuccess) return
@@ -69,6 +74,7 @@ export function BalanceAction({ mode, balance, netRate, hasWinningBids, onDone, 
   const go = async () => {
     if (bad) return
     if (wrongChain) { switchChain({ chainId: CANONICAL_CHAIN.id }); return }
+    if (needsConfirm && !armed) { setArmed(true); return }
     setError(null)
     try {
       setHash(mode === 'deposit'
@@ -79,7 +85,7 @@ export function BalanceAction({ mode, balance, netRate, hasWinningBids, onDone, 
     }
   }
 
-  const setPct = (p: number) => { setAmount(toInput(presetAmount(max, p))); setError(null) }
+  const setPct = (p: number) => { setAmount(toInput(presetAmount(max, p))); setError(null); setArmed(false) }
   const busy = isPending || confirming
   return (
     <div style={{ marginTop: 14, display: 'flex', flexDirection: 'column', gap: 10 }}>
@@ -90,7 +96,7 @@ export function BalanceAction({ mode, balance, netRate, hasWinningBids, onDone, 
             inputMode="decimal"
             disabled={busy}
             value={amount}
-            onChange={e => { const v = sanitizeDecimalInput(e.target.value); if (v === null) return; setAmount(v); setError(null) }}
+            onChange={e => { const v = sanitizeDecimalInput(e.target.value); if (v === null) return; setAmount(v); setError(null); setArmed(false) }}
             onKeyDown={e => { if (e.key === 'Enter' && !bad) go(); if (e.key === 'Escape') onCancel() }}
             placeholder={mode === 'deposit' ? 'Amount to deposit' : `Up to ${(Number(balance) / 1e18).toFixed(6)}`}
             style={{ ...inputStyle, paddingRight: 48, borderColor: amount && tooMuch ? 'rgba(255,138,155,0.5)' : BORDER }}
@@ -103,9 +109,9 @@ export function BalanceAction({ mode, balance, netRate, hasWinningBids, onDone, 
             <button
               disabled={bad}
               onClick={go}
-              style={{ background: PINK, color: BG, border: 'none', borderRadius: 8, padding: '0 16px', height: 38, fontSize: 13, fontWeight: 700, fontFamily: SANS, cursor: bad ? 'not-allowed' : 'pointer', opacity: bad ? 0.4 : 1 }}
+              style={{ background: armed ? 'transparent' : PINK, color: armed ? DANGER : BG, border: armed ? `1px solid ${DANGER}` : 'none', borderRadius: 8, padding: '0 16px', height: 38, fontSize: 13, fontWeight: 700, fontFamily: SANS, cursor: bad ? 'not-allowed' : 'pointer', opacity: bad ? 0.4 : 1 }}
             >
-              {wrongChain ? 'Switch to Base' : mode === 'deposit' ? 'Deposit' : 'Withdraw'}
+              {wrongChain ? 'Switch to Base' : mode === 'deposit' ? 'Deposit' : armed ? 'Withdraw anyway' : 'Withdraw'}
             </button>
           </>
         )}
@@ -149,7 +155,7 @@ export function BalanceAction({ mode, balance, netRate, hasWinningBids, onDone, 
           {left === 0n ? 'Your winning bids stop as soon as the balance is empty.' : `Leaves ${formatRunway(runwayLeft)} before your winning bids stop.`}
         </div>
       )}
-      {amount && tooMuch && <div style={{ fontSize: 12, color: DANGER, textAlign: 'right' }}>{mode === 'withdraw' ? 'More than your ETHx balance.' : 'More than the ETH in your wallet.'}</div>}
+      {amount && tooMuch && <div style={{ fontSize: 12, color: DANGER, textAlign: 'right' }}>{mode === 'withdraw' ? (wei > balance ? 'More than your ETHx balance.' : 'More than you can withdraw right now. Use Max.') : 'More than the ETH in your wallet.'}</div>}
       {error && <div style={{ fontSize: 12, color: DANGER, textAlign: 'right' }}>{error}</div>}
     </div>
   )

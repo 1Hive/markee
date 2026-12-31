@@ -250,7 +250,7 @@ export function YourBalance({ wallet, snapshot: data, failed: snapshotFailed, et
   const figures = balanceFigures(earnings, data)
   const flowing = useFlowingAmount(figures?.balance ?? 0n, figures?.at ?? 0, figures?.netRate ?? 0n)
   const balance = flowing > 0n ? flowing : 0n
-  const ticked = figures ? balanceAt(figures, now / 1000 - figures.at) : 0n
+  const ticked = figures ? balanceAt(figures, Math.floor(now / 1000) - figures.at) : 0n
 
   const streams = data?.streams ?? []
   const legacy = data?.legacyStreams ?? []
@@ -396,7 +396,7 @@ export function YourBalance({ wallet, snapshot: data, failed: snapshotFailed, et
                 empty={earnings ? 'No Markee pays this wallet yet.' : 'Could not load earnings.'}
                 footer={unpaid > 0 ? `${unpaid} more ${unpaid === 1 ? 'Markee pays' : 'Markees pay'} this wallet once a message is winning.` : undefined}
               >
-                {earningBoards.map(b => <EarningRow key={b.boardAddress} board={b} at={earnings!.at} ethPrice={ethPrice} />)}
+                {earnings ? earningBoards.map(b => <EarningRow key={b.boardAddress} board={b} at={earnings.at} ethPrice={ethPrice} />) : []}
               </ListColumn>
               <ListColumn
                 title="Bidding On"
