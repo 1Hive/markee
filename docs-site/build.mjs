@@ -83,6 +83,14 @@ function render(page, pages, single, links) {
 
   const md = new Marked({ gfm: true })
   md.use({
+    tokenizer: {
+      // After an inline <code>, <pre>, <kbd> or <script> tag, marked emits later text unescaped.
+      // Clear that state so the default tokenizer (return false) escapes it.
+      inlineText() {
+        this.lexer.state.inRawBlock = false
+        return false
+      },
+    },
     renderer: {
       // Pages come from pull requests, so raw HTML is shown as text and never run.
       html({ text }) {
@@ -126,6 +134,15 @@ function render(page, pages, single, links) {
   const parts = html.replace(/<div class="code-bar">.*?<\/div>/g, '').split(/<h[1-6] id="[^"]*">.*?<\/h[1-6]>/s)
   parts.forEach((part, i) => { if (sections[i]) sections[i].text = plain(part.replace(/<\/(p|li|td|th|div|b)>/g, ' ')).replace(/\s+/g, ' ').trim() })
   return { ...page, html, toc, sections }
+}
+
+// Fails the build if a page could put live markup on the site, for example after a marked upgrade.
+function checkEscaping() {
+  const body = ['code', 'pre', 'kbd', 'script']
+    .flatMap(tag => [`a <${tag}> <meta http-equiv="refresh" `, `a <${tag}> <img/src=x onerror=alert(1)>`, `[a <${tag}> <meta x ](https://example.com)`])
+    .join('\n\n')
+  const { html } = render({ file: 'escaping-check.md', key: 'check', body }, [], false, [])
+  if (/<(meta|img|script)\b/i.test(html)) throw new Error('raw HTML in a page is no longer escaped')
 }
 
 const MIME = { '.html': 'text/html', '.css': 'text/css', '.js': 'text/javascript', '.json': 'application/json', '.png': 'image/png', '.jpg': 'image/jpeg', '.webp': 'image/webp', '.svg': 'image/svg+xml' }
@@ -182,6 +199,7 @@ ${inner}
 // ── Build ───────────────────────────────────────────────────────────────────
 
 export function build({ single = false } = {}) {
+  checkEscaping()
   const groups = parseSummary()
   for (const g of groups) g.pages = g.pages.map(loadPage)
   const flat = groups.flatMap(g => g.pages)
