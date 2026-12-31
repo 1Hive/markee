@@ -2,29 +2,23 @@
 
 import { useMessageModeration } from '@/hooks/useMessageModeration'
 
-// Buyer Hub: the Stream Balance card (ETHx that pays for Rent bids, with inline Deposit/Withdraw)
-// and the Your Messages table (every message the wallet owns or has funded).
+// Buyer Hub: the Your Messages table (every message the wallet owns or has funded) and Best Buys.
+// The balance card both hubs share lives in YourBalance.tsx.
 
 import { useCallback, useEffect, useMemo, useState } from 'react'
-import { useAccount, useBalance, useSwitchChain } from 'wagmi'
+import { useSwitchChain } from 'wagmi'
 import { useIsWrongChain } from '@/hooks/useIsWrongChain'
 import { useSponsoredWriteContract } from '@/hooks/useSponsoredWriteContract'
 import { useTrackedReceipt } from '@/hooks/useTrackedReceipt'
-import { StreamingLeaderboardABI } from '@/lib/contracts/abis'
 import { type Address, type Hex } from 'viem'
 import { ChevronDown } from 'lucide-react'
 import { StrategyBadge } from '@/components/StrategyBadge'
 import { ownedMessageSpend } from '@/lib/account/spend'
 import { ModeratedContent, FlagButton } from '@/components/moderation'
-import type { DepositManagerDeposit, DepositManagerStream } from '@/components/modals/DepositManagerModal'
-import { parseEthInput, sanitizeDecimalInput } from '@/components/modals/StreamUI'
 import { CANONICAL_CHAIN, CANONICAL_CHAIN_ID } from '@/lib/contracts/addresses'
 import { TopDawgPartnerStrategyABI } from '@/lib/contracts/abis'
-import { STREAMING_BASE, ETHX_WRAP_ABI, formatRunway, runwaySeconds } from '@/lib/superfluid/streaming'
-import { LEGACY_STREAMS_NOTE, StopLegacyStream } from '@/components/account/StopLegacyStream'
-import { ConnectRefunds } from '@/components/account/ConnectRefunds'
 import { formatTransactionError, formatReceiptError } from '@/lib/transactionErrors'
-import { MONO, PINK, GREEN, BG, BG2, TEXT, TEXT2, MUTED, BORDER, SANS, AMBER, DANGER, CARD_BG, PURPLE } from '@/lib/design-tokens'
+import { MONO, PINK, GREEN, BG, BG2, TEXT, TEXT2, MUTED, BORDER, SANS, DANGER, CARD_BG } from '@/lib/design-tokens'
 import type { BestBuy, FundedMessage, MyMessage } from '@/components/account/types'
 import { PanelHead, SECONDS_PER_MONTH, SegToggle, WalletPending, fmtCount, fmtWeiUsd, isUserRejection } from '@/components/account/primitives'
 import { PlatformGlyph, messageShownOn } from '@/components/account/sites'
@@ -35,284 +29,6 @@ import { formatDuration } from '@/components/board-detail/shared'
 const label: React.CSSProperties = { fontFamily: MONO, fontSize: 10.5, fontWeight: 600, letterSpacing: 1.6, textTransform: 'uppercase', color: MUTED }
 const inputStyle: React.CSSProperties = { width: '100%', boxSizing: 'border-box', background: BG, border: `1px solid ${BORDER}`, borderRadius: 8, padding: '10px 12px', color: TEXT, fontSize: 13.5, outline: 'none', fontFamily: MONO }
 const OVERTAKE_INCREMENT = 1_000_000_000_000_000n
-const TWELVE_MONTHS = SECONDS_PER_MONTH * 12n
-
-// ── Stream Balance ────────────────────────────────────────────────────────────
-export interface StreamSnapshot {
-  ethxBalanceRaw: string
-  streams: DepositManagerStream[]
-  /** Streams still open on migrated boards' legacy originals; offered only to stop. */
-  legacyStreams?: DepositManagerStream[]
-  deposits?: DepositManagerDeposit[]
-  at: number
-}
-
-function ReclaimDeposit({ deposit, onDone }: { deposit: DepositManagerDeposit; onDone: () => void }) {
-  const { switchChain } = useSwitchChain()
-  const { writeContractAsync, isPending } = useSponsoredWriteContract()
-  const [hash, setHash] = useState<Hex | undefined>()
-  const { isLoading: confirming, isSuccess, isError: reverted, error: receiptError } = useTrackedReceipt({ hash, chainId: CANONICAL_CHAIN.id })
-  const [error, setError] = useState<string | null>(null)
-  const toast = useToast()
-  const reclaimable = BigInt(deposit.reclaimableRaw)
-  const held = BigInt(deposit.depositRaw)
-  const wrongChain = useIsWrongChain()
-
-  useEffect(() => {
-    if (!isSuccess) return
-    toast(`Returned ${(Number(reclaimable) / 1e18).toFixed(6)} ETHx from ${deposit.boardName}`)
-    onDone()
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [isSuccess])
-
-  useEffect(() => {
-    if (reverted && hash) setError(formatReceiptError(receiptError, 'BuyerHub.ReclaimDeposit.receipt'))
-  }, [reverted, hash, receiptError])
-
-  const go = async () => {
-    if (wrongChain) { switchChain({ chainId: CANONICAL_CHAIN.id }); return }
-    setError(null)
-    try {
-      setHash(await writeContractAsync({ address: deposit.boardAddress as Address, abi: StreamingLeaderboardABI, functionName: 'withdrawDeposit', chainId: CANONICAL_CHAIN.id }))
-    } catch (e) {
-      if (!isUserRejection(e)) setError(formatTransactionError(e))
-    }
-  }
-
-  const busy = isPending || confirming
-  return (
-    <div style={{ padding: '10px 18px', borderTop: `1px solid ${BORDER}` }}>
-      <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
-        <div style={{ flex: 1, minWidth: 0 }}>
-          <div style={{ fontSize: 13, color: TEXT, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{deposit.boardName}</div>
-          <div style={{ fontFamily: MONO, fontSize: 11.5, color: MUTED }}>
-            {(Number(held) / 1e18).toFixed(6)} ETHx held{reclaimable < held ? `, ${(Number(reclaimable) / 1e18).toFixed(6)} free` : ''}
-          </div>
-        </div>
-        {busy ? <WalletPending label={isPending ? 'Confirm in wallet…' : 'Confirming…'} /> : (
-          <button
-            disabled={reclaimable === 0n}
-            onClick={go}
-            title={reclaimable === 0n ? 'A live stream on this board still needs all of it' : undefined}
-            style={{ background: 'transparent', color: reclaimable === 0n ? MUTED : TEXT2, border: `1px solid ${BORDER}`, borderRadius: 8, padding: '0 14px', height: 34, fontSize: 12.5, fontWeight: 600, fontFamily: SANS, cursor: reclaimable === 0n ? 'not-allowed' : 'pointer', whiteSpace: 'nowrap' }}
-          >
-            {wrongChain ? 'Switch to Base' : 'Reclaim'}
-          </button>
-        )}
-      </div>
-      {error && <div style={{ fontSize: 12, color: DANGER, marginTop: 6, textAlign: 'right' }}>{error}</div>}
-    </div>
-  )
-}
-
-export function useStreamSnapshot(activeAddress: string | undefined, refreshKey: number) {
-  const [snapshot, setSnapshot] = useState<StreamSnapshot | null>(null)
-  const [failed, setFailed] = useState(false)
-  useEffect(() => {
-    if (!activeAddress) return
-    let cancelled = false
-    setFailed(false)
-    fetch(`/api/streaming/deposit-manager?wallet=${activeAddress}${refreshKey ? '&bust=1' : ''}`, { cache: 'no-store' })
-      .then(r => r.ok ? r.json() : Promise.reject(new Error(`HTTP ${r.status}`)))
-      .then(d => { if (!cancelled) setSnapshot({ ...d, at: Date.now() }) })
-      .catch(() => { if (!cancelled) setFailed(true) })
-    return () => { cancelled = true }
-  }, [activeAddress, refreshKey])
-  return { snapshot, failed }
-}
-
-// What the balance drains at: every winning stream, including any left open on a legacy board.
-export function winningRate(snapshot: StreamSnapshot | null): bigint {
-  return [...(snapshot?.streams ?? []), ...(snapshot?.legacyStreams ?? [])].filter(s => s.isTop).reduce((s, x) => s + BigInt(x.rateRaw), 0n)
-}
-
-function BalanceAction({ mode, balance, onDone, onCancel }: { mode: 'deposit' | 'withdraw'; balance: bigint; onDone: () => void; onCancel: () => void }) {
-  const { address } = useAccount()
-  const { switchChain } = useSwitchChain()
-  const { data: walletBalance } = useBalance({ address: address as Address | undefined, chainId: CANONICAL_CHAIN.id })
-  const { writeContractAsync, isPending } = useSponsoredWriteContract()
-  const [hash, setHash] = useState<Hex | undefined>()
-  const { isLoading: confirming, isSuccess, isError: reverted, error: receiptError } = useTrackedReceipt({ hash, chainId: CANONICAL_CHAIN.id })
-  const [amount, setAmount] = useState('')
-  const [error, setError] = useState<string | null>(null)
-  const toast = useToast()
-  const wei = parseEthInput(amount)
-  const tooMuch = mode === 'withdraw' ? wei > balance : !!walletBalance && wei > walletBalance.value
-  const bad = wei <= 0n || tooMuch
-  const wrongChain = useIsWrongChain()
-
-  useEffect(() => {
-    if (!isSuccess) return
-    toast(`${mode === 'deposit' ? 'Deposited' : 'Withdrew'} ${amount} ETH`)
-    onDone()
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [isSuccess])
-
-  // A reverted tx otherwise just re-enables the button with no error.
-  useEffect(() => {
-    if (reverted && hash) setError(formatReceiptError(receiptError, 'BuyerHub.BalanceAction.receipt'))
-  }, [reverted, hash, receiptError])
-
-  const go = async () => {
-    if (bad) return
-    if (wrongChain) { switchChain({ chainId: CANONICAL_CHAIN.id }); return }
-    setError(null)
-    try {
-      setHash(mode === 'deposit'
-        ? await writeContractAsync({ address: STREAMING_BASE.ethx as Address, abi: ETHX_WRAP_ABI, functionName: 'upgradeByETH', value: wei, chainId: CANONICAL_CHAIN.id })
-        : await writeContractAsync({ address: STREAMING_BASE.ethx as Address, abi: ETHX_WRAP_ABI, functionName: 'downgradeToETH', args: [wei], chainId: CANONICAL_CHAIN.id }))
-    } catch (e) {
-      if (!isUserRejection(e)) setError(formatTransactionError(e))
-    }
-  }
-
-  const busy = isPending || confirming
-  return (
-    <div style={{ marginTop: 14 }}>
-      <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap', justifyContent: 'flex-end' }}>
-        <span style={{ position: 'relative', flex: '1 1 200px' }}>
-          <input
-            autoFocus
-            inputMode="decimal"
-            disabled={busy}
-            value={amount}
-            onChange={e => { const v = sanitizeDecimalInput(e.target.value); if (v === null) return; setAmount(v); setError(null) }}
-            onKeyDown={e => { if (e.key === 'Enter' && !bad) go(); if (e.key === 'Escape') onCancel() }}
-            placeholder={mode === 'deposit' ? 'Amount to deposit' : `Up to ${(Number(balance) / 1e18).toFixed(6)}`}
-            style={{ ...inputStyle, paddingRight: 48, borderColor: amount && tooMuch ? 'rgba(255,138,155,0.5)' : BORDER }}
-          />
-          <span style={{ position: 'absolute', right: 12, top: '50%', transform: 'translateY(-50%)', fontFamily: MONO, fontSize: 11, color: MUTED }}>ETH</span>
-        </span>
-        {busy ? <WalletPending label={isPending ? 'Confirm in wallet…' : 'Confirming…'} /> : (
-          <>
-            <button onClick={onCancel} style={{ background: 'transparent', border: 'none', color: TEXT2, fontSize: 13, fontWeight: 600, fontFamily: SANS, cursor: 'pointer', padding: '0 6px', height: 38 }}>Cancel</button>
-            <button
-              disabled={bad}
-              onClick={go}
-              style={{ background: PINK, color: BG, border: 'none', borderRadius: 8, padding: '0 16px', height: 38, fontSize: 13, fontWeight: 700, fontFamily: SANS, cursor: bad ? 'not-allowed' : 'pointer', opacity: bad ? 0.4 : 1 }}
-            >
-              {wrongChain ? 'Switch to Base' : mode === 'deposit' ? 'Deposit' : 'Withdraw'}
-            </button>
-          </>
-        )}
-      </div>
-      {amount && tooMuch && <div style={{ fontSize: 12, color: DANGER, marginTop: 8, textAlign: 'right' }}>{mode === 'withdraw' ? 'More than your ETHx balance.' : 'More than the ETH in your wallet.'}</div>}
-      {error && <div style={{ fontSize: 12, color: DANGER, marginTop: 8, textAlign: 'right' }}>{error}</div>}
-    </div>
-  )
-}
-
-export function StreamBalanceCard({ snapshot: data, failed, ethPrice, onRetry, onChanged }: {
-  snapshot: StreamSnapshot | null
-  failed: boolean
-  ethPrice: number | null
-  onRetry: () => void
-  onChanged: () => void
-}) {
-  const [now, setNow] = useState(() => Date.now())
-  const [mode, setMode] = useState<'deposit' | 'withdraw' | null>(null)
-  const snapshotAt = data?.at ?? now
-
-  useEffect(() => {
-    const id = setInterval(() => setNow(Date.now()), 1000)
-    return () => clearInterval(id)
-  }, [])
-
-  const streams = data?.streams ?? []
-  const winning = streams.filter(s => s.isTop)
-  // Winning streams left on old boards: shown beside the count, since Streaming Now includes them.
-  const legacyWinning = (data?.legacyStreams ?? []).filter(s => s.isTop).length
-  const liveRate = winningRate(data)
-  // An old-board stream whose rate couldn't be read drains the balance too, so the runway is at most
-  // what's shown.
-  const rateUnknown = (data?.legacyStreams ?? []).some(s => s.rateUnknown)
-  // Everything the wallet is streaming, old boards included, so it's never below Streaming Now.
-  const totalRate = [...streams, ...(data?.legacyStreams ?? [])].reduce((s, x) => s + BigInt(x.rateRaw), 0n)
-  const balanceRaw = data ? BigInt(data.ethxBalanceRaw) : 0n
-  const drained = liveRate * BigInt(Math.max(0, Math.floor((now - snapshotAt) / 1000)))
-  const balance = balanceRaw > drained ? balanceRaw - drained : 0n
-  const runway = runwaySeconds(balance, liveRate)
-  const pct = liveRate > 0n ? Math.min(100, Number((runway * 10_000n) / TWELVE_MONTHS) / 100) : 0
-  const low = liveRate > 0n && runway < 7n * 86_400n
-  const perMo = (rate: bigint, color: string) => (
-    <span style={{ fontSize: 14, fontWeight: 700, color, whiteSpace: 'nowrap' }}>
-      {fmtWeiUsd(rate * SECONDS_PER_MONTH, ethPrice)}<span style={{ fontSize: 11.5, fontWeight: 500, color: MUTED }}>/mo</span>
-    </span>
-  )
-
-  return (
-    <section style={{ background: CARD_BG, border: `1px solid ${BORDER}`, borderRadius: 14, overflow: 'hidden' }}>
-      <PanelHead label="Stream Balance" sub="Pays for your Rent bids while they're winning." />
-      {data && <ConnectRefunds streams={[...streams, ...(data.legacyStreams ?? [])]} onDone={onChanged} />}
-      {failed && !data ? (
-        <div style={{ padding: '16px 18px', display: 'flex', alignItems: 'center', gap: 12, fontSize: 13, color: DANGER }}>
-          Could not load your stream balance.
-          <button onClick={onRetry} style={{ background: 'transparent', color: TEXT2, border: `1px solid ${BORDER}`, borderRadius: 8, padding: '0 12px', height: 32, fontSize: 12.5, fontWeight: 600, fontFamily: SANS, cursor: 'pointer' }}>Retry</button>
-        </div>
-      ) : (
-        <div style={{ padding: '16px 18px' }}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 20, flexWrap: 'wrap' }}>
-            <div style={{ flex: '1 1 160px' }}>
-              <div style={label}>Balance</div>
-              {data
-                ? <div style={{ fontFamily: MONO, fontSize: 22, fontWeight: 700, color: TEXT, marginTop: 4 }}>{(Number(balance) / 1e18).toFixed(6)} <span style={{ fontSize: 12, color: MUTED, fontWeight: 500 }}>ETHx</span></div>
-                : <div className="skeleton" style={{ width: 140, height: 24, marginTop: 6, background: 'rgba(138,143,191,0.08)', borderRadius: 6 }} />}
-            </div>
-            <div style={{ flex: '1 1 160px' }}>
-              <div style={label}>Runs Out In</div>
-              {data
-                ? <div style={{ fontFamily: MONO, fontSize: 15, fontWeight: 700, color: low ? AMBER : TEXT, marginTop: 6, fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap' }}>{liveRate > 0n ? `${rateUnknown ? 'Under ' : ''}${formatRunway(runway)}` : rateUnknown ? 'Unknown' : 'Not streaming'}</div>
-                : <div className="skeleton" style={{ width: 120, height: 18, marginTop: 8, background: 'rgba(138,143,191,0.08)', borderRadius: 6 }} />}
-            </div>
-            {!mode && (
-              <div style={{ display: 'flex', gap: 8 }}>
-                <button className="acct-btn-lg" onClick={() => setMode('deposit')} style={{ background: PINK, color: BG, border: 'none', borderRadius: 8, padding: '0 16px', height: 38, fontSize: 13, fontWeight: 700, cursor: 'pointer', fontFamily: SANS, whiteSpace: 'nowrap' }}>Deposit</button>
-                <button className="acct-btn-lg" disabled={!data} onClick={() => setMode('withdraw')} style={{ background: 'transparent', color: TEXT2, border: `1px solid ${BORDER}`, borderRadius: 8, padding: '0 14px', height: 38, fontSize: 13, fontWeight: 600, cursor: data ? 'pointer' : 'not-allowed', fontFamily: SANS, whiteSpace: 'nowrap' }}>Withdraw</button>
-              </div>
-            )}
-          </div>
-          <div style={{ height: 6, borderRadius: 99, background: 'rgba(138,143,191,0.15)', marginTop: 14, overflow: 'hidden' }}>
-            <div style={{ width: `${pct}%`, height: '100%', borderRadius: 99, background: `linear-gradient(90deg, ${PINK}, ${PURPLE})`, transition: 'width 400ms ease' }} />
-          </div>
-          {mode && <BalanceAction key={mode} mode={mode} balance={balance} onCancel={() => setMode(null)} onDone={() => { setMode(null); onChanged() }} />}
-        </div>
-      )}
-      {(data?.deposits ?? []).length > 0 && (
-        <div style={{ borderTop: `1px solid ${BORDER}` }}>
-          <div style={{ padding: '12px 18px 2px' }}>
-            <div style={label}>Held by boards</div>
-            <div style={{ fontSize: 12, color: TEXT2, marginTop: 4, lineHeight: 1.5 }}>Each stream leaves a small safety deposit on its board. What no live stream needs can come back to your wallet.</div>
-          </div>
-          {data!.deposits!.map(d => <ReclaimDeposit key={d.boardAddress} deposit={d} onDone={onChanged} />)}
-        </div>
-      )}
-      {(data?.legacyStreams ?? []).length > 0 && (
-        <div style={{ borderTop: `1px solid ${BORDER}` }}>
-          <div style={{ padding: '12px 18px 2px' }}>
-            <div style={label}>Streams on old boards</div>
-            <div style={{ fontSize: 12, color: TEXT2, marginTop: 4, lineHeight: 1.5 }}>{LEGACY_STREAMS_NOTE}</div>
-          </div>
-          {data!.legacyStreams!.map(st => <StopLegacyStream key={`${st.boardAddress}-${st.markeeAddress}`} stream={st} onDone={onChanged} />)}
-        </div>
-      )}
-      {(streams.length > 0 || (data?.legacyStreams ?? []).length > 0) && (
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(130px, 1fr))', borderTop: `1px solid ${BORDER}` }}>
-          {[
-            { l: 'Streaming Now', v: <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>{liveRate > 0n && <PulseDot />}{perMo(liveRate, liveRate > 0n ? GREEN : TEXT2)}</span> },
-            { l: 'Winning', v: <span style={{ fontFamily: MONO, fontSize: 15, fontWeight: 700, color: TEXT }}>{winning.length}{legacyWinning > 0 && <span style={{ fontSize: 11.5, fontWeight: 500, color: MUTED }}> + {legacyWinning} old</span>}</span> },
-            { l: 'Monthly Bid Total', v: perMo(totalRate, TEXT) },
-            { l: 'Rent Bids', v: <span style={{ fontFamily: MONO, fontSize: 15, fontWeight: 700, color: TEXT }}>{streams.length}</span> },
-          ].map((c, i) => (
-            <div key={c.l} style={{ padding: '12px 18px', borderLeft: i ? `1px solid ${BORDER}` : 'none' }}>
-              <div style={label}>{c.l}</div>
-              <div style={{ marginTop: 6, display: 'flex' }}>{c.v}</div>
-            </div>
-          ))}
-        </div>
-      )}
-    </section>
-  )
-}
 
 // ── Your Messages ─────────────────────────────────────────────────────────────
 // What it costs to take a board's top spot, as the marketplace's price button shows it: the top
@@ -341,7 +57,7 @@ interface MsgRow {
   inactive: boolean
 }
 
-function SortTh({ k, label: text, sort, onSort }: { k: MsgSortKey; label: string; sort: { k: MsgSortKey | null; dir: 'asc' | 'desc' }; onSort: (k: MsgSortKey) => void }) {
+export function SortTh<K extends string>({ k, label: text, sort, onSort }: { k: K; label: string; sort: { k: K | null; dir: 'asc' | 'desc' }; onSort: (k: K) => void }) {
   const on = sort.k === k
   return (
     <button

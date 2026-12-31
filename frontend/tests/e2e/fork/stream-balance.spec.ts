@@ -1,12 +1,13 @@
 import { test, expect } from '@playwright/test'
 import { TX_TIMEOUT, isolateChain } from './support'
 
-// The Buyer Hub's Stream Balance card: wrapping ETH into ETHx and back, inline.
+// The Your Balance card on the Buyer Hub: wrapping ETH into ETHx and back, inline.
 isolateChain()
 
 async function openStreamBalance(page: import('@playwright/test').Page) {
   await page.goto('/account?section=buyer')
-  await expect(page.getByText('Runs Out In')).toBeVisible({ timeout: TX_TIMEOUT })
+  // Withdraw is enabled once the balance has loaded.
+  await expect(page.getByRole('region', { name: 'Your Balance' }).getByRole('button', { name: 'Withdraw', exact: true })).toBeEnabled({ timeout: TX_TIMEOUT })
 }
 
 test('deposit ETH as ETHx', async ({ page }) => {
@@ -50,7 +51,8 @@ test('shows a migrated board’s legacy stream with Stop as its only action', as
 
   await openStreamBalance(page)
   await expect(page.getByText('Streams on old boards', { exact: true })).toBeVisible()
-  await expect(page.getByText('+ 1 old', { exact: true })).toBeVisible()
+  // Under both Total Bids and Winning Bids.
+  await expect(page.getByText('+ 1 old', { exact: true })).toHaveCount(2)
   const row = page.getByText(oldBoardName, { exact: true }).locator('../..')
   await expect(row.getByText('A stream left on the original')).toBeVisible()
   await expect(row.getByRole('button')).toHaveCount(1)

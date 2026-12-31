@@ -48,6 +48,9 @@ export interface DepositManagerStream {
   rank: number
   isTop: boolean
   rateRaw: string
+  /** The board's #1 Markee's rate (all its backers together), the bid to beat. Absent when the
+   *  ranking read failed. */
+  topRateRaw?: string
   /** On a migrated board's legacy original: offered only to stop, never to fund (see legacyStreams). */
   legacy?: boolean
   /** The flow rate read failed; rateRaw is 0 and means unknown. */
@@ -179,7 +182,9 @@ export async function GET(request: NextRequest) {
       if (rateResults.some(r => r?.status !== 'success')) failed('flow rate read')
 
       streams = backed.map(({ l, backer }, i) => {
-        const addrs = (topResults[i]?.result as [string[], bigint[]] | undefined)?.[0] ?? []
+        const top = topResults[i]?.result as [string[], bigint[]] | undefined
+        const addrs = top?.[0] ?? []
+        const topRate = top?.[1]?.[0]
         const idx = addrs.findIndex(a => a.toLowerCase() === backer.toLowerCase())
         const rank = idx !== -1 ? idx + 1 : 0
         return {
@@ -192,6 +197,7 @@ export async function GET(request: NextRequest) {
           rank,
           isTop: rank === 1,
           rateRaw: ((rateResults[i]?.result as bigint | undefined) ?? 0n).toString(),
+          ...(topRate !== undefined ? { topRateRaw: topRate.toString() } : {}),
           // The rate couldn't be read. A legacy stream is still listed (backerMarkee says it exists),
           // so it can always be stopped; stopping doesn't need the rate.
           ...(rateResults[i]?.status === 'success' ? {} : { rateUnknown: true }),

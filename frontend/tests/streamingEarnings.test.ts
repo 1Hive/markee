@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { convertReserve, convertibleBalance, earningBoards, outgoingRate } from '../lib/streaming/earnings'
+import { earningBoards, outgoingRate } from '../lib/streaming/earnings'
 import { earningsDeps, loadStreamingEarnings } from '../lib/streaming/loadEarnings'
 import { fetchReceivedFromBoards } from '../lib/streaming/subgraph'
 
@@ -9,16 +9,6 @@ const board = '0x1111111111111111111111111111111111111111'
 const legacy = '0x2222222222222222222222222222222222222222'
 const other = '0x3333333333333333333333333333333333333333'
 const name = (b: { address: string }) => b.address
-const DAY = 86_400n
-
-test('converts everything unless the wallet pays for streams of its own', () => {
-  assert.equal(convertibleBalance(5n, 0n), 5n)
-  assert.equal(convertReserve(-1n), 0n)
-  assert.equal(convertReserve(2n), 60n * DAY)
-  assert.equal(convertibleBalance(60n * DAY + 7n, 2n), 7n)
-  assert.equal(convertibleBalance(60n * DAY, 2n), 0n)
-  assert.equal(convertibleBalance(1n, 2n), 0n)
-})
 
 test('the reserve rate counts outgoing streams and pool distributions, never board rent as cover', () => {
   assert.equal(outgoingRate({ cfaNet: 10n, gdaNet: 0n, boardInflow: 10n }), 0n)

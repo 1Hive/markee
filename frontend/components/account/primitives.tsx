@@ -29,10 +29,10 @@ export function fmtWeiUsd(wei: bigint, ethPrice: number | null): string {
   return ethPrice ? formatUsd(eth * ethPrice) : `${eth.toFixed(3).replace(/\.?0+$/, '')} ETH`
 }
 
-export function PanelHead({ label, n, sub, children }: { label: string; n?: number; sub?: string; children?: React.ReactNode }) {
+export function PanelHead({ label, n, sub, info, children }: { label: string; n?: number; sub?: string; info?: React.ReactNode; children?: React.ReactNode }) {
   return (
     <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap', padding: '15px 18px', minHeight: 56, boxSizing: 'border-box', borderBottom: '1px solid rgba(138,143,191,0.18)', background: 'rgba(138,143,191,0.05)' }}>
-      <span style={{ fontFamily: MONO, fontSize: 11.5, fontWeight: 700, letterSpacing: 1.6, textTransform: 'uppercase', color: LAVENDER }}>{label}</span>
+      <span style={{ fontFamily: MONO, fontSize: 11.5, fontWeight: 700, letterSpacing: 1.6, textTransform: 'uppercase', color: LAVENDER, display: 'inline-flex', alignItems: 'center' }}>{label}{info}</span>
       {n != null && <span style={{ fontFamily: MONO, fontSize: 11, color: LAVENDER, background: 'rgba(180,172,247,0.12)', borderRadius: 99, padding: '1px 8px' }}>{n}</span>}
       {sub && <span style={{ fontSize: 12.5, color: MUTED }}>{sub}</span>}
       {children && <span style={{ flex: 1 }} />}

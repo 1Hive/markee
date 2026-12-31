@@ -245,6 +245,19 @@ body.page-hidden .starfield-bg::after { animation-play-state: paused; }
 .acct-more:hover{border-color:rgba(248,151,254,0.4)!important;color:#EDEEFF!important;background:rgba(138,143,191,0.05)!important}
 .acct-icon-btn:hover{border-color:rgba(248,151,254,0.45)!important}
 .acct-btn-lg{min-height:38px}
+/* Your Balance: sized by the card, not the viewport, since the hub sidebar changes its width. */
+.bal-card{container-type:inline-size}
+.bal-form{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.3fr) auto;gap:16px;align-items:start}
+.bal-bids{display:grid;grid-template-columns:repeat(4,minmax(0,1fr))}
+.bal-bids>div+div{border-left:1px solid rgba(138,143,191,0.18)}
+@container (max-width:640px){
+  .bal-form{grid-template-columns:minmax(0,1fr)}
+  .bal-form-actions{justify-content:stretch!important}
+  .bal-form-actions>*{flex:1}
+  .bal-bids{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .bal-bids>div:nth-child(odd){border-left:none}
+  .bal-bids>div:nth-child(n+3){border-top:1px solid rgba(138,143,191,0.18)}
+}
 @media (hover:none){.acct-row .acct-hover{opacity:1}}
 @media (max-width:900px){
   .acct-layout{grid-template-columns:minmax(0,1fr);gap:20px}
