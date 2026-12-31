@@ -1675,6 +1675,7 @@ function AccountDashboard() {
                     ethPrice={ethPrice}
                     onRetry={() => setStreamBalanceKey(k => k + 1)}
                     onChanged={() => setStreamBalanceKey(k => k + 1)}
+                    withBids
                   />
 
                   {isLoadingMessages || isLoadingFunded || myMessages.length > 0 || fundedMessages.length > 0 ? (

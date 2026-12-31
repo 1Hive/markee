@@ -2,8 +2,8 @@
 
 // Your Balance: the wallet's ETHx, which For Rent boards stream rent into and the wallet's Rent bids
 // stream out of. The same card on the Creator Hub and the Buyer Hub: what is coming in and going out,
-// inline Deposit / Withdraw, bid figures when the wallet bids, and a collapsed list of the Markees
-// behind both flows.
+// and inline Deposit / Withdraw. On the Buyer Hub it is followed by Your Bids: the bid figures, the
+// runway, and a collapsed list of the bids.
 
 import { useEffect, useState } from 'react'
 import Link from 'next/link'
@@ -19,9 +19,9 @@ import { StreamingLeaderboardABI } from '@/lib/contracts/abis'
 import { CANONICAL_CHAIN } from '@/lib/contracts/addresses'
 import { formatRunway } from '@/lib/superfluid/streaming'
 import { balanceAt, balanceFigures, runwayOf, type BalanceSnapshot } from '@/lib/streaming/balance'
-import type { EarningBoard, StreamingEarnings } from '@/lib/streaming/earnings'
+import type { StreamingEarnings } from '@/lib/streaming/earnings'
 import { formatTransactionError, formatReceiptError } from '@/lib/transactionErrors'
-import { AMBER, BG, BORDER, CARD_BG, DANGER, GREEN, MONO, MUTED, PINK, PURPLE, SANS, TEXT, TEXT2 } from '@/lib/design-tokens'
+import { AMBER, BG, BLUE, BORDER, CARD_BG, DANGER, GREEN, MONO, MUTED, PINK, PURPLE, SANS, TEXT, TEXT2 } from '@/lib/design-tokens'
 import type { DepositManagerDeposit, DepositManagerStream } from '@/components/modals/DepositManagerModal'
 import { InfoTip } from '@/components/modals/StreamUI'
 import { PanelHead, SECONDS_PER_MONTH, WalletPending, fmtWeiUsd, isUserRejection } from '@/components/account/primitives'
@@ -209,22 +209,6 @@ const nameStyle: React.CSSProperties = { display: 'block', fontSize: 13.5, fontW
 const subStyle: React.CSSProperties = { fontFamily: MONO, fontSize: 11, color: MUTED, marginTop: 2, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }
 const quiet: React.CSSProperties = { fontSize: 12.5, color: MUTED, whiteSpace: 'nowrap' }
 
-function EarningRow({ board, at, ethPrice }: { board: EarningBoard; at: number; ethPrice: number | null }) {
-  const rate = BigInt(board.rateRaw)
-  const earned = useFlowingAmount(BigInt(board.earnedRaw ?? '0'), at, board.earnedRaw === null ? 0n : rate)
-  return (
-    <div style={rowStyle(rate > 0n ? GREEN : null)}>
-      <div style={{ flex: 1, minWidth: 0 }}>
-        <Link href={`/markee/${board.boardAddress}`} style={nameStyle}>{board.boardName}</Link>
-        <div style={subStyle} title="Streamed to you by this Markee so far">{board.earnedRaw === null ? '-' : `${formatLiveEth(earned, 6)} ETHx earned`}</div>
-      </div>
-      {rate > 0n
-        ? <PerMonth rate={rate} ethPrice={ethPrice} color={GREEN} sign="+" />
-        : <span style={quiet}>{board.isBeneficiary ? 'No winning message' : 'No longer pays you'}</span>}
-    </div>
-  )
-}
-
 function PayingRow({ stream, ethPrice }: { stream: DepositManagerStream; ethPrice: number | null }) {
   const rate = BigInt(stream.rateRaw)
   const status = stream.isTop ? 'Winning'
@@ -243,38 +227,79 @@ function PayingRow({ stream, ethPrice }: { stream: DepositManagerStream; ethPric
   )
 }
 
-function ListColumn({ title, color, total, ethPrice, sign, children, empty, footer }: {
-  title: string; color: string; total: bigint; ethPrice: number | null; sign: string
-  children: React.ReactNode[]; empty: string; footer?: string
+// ── Your Bids (Buyer Hub) ────────────────────────────────────────────────────
+const chip = (color: string, tint: string): React.CSSProperties => ({ fontFamily: MONO, fontSize: 11, color, background: tint, borderRadius: 99, padding: '1px 8px' })
+
+function YourBids({ streams, legacy, ethPrice, runway, low, runwayPct }: {
+  streams: DepositManagerStream[]
+  legacy: DepositManagerStream[]
+  ethPrice: number | null
+  /** Runs Out In, already worded. */
+  runway: string
+  low: boolean
+  runwayPct: number
 }) {
+  const [open, setOpen] = useState(false)
+  const winning = streams.filter(s => s.isTop).length
+  const legacyWinning = legacy.filter(s => s.isTop).length
+  const bidTotal = [...streams, ...legacy].reduce((s, x) => s + BigInt(x.rateRaw), 0n)
+  // Winning bids first, then by rank.
+  const sorted = [...streams].sort((a, b) => Number(b.isTop) - Number(a.isTop) || (a.rank || Infinity) - (b.rank || Infinity))
+  const old = (n: number) => n > 0 && <span style={{ fontSize: 11.5, fontWeight: 500, color: MUTED }}> + {n} old</span>
   return (
-    <div style={{ minWidth: 0, background: 'rgba(138,143,191,0.03)', border: `1px solid ${BORDER}`, borderRadius: 10, overflow: 'hidden' }}>
-      <div style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '10px 14px' }}>
-        <span style={{ width: 7, height: 7, borderRadius: 99, background: color }} />
-        <span style={{ ...label, color }}>{title}</span>
-        <span style={{ fontFamily: MONO, fontSize: 11, color: MUTED }}>{children.length}</span>
-        <span style={{ flex: 1 }} />
-        {total > 0n && <span style={{ fontFamily: MONO, fontSize: 12, fontWeight: 700, color }}>{sign}{fmtWeiUsd(total * SECONDS_PER_MONTH, ethPrice)}/mo</span>}
+    <section aria-label="Your Bids" className="bal-card" style={{ background: CARD_BG, border: `1px solid ${BORDER}`, borderRadius: 14, overflow: 'hidden' }}>
+      <PanelHead label="Your Bids" />
+      <div className="bal-bids">
+        {[
+          { l: 'Total Bids', v: <span style={{ fontFamily: MONO, fontSize: 15, fontWeight: 700, color: TEXT }}>{streams.length}{old(legacy.length)}</span> },
+          { l: 'Winning Bids', v: <span style={{ fontFamily: MONO, fontSize: 15, fontWeight: 700, color: winning + legacyWinning > 0 ? PINK : TEXT }}>{winning}{old(legacyWinning)}</span> },
+          { l: 'Active Bid Total', v: <PerMonth rate={bidTotal} ethPrice={ethPrice} color={TEXT} /> },
+          { l: 'Runs Out In', v: <span style={{ fontFamily: MONO, fontSize: 15, fontWeight: 700, color: low ? AMBER : TEXT, fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap' }}>{runway}</span> },
+        ].map(c => (
+          <div key={c.l} style={{ padding: '12px 18px' }}>
+            <div style={label}>{c.l}</div>
+            <div style={{ marginTop: 6, display: 'flex' }}>{c.v}</div>
+          </div>
+        ))}
       </div>
-      {children.length > 0 ? children : <div style={{ ...quiet, padding: '10px 14px', borderTop: `1px solid ${BORDER}`, whiteSpace: 'normal' }}>{empty}</div>}
-      {footer && <div style={{ ...quiet, padding: '10px 14px', borderTop: `1px solid ${BORDER}`, whiteSpace: 'normal' }}>{footer}</div>}
-    </div>
+      <div style={{ height: 4, background: 'rgba(138,143,191,0.12)' }}>
+        <div style={{ width: `${runwayPct}%`, height: '100%', background: low ? AMBER : `linear-gradient(90deg, ${PINK}, ${PURPLE})`, transition: 'width 400ms ease' }} />
+      </div>
+      {streams.length > 0 && (
+        <>
+          <button
+            type="button"
+            aria-expanded={open}
+            onClick={() => setOpen(v => !v)}
+            style={{ width: '100%', display: 'flex', alignItems: 'center', gap: 10, padding: '12px 18px', background: 'transparent', border: 'none', cursor: 'pointer', fontFamily: SANS, textAlign: 'left' }}
+          >
+            <span style={{ ...label, color: TEXT2 }}>{open ? 'Hide Bids' : 'Show Bids'}</span>
+            <span style={chip(BLUE, 'rgba(124,156,255,0.12)')}>{streams.length} {streams.length === 1 ? 'bid' : 'bids'}</span>
+            {winning > 0 && <span style={chip(PINK, 'rgba(248,151,254,0.12)')}>{winning} winning</span>}
+            <span style={{ flex: 1 }} />
+            <ChevronDown size={16} color={MUTED} style={{ transform: open ? 'rotate(180deg)' : 'none', transition: 'transform 200ms ease' }} />
+          </button>
+          {open && sorted.map(st => <PayingRow key={`${st.boardAddress}-${st.markeeAddress}`} stream={st} ethPrice={ethPrice} />)}
+        </>
+      )}
+    </section>
   )
 }
 
 // ── Card ─────────────────────────────────────────────────────────────────────
-export function YourBalance({ wallet, snapshot: data, failed: snapshotFailed, ethPrice, onRetry, onChanged }: {
+export function YourBalance({ wallet, snapshot: data, failed: snapshotFailed, ethPrice, onRetry, onChanged, withBids = false }: {
   wallet: string | undefined
   snapshot: StreamSnapshot | null
   failed: boolean
   ethPrice: number | null
   onRetry: () => void
   onChanged: () => void
+  /** Also render the Your Bids section after the card (Buyer Hub); it shares the card's balance and runway. */
+  withBids?: boolean
 }) {
   const [earningsKey, setEarningsKey] = useState(0)
   const { earnings, failed: earningsFailed } = useStreamingEarnings(wallet, earningsKey)
   const [mode, setMode] = useState<'deposit' | 'withdraw' | null>(null)
-  const [open, setOpen] = useState(false)
   const [now, setNow] = useState(() => Date.now())
   useEffect(() => {
     const id = setInterval(() => setNow(Date.now()), 1000)
@@ -293,7 +318,6 @@ export function YourBalance({ wallet, snapshot: data, failed: snapshotFailed, et
   const legacy = data?.legacyStreams ?? []
   const winning = streams.filter(s => s.isTop).length
   const legacyWinning = legacy.filter(s => s.isTop).length
-  const bidTotal = [...streams, ...legacy].reduce((s, x) => s + BigInt(x.rateRaw), 0n)
   const hasBids = streams.length + legacy.length > 0
   // Without the on-chain netting, an old-board stream whose rate couldn't be read drains it too.
   const rateUnknown = !earnings && legacy.some(s => s.rateUnknown)
@@ -301,9 +325,6 @@ export function YourBalance({ wallet, snapshot: data, failed: snapshotFailed, et
   const low = runway !== null && runway < LOW_RUNWAY
   const runwayPct = runway === null ? (figures && figures.payingRate > 0n ? 100 : 0) : Math.min(100, Number((runway * 10_000n) / TWELVE_MONTHS) / 100)
 
-  const earningBoards = (earnings?.boards ?? []).filter(b => BigInt(b.rateRaw) > 0n || b.earnedRaw === null || BigInt(b.earnedRaw) > 0n)
-  const unpaid = (earnings?.boards.length ?? 0) - earningBoards.length
-  const listCount = earningBoards.length + streams.length
   // A deposit a live stream still needs in full can't be acted on; it shows up as that bid instead.
   const reclaimable = (data?.deposits ?? []).filter(d => BigInt(d.reclaimableRaw) > 0n)
 
@@ -321,6 +342,7 @@ export function YourBalance({ wallet, snapshot: data, failed: snapshotFailed, et
 
   const net = figures?.netRate ?? 0n
   return (
+    <>
     <section aria-label="Your Balance" className="bal-card" style={{ background: CARD_BG, border: `1px solid ${BORDER}`, borderRadius: 14, overflow: 'hidden' }}>
       <PanelHead
         label="Your Balance"
@@ -373,32 +395,6 @@ export function YourBalance({ wallet, snapshot: data, failed: snapshotFailed, et
         )}
       </div>
 
-      {hasBids && (
-        <div style={{ borderTop: `1px solid ${BORDER}` }}>
-          <div className="bal-bids">
-            {[
-              { l: 'Total Bids', v: <span style={{ fontFamily: MONO, fontSize: 15, fontWeight: 700, color: TEXT }}>{streams.length}{legacy.length > 0 && <span style={{ fontSize: 11.5, fontWeight: 500, color: MUTED }}> + {legacy.length} old</span>}</span> },
-              { l: 'Winning Bids', v: <span style={{ fontFamily: MONO, fontSize: 15, fontWeight: 700, color: winning + legacyWinning > 0 ? PINK : TEXT }}>{winning}{legacyWinning > 0 && <span style={{ fontSize: 11.5, fontWeight: 500, color: MUTED }}> + {legacyWinning} old</span>}</span> },
-              { l: 'Active Bid Total', v: <PerMonth rate={bidTotal} ethPrice={ethPrice} color={TEXT} /> },
-              {
-                l: 'Runs Out In',
-                v: <span style={{ fontFamily: MONO, fontSize: 15, fontWeight: 700, color: low ? AMBER : TEXT, fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap' }}>
-                  {!figures ? '-' : runway !== null ? `${rateUnknown ? 'Under ' : ''}${formatRunway(runway)}` : figures.payingRate > 0n ? 'Covered by earnings' : 'Not streaming'}
-                </span>,
-              },
-            ].map(c => (
-              <div key={c.l} style={{ padding: '12px 18px' }}>
-                <div style={label}>{c.l}</div>
-                <div style={{ marginTop: 6, display: 'flex' }}>{c.v}</div>
-              </div>
-            ))}
-          </div>
-          <div style={{ height: 4, background: 'rgba(138,143,191,0.12)' }}>
-            <div style={{ width: `${runwayPct}%`, height: '100%', background: low ? AMBER : `linear-gradient(90deg, ${PINK}, ${PURPLE})`, transition: 'width 400ms ease' }} />
-          </div>
-        </div>
-      )}
-
       {reclaimable.length > 0 && (
         <div style={{ borderTop: `1px solid ${BORDER}` }}>
           <div style={{ padding: '12px 18px 2px' }}>
@@ -418,47 +414,17 @@ export function YourBalance({ wallet, snapshot: data, failed: snapshotFailed, et
         </div>
       )}
 
-      {(listCount > 0 || unpaid > 0) && (
-        <div style={{ borderTop: `1px solid ${BORDER}` }}>
-          <button
-            type="button"
-            aria-expanded={open}
-            onClick={() => setOpen(v => !v)}
-            style={{ width: '100%', display: 'flex', alignItems: 'center', gap: 10, padding: '12px 18px', background: 'transparent', border: 'none', cursor: 'pointer', fontFamily: SANS, textAlign: 'left' }}
-          >
-            <span style={{ ...label, color: TEXT2 }}>{open ? 'Hide Markees' : 'Show Markees'}</span>
-            {earningBoards.length > 0 && <span style={{ fontFamily: MONO, fontSize: 11, color: GREEN, background: 'rgba(29,178,39,0.12)', borderRadius: 99, padding: '1px 8px' }}>{earningBoards.length} earning</span>}
-            {streams.length > 0 && <span style={{ fontFamily: MONO, fontSize: 11, color: PINK, background: 'rgba(248,151,254,0.12)', borderRadius: 99, padding: '1px 8px' }}>{streams.length} bidding</span>}
-            <span style={{ flex: 1 }} />
-            <ChevronDown size={16} color={MUTED} style={{ transform: open ? 'rotate(180deg)' : 'none', transition: 'transform 200ms ease' }} />
-          </button>
-          {open && (
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(300px, 1fr))', gap: 12, padding: '0 18px 16px' }}>
-              <ListColumn
-                title="Earning From"
-                color={GREEN}
-                total={figures?.earningRate ?? 0n}
-                ethPrice={ethPrice}
-                sign="+"
-                empty={earnings ? 'No Markee pays this wallet yet.' : 'Could not load earnings.'}
-                footer={unpaid > 0 ? `${unpaid} more ${unpaid === 1 ? 'Markee pays' : 'Markees pay'} this wallet once a message is winning.` : undefined}
-              >
-                {earnings ? earningBoards.map(b => <EarningRow key={b.boardAddress} board={b} at={earnings.at} ethPrice={ethPrice} />) : []}
-              </ListColumn>
-              <ListColumn
-                title="Bidding On"
-                color={PINK}
-                total={streams.filter(s => s.isTop).reduce((t, s) => t + BigInt(s.rateRaw), 0n)}
-                ethPrice={ethPrice}
-                sign="−"
-                empty="No Rent bids."
-              >
-                {streams.map(s => <PayingRow key={`${s.boardAddress}-${s.markeeAddress}`} stream={s} ethPrice={ethPrice} />)}
-              </ListColumn>
-            </div>
-          )}
-        </div>
-      )}
     </section>
+    {withBids && hasBids && (
+      <YourBids
+        streams={streams}
+        legacy={legacy}
+        ethPrice={ethPrice}
+        runway={figures ? (runway !== null ? `${rateUnknown ? 'Under ' : ''}${formatRunway(runway)}` : figures.payingRate > 0n ? 'Covered by earnings' : 'Not streaming') : '-'}
+        low={low}
+        runwayPct={runwayPct}
+      />
+    )}
+    </>
   )
 }

@@ -31,15 +31,13 @@ test('the sign page links its beneficiary to their earnings', async ({ page }) =
   await expect(link).toHaveAttribute('href', '/account?section=creator')
 })
 
-test('a beneficiary sees the board paying it and withdraws streamed ETHx as ETH', async ({ page }) => {
+test('a beneficiary withdraws streamed ETHx as ETH', async ({ page }) => {
   await page.goto('/account?section=creator')
   const card = page.getByRole('region', { name: 'Your Balance' })
   const withdraw = card.getByRole('button', { name: 'Withdraw', exact: true })
   await expect(withdraw).toBeEnabled({ timeout: TX_TIMEOUT })
-  // The Markee list starts collapsed.
-  await expect(card.locator(`a[href="/markee/${BOARD}" i]`)).toHaveCount(0)
-  await card.getByRole('button', { name: /Show Markees/ }).click()
-  await expect(card.locator(`a[href="/markee/${BOARD}" i]`).first()).toBeVisible()
+  // Bid figures live in Your Bids on the Buyer Hub, not on this card.
+  await expect(page.getByRole('region', { name: 'Your Bids' })).toHaveCount(0)
 
   const ethxBefore = await ethxBalance()
   const ethBefore = await chain.getBalance({ address: E2E_ACCOUNT })
