@@ -28,6 +28,8 @@ import { reviewMessage } from '@/lib/moderation/queue'
 export interface FlaggedLists {
   manualFlagged?: string[]
   autoModerationEnabled?: boolean
+  /** Some board requires pre-approval, so per-message verdicts are needed even with automatic moderation off */
+  approvalActive?: boolean
   /** Board flags: set by a board's owner or its moderators, hidden on every site */
   flagged?: string[]
   /** Site flags: set by markee.xyz global admins, hidden on markee.xyz only */
@@ -36,6 +38,7 @@ export interface FlaggedLists {
 
 interface ModerationContextValue {
   autoModerationEnabled: boolean | null
+  approvalActive: boolean
   /** Flagged keys in "chainId:markeeId" format, board and site flags together (both hide here) */
   flaggedSet: Set<string>
   /** Whether the current wallet is a global admin (in lib/moderation/config.ts's ADMIN_ADDRESSES) */
@@ -64,6 +67,7 @@ interface ModerationContextValue {
 
 export const ModerationContext = createContext<ModerationContextValue>({
   autoModerationEnabled: null,
+  approvalActive: false,
   flaggedSet: new Set(),
   isAdmin: false,
   canModerate: () => false,
@@ -91,6 +95,7 @@ export function ModerationProvider({ children }: { children: ReactNode }) {
   const [siteFlagged, setSiteFlagged] = useState<Set<string>>(new Set())
   const [isLoading, setIsLoading] = useState(true)
   const [autoModerationEnabled, setAutoModerationEnabled] = useState<boolean | null>(null)
+  const [approvalActive, setApprovalActive] = useState(false)
 
   const isAdminUser = address
     ? ADMIN_ADDRESSES.some(
@@ -100,6 +105,7 @@ export function ModerationProvider({ children }: { children: ReactNode }) {
 
   const replaceFlagged = useCallback((lists: FlaggedLists) => {
     setAutoModerationEnabled(previous => typeof lists.autoModerationEnabled === 'boolean' ? lists.autoModerationEnabled : previous ?? false)
+    if (typeof lists.approvalActive === 'boolean') setApprovalActive(lists.approvalActive)
     setBoardFlagged(new Set((lists.manualFlagged ?? lists.flagged ?? []).map(k => k.toLowerCase())))
     setSiteFlagged(new Set((lists.siteFlagged ?? []).map(k => k.toLowerCase())))
   }, [])
@@ -227,7 +233,7 @@ export function ModerationProvider({ children }: { children: ReactNode }) {
 
   return (
     <ModerationContext.Provider
-      value={{ autoModerationEnabled, flaggedSet, isAdmin: isAdminUser, canModerate, isFlagged, isHidden, canUnflag, toggleFlag, replaceFlagged, isLoading }}
+      value={{ autoModerationEnabled, approvalActive, flaggedSet, isAdmin: isAdminUser, canModerate, isFlagged, isHidden, canUnflag, toggleFlag, replaceFlagged, isLoading }}
     >
       {children}
     </ModerationContext.Provider>

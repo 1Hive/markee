@@ -8,6 +8,8 @@ import { GET as lifetime } from '../app/api/streaming/lifetime-streamed/route'
 import { snapshotStorage } from '../lib/sdk/cached-display'
 import { BACKOFF, PUBLISH, RELEASE, type SnapshotStore } from '../lib/sdk/snapshot-cache'
 import { automaticDeps, softKey } from '../lib/moderation/automatic'
+// No board in these tests requires pre-approval.
+automaticDeps.approvedDisplay = async () => new Map()
 
 const board = '0x1111111111111111111111111111111111111111'
 const ids = ['0x2222222222222222222222222222222222222222', '0x3333333333333333333333333333333333333333']
@@ -19,6 +21,8 @@ function storage(t: any) {
     t.mock.method(deps, 'get', async (key: string) => structuredClone(records.get(key) ?? null))
     t.mock.method(deps, 'set', async (key: string, value: any) => { records.set(key, structuredClone(value)); return 'OK' })
   }
+  t.mock.method(scanDeps, 'enforceApproval', async () => {})
+  t.mock.method(scanDeps, 'approvedDisplay', async () => new Map())
   t.mock.method(scanDeps, 'mget', async (...keys: string[]) => keys.map(key => structuredClone(records.get(key) ?? null)))
   t.mock.method(scanDeps, 'readItems', async (ids: string[]) => ids.map(id => structuredClone(records.get(itemKey(id)) ?? null)))
   t.mock.method(scanDeps, 'readAllFlagged', async () => ({ board: [], site: [] }))

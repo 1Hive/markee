@@ -2,6 +2,8 @@
 import { useQuery } from '@tanstack/react-query'
 import { useModeration } from '@/components/moderation/ModerationProvider'
 import type { PublishedModeration } from '@/lib/moderation/automatic'
+import { authorName } from '@/lib/moderation/author-name'
+import { HIDDEN_TOP_MESSAGE } from '@/lib/moderation/config'
 
 type Waiting = { id: string; resolve: (item: PublishedModeration) => void; reject: (error: Error) => void }
 let waiting: Waiting[] = []
@@ -45,13 +47,21 @@ export async function matchesPublishedRevision(
 }
 
 export function usePublishedModeration(chainId: number | string, id: string, message?: string, name?: string) {
-  const { autoModerationEnabled } = useModeration()
+  const { autoModerationEnabled, approvalActive } = useModeration()
+  // With automatic moderation off, verdicts are still read while any board requires approval: they carry the
+  // approved text to show in place of what the contract holds.
+  const verdicts = autoModerationEnabled === true || approvalActive
   const query = useQuery({
     queryKey: ['message-moderation', chainId, id.toLowerCase(), message, name],
-    enabled: autoModerationEnabled === true && Number(chainId) === 8453 && /^0x[0-9a-f]{40}$/i.test(id) && message !== undefined,
+    enabled: verdicts && Number(chainId) === 8453 && /^0x[0-9a-f]{40}$/i.test(id) && message !== undefined,
     queryFn: async () => {
       const result = await load(id.toLowerCase())
-      if (!await matchesPublishedRevision(result, message!, name)) {
+      // The listing APIs already serve the approved text, or a placeholder for a hidden message, so
+      // that text is checked against the verdict and not against what the contract holds.
+      const shown = result.shown
+      const servedApproved = !!shown && shown.message === message && (name === undefined || name === shown.name || name === authorName(shown.name))
+      const servedHidden = message === HIDDEN_TOP_MESSAGE && result.siteState !== 'visible'
+      if (!servedApproved && !servedHidden && !await matchesPublishedRevision(result, message!, name)) {
         throw new Error('Message or author name changed; refreshing moderation')
       }
       return result
@@ -60,5 +70,5 @@ export function usePublishedModeration(chainId: number | string, id: string, mes
     refetchInterval: 30000,
     retry: 1,
   })
-  return { data: autoModerationEnabled ? query.data : undefined, unavailable: autoModerationEnabled === null || autoModerationEnabled === true && (!query.data || query.isError || query.data.siteState === 'unavailable') }
+  return { data: verdicts ? query.data : undefined, unavailable: autoModerationEnabled === null || autoModerationEnabled === true && (!query.data || query.isError || query.data.siteState === 'unavailable') }
 }

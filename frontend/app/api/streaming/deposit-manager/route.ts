@@ -17,6 +17,7 @@ import { underRateLimit, clientIp } from '@/lib/rate-limit'
 import { StreamingLeaderboardABI, MarkeeABI } from '@/lib/contracts/abis'
 import { STREAMING_BASE, CFA_FORWARDER_ABI, BUFFER_PERIOD } from '@/lib/superfluid/streaming'
 import { boardLabel, type LabelledBoard } from '@/lib/leaderboards/label'
+import { GDA_FORWARDER, GDA_FORWARDER_ABI } from '@/lib/superfluid/refundPool'
 
 export const dynamic = 'force-dynamic'
 export const maxDuration = 60
@@ -47,10 +48,16 @@ export interface DepositManagerStream {
   rank: number
   isTop: boolean
   rateRaw: string
+  /** The board's #1 Markee's rate (all its backers together), the bid to beat. Absent when the
+   *  ranking read failed. */
+  topRateRaw?: string
   /** On a migrated board's legacy original: offered only to stop, never to fund (see legacyStreams). */
   legacy?: boolean
   /** The flow rate read failed; rateRaw is 0 and means unknown. */
   rateUnknown?: boolean
+  /** The backed Markee's refund pool, when the wallet is not connected to it: its refunds collect in
+   *  the pool instead of reaching the wallet. Absent when connected or unknown. */
+  unconnectedPool?: string
 }
 
 export interface DepositManagerDeposit {
@@ -143,7 +150,7 @@ export async function GET(request: NextRequest) {
 
     let streams: DepositManagerStream[] = []
     if (backed.length > 0) {
-      const [topResults, rateResults, messageResults, nameResults] = await Promise.all([
+      const [topResults, rateResults, messageResults, nameResults, poolResults] = await Promise.all([
         chunkedMulticall(client, backed.map(({ l }) => ({
           address: l.address as `0x${string}`, abi: StreamingLeaderboardABI, functionName: 'getTopMarkees' as const,
           args: [BigInt(Math.min(l.markeeCount || MAX_MARKEES_PER_BOARD, MAX_MARKEES_PER_BOARD))] as const,
@@ -157,13 +164,27 @@ export async function GET(request: NextRequest) {
         chunkedMulticall(client, backed.map(({ backer }) => ({
           address: backer, abi: MarkeeABI, functionName: 'name' as const,
         })) as Parameters<typeof client.multicall>[0]['contracts']),
+        chunkedMulticall(client, backed.map(({ l, backer }) => ({
+          address: l.address as `0x${string}`, abi: StreamingLeaderboardABI, functionName: 'poolOf' as const, args: [backer] as const,
+        })) as Parameters<typeof client.multicall>[0]['contracts']),
       ])
+      const pools = poolResults.map(r => r?.status === 'success' ? r.result as `0x${string}` : undefined)
+      const poolChecks = pools.flatMap((pool, i) => pool && pool !== '0x0000000000000000000000000000000000000000' ? [{ i, pool }] : [])
+      const connectedResults = poolChecks.length > 0 ? await chunkedMulticall(client, poolChecks.map(({ pool }) => ({
+        address: GDA_FORWARDER, abi: GDA_FORWARDER_ABI, functionName: 'isMemberConnected' as const, args: [pool, walletAddr] as const,
+      })) as Parameters<typeof client.multicall>[0]['contracts']) : []
+      const unconnected = new Map<number, string>()
+      poolChecks.forEach(({ i, pool }, j) => {
+        if (connectedResults[j]?.status === 'success' && connectedResults[j].result === false) unconnected.set(i, pool)
+      })
       // A failed top-N read makes a live stream look off the board (rank 0), so it would be dropped.
       if (topResults.some(r => r?.status !== 'success')) failed('getTopMarkees read')
       if (rateResults.some(r => r?.status !== 'success')) failed('flow rate read')
 
       streams = backed.map(({ l, backer }, i) => {
-        const addrs = (topResults[i]?.result as [string[], bigint[]] | undefined)?.[0] ?? []
+        const top = topResults[i]?.result as [string[], bigint[]] | undefined
+        const addrs = top?.[0] ?? []
+        const topRate = top?.[1]?.[0]
         const idx = addrs.findIndex(a => a.toLowerCase() === backer.toLowerCase())
         const rank = idx !== -1 ? idx + 1 : 0
         return {
@@ -176,9 +197,11 @@ export async function GET(request: NextRequest) {
           rank,
           isTop: rank === 1,
           rateRaw: ((rateResults[i]?.result as bigint | undefined) ?? 0n).toString(),
+          ...(topRate !== undefined ? { topRateRaw: topRate.toString() } : {}),
           // The rate couldn't be read. A legacy stream is still listed (backerMarkee says it exists),
           // so it can always be stopped; stopping doesn't need the rate.
           ...(rateResults[i]?.status === 'success' ? {} : { rateUnknown: true }),
+          ...(unconnected.has(i) ? { unconnectedPool: unconnected.get(i) } : {}),
         }
       })
         // Dropped if the markee fell off the returned top-N window. A legacy stream is kept while it

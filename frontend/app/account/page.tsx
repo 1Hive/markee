@@ -27,15 +27,18 @@ import { runwaySeconds, runwayTier } from '@/lib/superfluid/streaming'
 import { MONO, PINK, BLUE, GREEN, BG2, BG, TEXT2, TEXT, MUTED, BORDER, SANS, AMBER, DANGER, LAVENDER, HERO_BG, CARD_BG } from '@/lib/design-tokens'
 import type { BaseLeaderboard, LinkedFile, SuperfluidLeaderboard, GithubLeaderboard, WebsiteLeaderboard, AnyLeaderboard, MyMessage, FundedMessage } from '@/components/account/types'
 import { ToastProvider, useToast } from '@/components/account/Toast'
+import { YourBalance, useStreamSnapshot, winningRate } from '@/components/account/YourBalance'
 import { YourMarkees, compareByRaised } from '@/components/account/CreatorHub'
 import { ManageDrawer } from '@/components/account/ManageDrawer'
-import { BestBuys, StreamBalanceCard, YourMessages, useStreamSnapshot, winningRate, winPrice } from '@/components/account/BuyerHub'
+import { BestBuys, YourMessages, winPrice } from '@/components/account/BuyerHub'
+import { YourRequests } from '@/components/account/YourRequests'
 import { NeedsAttention } from '@/components/account/NeedsAttention'
 import { LatestActivity } from '@/components/account/ActivityFeed'
 import { fmtAddr, GlowDot, PanelHead, WalletPending } from '@/components/account/primitives'
 import { formatUsd } from '@/lib/utils'
 import { ModerationQueue, ModerationToast, useModeration } from '@/components/moderation'
 import { useModerationQueue } from '@/hooks/useModerationQueue'
+import { useMyApprovedRequests, useMyRejections } from '@/hooks/useMyApprovalRequests'
 import { CANONICAL_CHAIN_ID } from '@/lib/contracts/addresses'
 import { buyerBoards, walletSpend } from '@/lib/account/spend'
 import { boardLabel } from '@/lib/leaderboards/label'
@@ -520,7 +523,7 @@ function SettingsSection({ address, verifyOk, verifyError }: { address: string; 
               <button
                 key={f}
                 onClick={() => setFreqEdit(f)}
-                style={{ background: freqDraft === f ? 'rgba(123,106,244,0.55)' : 'transparent', color: freqDraft === f ? TEXT : MUTED, border: freqDraft === f ? `1px solid rgba(123,106,244,0.5)` : '1px solid transparent', borderRadius: 6, padding: '6px 12px', fontFamily: SANS, fontSize: 13, fontWeight: freqDraft === f ? 700 : 500, cursor: 'pointer', transition: 'all 150ms', whiteSpace: 'nowrap' as const }}
+                style={{ background: 'transparent', color: freqDraft === f ? PINK : MUTED, border: freqDraft === f ? `1px solid ${PINK}` : '1px solid transparent', borderRadius: 6, padding: '6px 12px', fontFamily: SANS, fontSize: 13, fontWeight: freqDraft === f ? 700 : 500, cursor: 'pointer', transition: 'all 150ms', whiteSpace: 'nowrap' as const }}
               >
                 {f === 'every' ? 'Every Time' : f === 'daily' ? 'Daily Round-up' : 'Off'}
               </button>
@@ -537,7 +540,7 @@ function SettingsSection({ address, verifyOk, verifyError }: { address: string; 
           ) : (
             <>
               {isDirty && (
-                <button onClick={discard} style={{ background: 'transparent', border: 'none', color: MUTED, fontSize: 13.5, fontFamily: SANS, cursor: 'pointer' }}>Discard</button>
+                <button onClick={discard} className="acct-btn-lg" style={{ background: 'transparent', border: `1px solid ${BORDER}`, borderRadius: 8, padding: '0 16px', height: 38, color: TEXT2, fontSize: 13.5, fontWeight: 600, fontFamily: SANS, cursor: 'pointer' }}>Cancel</button>
               )}
               <button
                 disabled={!isDirty || !!badEmail}
@@ -561,7 +564,7 @@ function StatusPill({ status }: { status: 'active' | 'draft' | 'pending' }) {
   const col = live ? GREEN : BLUE
   return (
     <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, padding: '4px 10px', borderRadius: 99, fontFamily: MONO, fontSize: 11, fontWeight: 600, letterSpacing: 0.5, background: `${col}1E`, border: `1px solid ${col}66`, color: col }}>
-      <GlowDot size={6} color={col} /> {live ? 'Active' : 'Integration Needed'}
+      <GlowDot size={6} color={col} /> {live ? 'Active' : 'Embed Needed'}
     </span>
   )
 }
@@ -703,6 +706,8 @@ interface ChartMetric {
   since: string | null
   format: (v: number) => string
   awaitingPrice?: boolean
+  // The value is still loading: shown as a skeleton, so '-' only ever means there is no value.
+  pending?: boolean
 }
 
 const RANGES: ChartRange[] = [7, 30, 90]
@@ -837,7 +842,9 @@ function StatsChart({ metrics, days, loading, failed }: { metrics: ChartMetric[]
             >
               <div style={{ fontFamily: MONO, fontSize: 9.5, fontWeight: 700, letterSpacing: 0.7, textTransform: 'uppercase' as const, color: on ? LAVENDER : MUTED, marginBottom: 3 }}>{m.label}</div>
               <div style={{ display: 'flex', alignItems: 'baseline', gap: 5 }}>
-                <span style={{ fontFamily: MONO, fontSize: 17, fontWeight: 700, color: on ? PINK : TEXT }}>{m.value}</span>
+                {m.pending
+                  ? <span className="skeleton" style={{ display: 'inline-block', width: 64, height: 18, margin: '2px 0', background: 'rgba(138,143,191,0.08)', borderRadius: 6 }} />
+                  : <span style={{ fontFamily: MONO, fontSize: 17, fontWeight: 700, color: on ? PINK : TEXT }}>{m.value}</span>}
                 {delta !== null && (
                   <span title={`vs the previous ${effRange} days`} style={{ fontFamily: MONO, fontSize: 10.5, color: delta >= 0 ? GREEN : DANGER }}>
                     {delta >= 0 ? '▲' : '▼'} {Math.abs(delta).toFixed(1)}%
@@ -906,8 +913,15 @@ function StatsChart({ metrics, days, loading, failed }: { metrics: ChartMetric[]
           <text x={PAD.l - 5} y={yTick2} textAnchor="end" dominantBaseline="middle" fill={MUTED} fontSize="11" fontFamily="JetBrains Mono,monospace">{metric.format(dMax * 0.33)}</text>
         </>}
 
-        {busy && (
-          <text x={PAD.l + innerW / 2} y={PAD.t + innerH / 2} textAnchor="middle" dominantBaseline="middle" fill={MUTED} fontSize="11.5" fontFamily="JetBrains Mono,monospace">{failed && loading ? 'Could not load history' : 'Loading…'}</text>
+        {busy && (failed && loading
+          ? <text x={PAD.l + innerW / 2} y={PAD.t + innerH / 2} textAnchor="middle" dominantBaseline="middle" fill={MUTED} fontSize="11.5" fontFamily="JetBrains Mono,monospace">Could not load history</text>
+          // The site's loading skeleton, shaped like the bars it stands in for.
+          : <g className="skeleton">
+              {Array.from({ length: nSlots }, (_, i) => {
+                const h = innerH * (0.25 + 0.5 * ((Math.sin(i * 1.7) + 1) / 2))
+                return <rect key={i} x={xMid(i) - barW / 2} y={PAD.t + innerH - h} width={barW} height={h} rx={3} fill="rgba(138,143,191,0.08)" />
+              })}
+            </g>
         )}
 
         {/* Days before tracking began */}
@@ -980,7 +994,7 @@ function AccountDashboard() {
     if (!streamSnapshot || rate === 0n) return null
     const runway = runwaySeconds(BigInt(streamSnapshot.ethxBalanceRaw), rate)
     // Needs Attention only once it's under a day, the same point the low-budget email goes out. The
-    // Stream Balance card already turns amber from a week out.
+    // Your Balance card already turns amber from a week out.
     return runwayTier(runway) === 'danger' ? runway : null
   }, [streamSnapshot])
   const [addrCopied, setAddrCopied] = useState(false)
@@ -1001,6 +1015,8 @@ function AccountDashboard() {
   const [isLoading, setIsLoading]               = useState(true)
   const { isAdmin: isGlobalModerator } = useModeration()
   const moderationQueue = useModerationQueue()
+  const approvedRequests = useMyApprovedRequests()
+  const { rejections: rejectedRequests } = useMyRejections()
 
   // Messages
   const [myMessages, setMyMessages]             = useState<MyMessage[]>([])
@@ -1570,7 +1586,7 @@ function AccountDashboard() {
             <SidebarNav
               section={section}
               setSection={setSection}
-              attentionCount={(isModerator ? moderationQueue.items.length : 0) + draftBoards.length + (lowRunway != null ? 1 : 0)}
+              attentionCount={(isModerator ? moderationQueue.items.length + moderationQueue.requests.length + moderationQueue.lockedRequests.length : 0) + approvedRequests.length + rejectedRequests.length + draftBoards.length + (lowRunway != null ? 1 : 0)}
             />
 
             <main style={{ flex: 1, minWidth: 0 }}>
@@ -1578,10 +1594,14 @@ function AccountDashboard() {
               {section === 'feed' && (
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 40 }}>
                   <NeedsAttention
+                    boardName={b => boardNames.get(b.toLowerCase()) ?? fmtAddr(b)}
                     modLoading={moderationQueue.isLoading}
                     modItems={isModerator ? moderationQueue.items : []}
+                    modRequests={isModerator ? moderationQueue.requests : []}
+                    modLocked={isModerator ? moderationQueue.lockedRequests.length : 0}
                     modBoards={moderationQueue.boards}
                     onReview={moderationQueue.review}
+                    onReviewRequest={moderationQueue.reviewRequest}
                     markeesLoading={isLoading}
                     inactive={inactiveBoards}
                     awaiting={awaitingSiteBoards}
@@ -1616,10 +1636,18 @@ function AccountDashboard() {
                     loading={!stats}
                     failed={statsFailed}
                     metrics={[
-                      { label: 'Revenue', value: ethPrice && !isLoading ? formatUsd(Number(totalRaisedWei) / 1e18 * ethPrice) : '-', daily: stats?.creator.raised.map(weiToChart), since: stats?.creator.raisedSince ?? null, awaitingPrice: !ethPrice, format: formatUsd },
-                      { label: 'Views', value: !isLoading ? activeBoards.reduce((s, lb) => s + (boardViews[lb.address.toLowerCase()] ?? 0), 0).toLocaleString() : '-', daily: stats?.creator.views, since: stats?.creator.viewsSince ?? null, format: v => Math.round(v).toLocaleString() },
-                      { label: 'Earned per 1k Views', value: creatorCpm ? `$${creatorCpm.toFixed(2)}` : '-', ratio: stats ? { num: stats.creator.raised.map(weiToChart), den: stats.creator.views, per: 1000 } : undefined, since: laterDay(stats?.creator.raisedSince, stats?.creator.viewsSince), awaitingPrice: !ethPrice, format: v => `$${v.toFixed(2)}` },
+                      { label: 'Revenue', value: ethPrice && !isLoading ? formatUsd(Number(totalRaisedWei) / 1e18 * ethPrice) : '-', pending: !ethPrice || isLoading, daily: stats?.creator.raised.map(weiToChart), since: stats?.creator.raisedSince ?? null, awaitingPrice: !ethPrice, format: formatUsd },
+                      { label: 'Views', pending: isLoading, value: !isLoading ? activeBoards.reduce((s, lb) => s + (boardViews[lb.address.toLowerCase()] ?? 0), 0).toLocaleString() : '-', daily: stats?.creator.views, since: stats?.creator.viewsSince ?? null, format: v => Math.round(v).toLocaleString() },
+                      { label: 'Earned per 1k Views', value: creatorCpm ? `$${creatorCpm.toFixed(2)}` : '-', pending: !ethPrice || isLoading, ratio: stats ? { num: stats.creator.raised.map(weiToChart), den: stats.creator.views, per: 1000 } : undefined, since: laterDay(stats?.creator.raisedSince, stats?.creator.viewsSince), awaitingPrice: !ethPrice, format: v => `$${v.toFixed(2)}` },
                     ]}
+                  />
+                  <YourBalance
+                    wallet={activeAddress}
+                    snapshot={streamSnapshot}
+                    failed={streamFailed}
+                    ethPrice={ethPrice}
+                    onRetry={() => setStreamBalanceKey(k => k + 1)}
+                    onChanged={() => setStreamBalanceKey(k => k + 1)}
                   />
                   <YourMarkees
                     active={sortedActiveBoards}
@@ -1650,18 +1678,21 @@ function AccountDashboard() {
                     loading={!stats}
                     failed={statsFailed}
                     metrics={[
-                      { label: 'Spent', value: ethPrice && !isLoadingMessages && totalContribWei !== null ? formatUsd(Number(totalContribWei) / 1e18 * ethPrice) : '-', daily: stats?.buyer.spent.map(weiToChart), since: stats?.buyer.spentSince ?? null, awaitingPrice: !ethPrice, format: formatUsd },
-                      { label: 'Views', value: !isLoadingMessages ? [...new Set(myMessages.map(m => m.strategyId.toLowerCase()))].reduce((s, addr) => s + (boardViews[addr] ?? 0), 0).toLocaleString() : '-', daily: stats?.buyer.views, since: stats?.buyer.viewsSince ?? null, format: v => Math.round(v).toLocaleString() },
-                      { label: 'Cost per 1k Views', value: buyerCpm ? `$${buyerCpm.toFixed(2)}` : '-', ratio: stats ? { num: stats.buyer.spent.map(weiToChart), den: stats.buyer.views, per: 1000 } : undefined, since: laterDay(stats?.buyer.spentSince, stats?.buyer.viewsSince), awaitingPrice: !ethPrice, format: v => `$${v.toFixed(2)}` },
+                      { label: 'Spent', value: ethPrice && !isLoadingMessages && totalContribWei !== null ? formatUsd(Number(totalContribWei) / 1e18 * ethPrice) : '-', pending: !ethPrice || isLoadingMessages || isLoadingFunded, daily: stats?.buyer.spent.map(weiToChart), since: stats?.buyer.spentSince ?? null, awaitingPrice: !ethPrice, format: formatUsd },
+                      { label: 'Views', pending: isLoadingMessages, value: !isLoadingMessages ? [...new Set(myMessages.map(m => m.strategyId.toLowerCase()))].reduce((s, addr) => s + (boardViews[addr] ?? 0), 0).toLocaleString() : '-', daily: stats?.buyer.views, since: stats?.buyer.viewsSince ?? null, format: v => Math.round(v).toLocaleString() },
+                      { label: 'Cost per 1k Views', value: buyerCpm ? `$${buyerCpm.toFixed(2)}` : '-', pending: !ethPrice || isLoadingMessages || isLoadingFunded, ratio: stats ? { num: stats.buyer.spent.map(weiToChart), den: stats.buyer.views, per: 1000 } : undefined, since: laterDay(stats?.buyer.spentSince, stats?.buyer.viewsSince), awaitingPrice: !ethPrice, format: v => `$${v.toFixed(2)}` },
                     ]}
                   />
-                  <StreamBalanceCard
+                  <YourBalance
+                    wallet={activeAddress}
                     snapshot={streamSnapshot}
                     failed={streamFailed}
                     ethPrice={ethPrice}
                     onRetry={() => setStreamBalanceKey(k => k + 1)}
                     onChanged={() => setStreamBalanceKey(k => k + 1)}
+                    withBids
                   />
+                  <YourRequests boardName={b => boardNames.get(b.toLowerCase()) ?? fmtAddr(b)} />
 
                   {isLoadingMessages || isLoadingFunded || myMessages.length > 0 || fundedMessages.length > 0 ? (
                     <YourMessages

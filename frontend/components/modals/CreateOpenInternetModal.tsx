@@ -157,7 +157,7 @@ export function CreateOpenInternetModal({ isOpen, onClose, onSuccess }: CreateOp
             <CheckCircle2 size={44} className="text-green-400" />
             <p className="text-[#EDEEFF] font-bold text-xl">Markee created!</p>
             <p className="text-[#8A8FBF] text-sm text-center">
-              Your Markee is live. Add a message and verify the integration on your site.
+              Your Markee is live. Add a message and verify the embed on your site.
             </p>
             <button
               onClick={() => {

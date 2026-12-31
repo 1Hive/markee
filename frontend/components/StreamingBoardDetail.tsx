@@ -77,6 +77,8 @@ export function StreamingBoardDetail({ board }: { board: Address }) {
   // the same set the leaderboard rows below render from) only counts ones that were ever funded.
   const messageCount = markees.length
 
+  const isBeneficiary = !!address && meta.beneficiary?.toLowerCase() === address.toLowerCase()
+
   // ── Modal state ─────────────────────────────────────────────────────────────
   const [signOpen, setSignOpen] = useState(false)
   const [signTargetAddress, setSignTargetAddress] = useState<string | null>(null)
@@ -86,6 +88,8 @@ export function StreamingBoardDetail({ board }: { board: Address }) {
   const [claimOpen, setClaimOpen] = useState(false)
   const [embedOpen, setEmbedOpen] = useState(false)
   const [messageEditTarget, setMessageEditTarget] = useState<StreamingMarkee | null>(null)
+  // /account links here with ?buy=1 to open the buy modal, which loads the wallet's approved message.
+  useEffect(() => { if (new URLSearchParams(window.location.search).get('buy') === '1') setSignOpen(true) }, [])
 
   // Routes to the Fund sub-view for a message you don't yet back, or Manage for the one you do.
   const openSign = (m: StreamingMarkee, view: 'fund' | 'manage') => {
@@ -289,6 +293,11 @@ export function StreamingBoardDetail({ board }: { board: Address }) {
                 <div>
                   <h2 style={{ margin: '0 0 4px', fontSize: 'clamp(22px,3vw,30px)', fontWeight: 800, letterSpacing: -0.6, color: TEXT }}>Leaderboard</h2>
                   <p style={{ margin: 0, color: TEXT2, fontSize: 15 }}>Top message wins, and only payments to the top message are streamed</p>
+                  {isBeneficiary && (
+                    <Link href="/account?section=creator" style={{ display: 'inline-block', marginTop: 10, color: GREEN, fontFamily: MONO, fontSize: 13, fontWeight: 700, textDecoration: 'none' }}>
+                      This Markee pays your wallet. View and convert your earnings →
+                    </Link>
+                  )}
                 </div>
                 {(pendingEthWei > 0n || pending.accruing) && (
                   <div style={{
@@ -447,7 +456,7 @@ function StreamMessageEditModal({ board, isOpen, onClose, markeeAddress, current
   onSuccess?: () => void
 }) {
   const [message, setMessage] = useState('')
-  const messageModeration = useMessageModeration(message, isOpen, { checkWhileTyping: false, name: currentName })
+  const messageModeration = useMessageModeration(message, isOpen, { checkWhileTyping: false, name: currentName, approval: { board, markee: markeeAddress, exactName: true, onUse: m => setMessage(m) } })
   const [error, setError] = useState<string | null>(null)
   const { writeContractAsync, isPending, reset } = useSponsoredWriteContract()
   const [txHash, setTxHash] = useState<Hex | undefined>(undefined)

@@ -1,6 +1,9 @@
 'use client'
 
 import { useMessageModeration } from '@/hooks/useMessageModeration'
+import { useBuyRequests } from '@/hooks/useBuyRequests'
+import { RequestToBuyModal } from '@/components/modals/RequestToBuyModal'
+import { ApprovedControls, ApprovedEditNotice, lockedFieldStyle, useApprovedEdit } from '@/components/modals/ApprovalUI'
 import { authorName } from '@/lib/moderation/author-name'
 
 import { useState, useEffect, useMemo, useRef } from 'react'
@@ -351,12 +354,16 @@ export function MarkeeSignModal({ isOpen, onClose, leaderboardAddress, initialVi
   const [message, setMessage] = useState('')
   const [name, setName] = useState('')
   // An edit keeps the Markee's display name, so it is judged with that name, as the published check will.
-  const messageModeration = useMessageModeration(message, isOpen, { checkWhileTyping: view !== 'edit', name: view === 'edit' ? target?.name ?? '' : name, inlineChecking: view !== 'edit' })
+  const messageModeration = useMessageModeration(message, isOpen, { checkWhileTyping: view !== 'edit', name: view === 'edit' ? target?.name ?? '' : name, inlineChecking: view !== 'edit', approval: { board: leaderboardAddress, markee: view === 'edit' ? target?.address : undefined, exactName: view === 'edit', onUse: (m, n) => { setMessage(m); if (view !== 'edit') setName(n) } } })
   const [amount, setAmount] = useState('')
   const [error, setError] = useState<string | null>(null)
   const [hasUserEdited, setHasUserEdited] = useState(false)
   const [lastPreset, setLastPreset] = useState<'min' | 'max' | 'win' | null>(null)
   const [reviewOpen, setReviewOpen] = useState(false)
+  // On a board that requires approval, a new message is requested first (RequestToBuyModal) and only
+  // an approved one is bought, with its text locked until the buyer edits it (which needs a new approval).
+  const buyRequests = useBuyRequests(leaderboardAddress, isOpen)
+  const locked = buyRequests.required ? buyRequests.approved : null
 
   const { writeContract, data: hash, isPending, isError, error: writeError, reset, needsGasReserve } = useSponsoredWriteContract()
   // Sponsored (Privy embedded) wallets don't pay gas, so don't hold any ETH back for it.
@@ -416,6 +423,16 @@ export function MarkeeSignModal({ isOpen, onClose, leaderboardAddress, initialVi
     setReviewOpen(false)
     reset()
   }, [isOpen, reset])
+
+  // An approved request is bought exactly as approved. Keyed by its hash: each poll returns a new object.
+  const lockedHash = locked?.hash
+  useEffect(() => {
+    if (!locked || view !== 'list') return
+    setMessage(locked.message); setName(locked.name)
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [lockedHash, view])
+  const approvedEdit = useApprovedEdit({ board: leaderboardAddress, locked, message, name, setMessage, setName })
+  const fieldsLocked = !!locked && !approvedEdit.editing
 
   useEffect(() => {
     if (!isSuccess || !isOpen) return
@@ -616,22 +633,29 @@ export function MarkeeSignModal({ isOpen, onClose, leaderboardAddress, initialVi
 
   if (!isOpen) return null
 
+  // Wait for a page's jump into a message's Fund/Edit view before deciding the buyer must request.
+  const jumping = !!initialTargetAddress && !!initialView && !appliedInitialTargetRef.current
+  if (view === 'list' && buyRequests.required && !locked && !jumping && !isPending && !isConfirming && !isSuccess && !reviewOpen) {
+    return <RequestToBuyModal board={leaderboardAddress} requests={buyRequests} maxLen={maxLen} maxNameLen={maxNameLen} onClose={onClose} priceToWin={winAmountFormatted ? `${winAmountFormatted} ETH` : null} />
+  }
+
   const busy = isPending || isConfirming || (view === 'edit' && messageModeration.checking)
-  // Missing/invalid message and amount are validated on click (see handleBuyNew / handleAddFunds /
-  // handleUpdateMessage, which each setError and bail) -- matches create-a-markee's pattern of
-  // keeping the button clickable rather than disabling ahead of time. Insufficient balance is the
-  // one condition that actually blocks submission, so it disables the button proactively instead.
-  // Editing a message is free -- a leftover `amount` from a previous view shouldn't block it.
+  // A missing message disables the button up front, like an insufficient balance, with the reason on
+  // hover. Amount problems are still validated on click (handleBuyNew / handleAddFunds), which set an
+  // error and bail. Editing a message is free -- a leftover `amount` from a previous view shouldn't block it.
+  const blocksOnMessage = (view === 'list' || view === 'edit') && !message.trim()
   const blocksOnBalance = insufficientBalance && view !== 'edit'
   const beneficiaryBlocks = view !== 'edit' && !!noBeneficiaryReason
   const boardBlocks = view !== 'edit' && !!boardBlockedReason
   const paymentBlocked = (view !== 'edit' && pendingPayments.length > 0) || walletTimeout.blocked
-  const btnDisabled = busy || isSuccess || blocksOnBalance || beneficiaryBlocks || boardBlocks || paymentBlocked
+  const btnDisabled = busy || isSuccess || blocksOnMessage || blocksOnBalance || beneficiaryBlocks || boardBlocks || paymentBlocked
   const btnDisabledReason = busy ? 'Transaction in progress'
+    : approvedEdit.changed ? (approvedEdit.busy ? 'Sending' : !message.trim() ? 'Enter a message to continue' : null)
     : boardBlocks ? boardBlockedReason
     : beneficiaryBlocks ? noBeneficiaryReason
     : view !== 'edit' && pendingPayments.length ? PENDING_PAYMENT_REASON
     : walletTimeout.blocked ? 'Check your wallet first'
+    : blocksOnMessage ? 'Enter a message to continue'
     : blocksOnBalance ? "You don't have enough ETH for this" : null
   const paymentNotices = (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 10, margin: '0 0 14px' }}>
@@ -763,7 +787,7 @@ export function MarkeeSignModal({ isOpen, onClose, leaderboardAddress, initialVi
                 <div style={{ flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column' }}>
                   {/* Existing messages -- own scroll region, capped so it can't crowd out the compose
                       fields below on a short viewport. */}
-                  {fundedMarkees.length > 0 && (
+                  {fundedMarkees.length > 0 && !locked && (
                     <div style={{ flexShrink: 0 }}>
                       <div style={{ textAlign: 'center', margin: '0 0 10px', position: 'relative' }}>
                         <div style={{ position: 'absolute', top: '50%', left: 0, right: 0, height: 1, background: BORDER }} />
@@ -797,14 +821,16 @@ export function MarkeeSignModal({ isOpen, onClose, leaderboardAddress, initialVi
                   )}
 
                   {/* Compose fields -- own scroll region, independent of the messages list above. */}
-                  <div style={{ flex: 1, minHeight: 80, overflowY: 'auto' }}>
+                  <div style={{ flex: 1, minHeight: messageModeration.approvalRequired ? 164 : 80, overflowY: 'auto' }}>
                     <div style={{ display: 'flex', flexDirection: 'column', gap: 6, marginBottom: 18 }}>
                       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, fontFamily: MONO, fontSize: 11.5, color: MUTED }}>
                         <span style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
                           <span style={{ letterSpacing: 1, textTransform: 'uppercase', whiteSpace: 'nowrap' }}>Set your message</span>
                           {messageModeration.checkingLabel}
                         </span>
-                        <span style={{ flexShrink: 0 }}>{utf8Length(message)}/{maxLen} bytes</span>
+                        {locked
+                          ? <ApprovedControls request={locked} editing={approvedEdit.editing} onEdit={approvedEdit.start} onCancel={approvedEdit.cancel} />
+                          : <span style={{ flexShrink: 0 }}>{utf8Length(message)}/{maxLen} bytes</span>}
                       </div>
                       <textarea
                         value={message}
@@ -813,16 +839,21 @@ export function MarkeeSignModal({ isOpen, onClose, leaderboardAddress, initialVi
                           setMessage(truncateUtf8(e.target.value, maxLen))
                           if (isMessageFieldError(error)) setError(null)
                         }}
-                        placeholder={`Your message here... (${maxLen} bytes max)`}
+                        placeholder="Your message here..."
                         rows={2}
-                        style={{ ...messageBoxStyle, resize: 'vertical' }}
-                        disabled={busy}
-                      />{messageModeration.ui}
+                        style={{ ...messageBoxStyle, resize: 'vertical', ...(fieldsLocked ? lockedFieldStyle : {}) }}
+                        disabled={busy || approvedEdit.busy}
+                        readOnly={fieldsLocked}
+                        tabIndex={fieldsLocked ? -1 : undefined}
+                      />{locked ? null : messageModeration.ui}
+                      {approvedEdit.editing && <ApprovedEditNotice />}
+                      {approvedEdit.error && <p style={{ fontSize: 12, color: '#FF8E8E', margin: 0 }}>{approvedEdit.error}</p>}
                       {isMessageFieldError(error) && (
                         <p style={{ fontSize: 12, color: '#FF8E8E', margin: 0 }}>{error}</p>
                       )}
                     </div>
 
+                    {!(fieldsLocked && !locked.name) && (
                     <div>
                       <div style={{ fontFamily: MONO, fontSize: 11.5, color: MUTED, letterSpacing: 1, textTransform: 'uppercase', marginBottom: 6 }}>Your Name (optional)</div>
                       <input
@@ -830,10 +861,13 @@ export function MarkeeSignModal({ isOpen, onClose, leaderboardAddress, initialVi
                         value={name}
                         onChange={e => { setHasUserEdited(true); setName(truncateUtf8(e.target.value, maxNameLen)) }}
                         placeholder="tell the world who wrote this..."
-                        style={inputStyle}
-                        disabled={busy}
+                        style={{ ...inputStyle, ...(fieldsLocked ? lockedFieldStyle : {}) }}
+                        disabled={busy || approvedEdit.busy}
+                        readOnly={fieldsLocked}
+                        tabIndex={fieldsLocked ? -1 : undefined}
                       />
                     </div>
+                    )}
                   </div>
 
                   {/* Amount + submit -- affixed footer, always visible regardless of how tall either
@@ -860,18 +894,18 @@ export function MarkeeSignModal({ isOpen, onClose, leaderboardAddress, initialVi
                       <ReceiveCard estimate={markeeQuote} />
                       <BtnTooltip reason={btnDisabledReason}>
                         <button
-                          onClick={() => setReviewOpen(true)}
-                          disabled={btnDisabled}
+                          onClick={() => approvedEdit.changed ? void approvedEdit.request() : setReviewOpen(true)}
+                          disabled={approvedEdit.changed ? !!btnDisabledReason : btnDisabled}
                           style={{
                             width: '100%', height: '100%', boxSizing: 'border-box',
                             display: 'flex', alignItems: 'center', justifyContent: 'center',
                             background: PINK, color: BG, border: 'none', borderRadius: 10,
                             fontFamily: 'inherit', fontWeight: 800, fontSize: 17,
-                            cursor: btnDisabled ? 'not-allowed' : 'pointer',
-                            opacity: btnDisabled ? 0.4 : 1, transition: 'opacity 140ms',
+                            cursor: (approvedEdit.changed ? !!btnDisabledReason : btnDisabled) ? 'not-allowed' : 'pointer',
+                            opacity: (approvedEdit.changed ? !!btnDisabledReason : btnDisabled) ? 0.4 : 1, transition: 'opacity 140ms',
                           }}
                         >
-                          Review Payment Info
+                          {approvedEdit.changed ? (approvedEdit.busy ? 'Sending…' : 'Request approval') : 'Review Payment Info'}
                         </button>
                       </BtnTooltip>
                     </div>

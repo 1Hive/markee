@@ -77,8 +77,9 @@ export function MessageLoading() {
 }
 
 // A little ⓘ that reveals an explanation on hover or tap: the place technical detail lives so the
-// forms themselves stay plain.
-export function InfoTip({ children, align = 'center' }: { children: React.ReactNode; align?: 'center' | 'right' }) {
+// forms themselves stay plain. `side="bottom"` opens it downward, for spots near the top of a
+// container that clips overflow.
+export function InfoTip({ children, align = 'center', side = 'top', width = 230 }: { children: React.ReactNode; align?: 'center' | 'left' | 'right'; side?: 'top' | 'bottom'; width?: number | string }) {
   const [open, setOpen] = useState(false)
   return (
     <span
@@ -97,16 +98,20 @@ export function InfoTip({ children, align = 'center' }: { children: React.ReactN
         </svg>
       </button>
       {open && (
+        // The transparent 8px gap belongs to the tip, so the pointer can cross to a link inside it.
         <span style={{
-          position: 'absolute', bottom: 'calc(100% + 8px)',
-          ...(align === 'right' ? { right: 0 } : { left: '50%', transform: 'translateX(-50%)' }),
-          width: 230, background: '#030714', border: `1px solid ${BORDER}`, borderRadius: 8,
-          padding: '10px 12px', zIndex: 20, boxShadow: '0 12px 36px rgba(0,0,0,0.55)',
-          fontFamily: 'Manrope, system-ui, sans-serif', fontSize: 11.5, lineHeight: 1.55,
-          color: TEXT2, textTransform: 'none', letterSpacing: 0, whiteSpace: 'normal',
-          fontWeight: 400, textAlign: 'left',
+          position: 'absolute', zIndex: 20, ...(side === 'bottom' ? { top: '100%', paddingTop: 8 } : { bottom: '100%', paddingBottom: 8 }),
+          ...(align === 'right' ? { right: 0 } : align === 'left' ? { left: 0 } : { left: '50%', transform: 'translateX(-50%)' }),
         }}>
-          {children}
+          <span style={{
+            display: 'block', width, background: '#030714', border: `1px solid ${BORDER}`, borderRadius: 8,
+            padding: '10px 12px', boxShadow: '0 12px 36px rgba(0,0,0,0.55)',
+            fontFamily: 'Manrope, system-ui, sans-serif', fontSize: 11.5, lineHeight: 1.55,
+            color: TEXT2, textTransform: 'none', letterSpacing: 0, whiteSpace: 'normal',
+            fontWeight: 400, textAlign: 'left',
+          }}>
+            {children}
+          </span>
         </span>
       )}
     </span>

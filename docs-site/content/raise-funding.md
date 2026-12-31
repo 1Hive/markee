@@ -25,7 +25,7 @@ For Rent suits most sites because buyers pay only while their message is showing
 
 ## What you control
 
-Your beneficiary address, minimum price, message limits and moderators. See [Manage your Markee](manage-your-markee.md).
+Your beneficiary address, minimum price, message limits, moderators and whether messages need approval. See [Manage your Markee](manage-your-markee.md).
 
 ## Extra rewards
 

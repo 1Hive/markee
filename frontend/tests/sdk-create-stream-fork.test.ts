@@ -11,10 +11,13 @@ import { MarkeeClient } from '../../packages/sdk/src/client';
 import type { EIP1193Provider, Placement } from '../../packages/sdk/src/types';
 import { boardContext, walletState } from '../lib/sdk/snapshot';
 import { boardPolicyDeps } from '../lib/moderation/board-policy';
+import { approvalChecks } from '../lib/sdk/transactions';
 
 const url = process.env.MARKEE_SDK_FORK_RPC;
 test('Base fork: new SDK batches creation, plain EOAs use two transactions, published clients retain old flow', { skip: !url, timeout: 300_000 }, async t => {
   t.mock.method(boardPolicyDeps, 'get', async () => null);
+  // These boards don't require approval; the suite has no KV to read that from.
+  t.mock.method(approvalChecks, 'requiresApproval', async () => false);
   const priorAuto = process.env.FLAG_AUTO_MODERATION;
   process.env.FLAG_AUTO_MODERATION = 'false';
   t.after(() => { if (priorAuto === undefined) delete process.env.FLAG_AUTO_MODERATION; else process.env.FLAG_AUTO_MODERATION = priorAuto; });
@@ -48,7 +51,10 @@ test('Base fork: new SDK batches creation, plain EOAs use two transactions, publ
     const hash = await rpc('eth_sendTransaction', [{ from: admin, to: beacon, data: encodeFunctionData({ abi: beaconABI, functionName, ...(functionName === 'scheduleUpgrade' ? { args: [implementation] } : {}) } as never), gas: '0x1e8480' }]);
     assert.equal((await publicClient.waitForTransactionReceipt({ hash })).status, 'success');
   };
-  await sendAdmin('scheduleUpgrade'); await rpc('evm_increaseTime', [172801]); await rpc('evm_mine'); await sendAdmin('executeUpgrade');
+  // The pinned block ages, and batch verification refuses a block older than the preparation it settles,
+  // so the fork's clock is first caught up with the wall clock.
+  const behind = Math.max(0, Math.floor(Date.now() / 1000) - Number((await publicClient.getBlock()).timestamp));
+  await sendAdmin('scheduleUpgrade'); await rpc('evm_increaseTime', [172801 + behind]); await rpc('evm_mine'); await sendAdmin('executeUpgrade');
   assert.equal((await boardContext(8453, board)).version, 'streaming-1.2.0');
   // The pinned fork block falls further behind wall-clock time every day. Batch verification rejects a
   // receipt whose block predates the review's issuedAt (Date.now()), so bring the chain up to now.

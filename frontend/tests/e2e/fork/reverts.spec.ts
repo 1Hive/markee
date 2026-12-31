@@ -18,7 +18,7 @@ test('a reverted For Sale purchase shows an error', async ({ page }) => {
 
 test('a reverted ETHx deposit shows an error', async ({ page }) => {
   await page.goto('/account?section=buyer')
-  await expect(page.getByText('Runs Out In')).toBeVisible({ timeout: TX_TIMEOUT })
+  await expect(page.getByRole('region', { name: 'Your Balance' }).getByRole('button', { name: 'Withdraw', exact: true })).toBeEnabled({ timeout: TX_TIMEOUT })
   await page.getByRole('button', { name: 'Deposit', exact: true }).click()
   await page.getByPlaceholder('Amount to deposit').fill('0.01')
   await revertNextTx(() => page.getByRole('button', { name: 'Deposit', exact: true }).click())

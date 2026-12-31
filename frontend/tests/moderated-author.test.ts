@@ -14,7 +14,7 @@ import { ModerationContext } from '../components/moderation/ModerationProvider'
 const markeeId = '0x1111111111111111111111111111111111111111'
 type Context = Parameters<typeof ModerationContext.Provider>[0]['value']
 const base: Context = {
-  autoModerationEnabled: false, flaggedSet: new Set(), isAdmin: false, canModerate: () => false, isFlagged: () => false,
+  autoModerationEnabled: false, approvalActive: false, flaggedSet: new Set(), isAdmin: false, canModerate: () => false, isFlagged: () => false,
   isHidden: () => false, canUnflag: () => false, toggleFlag: async () => false, replaceFlagged: () => {}, isLoading: false,
 }
 function render(context: Partial<Context>, props: { message?: string; children: ReactNode }) {

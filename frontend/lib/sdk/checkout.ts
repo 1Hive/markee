@@ -7,7 +7,7 @@ import type { Action, Placement, PreparedAction, TransactionResult, CheckoutSess
 import { address, assertTextLength, parseAction, placement, SDKError, wei } from './validation';
 import { boardContext, read } from './snapshot';
 import { messageABI } from './abi';
-import { prepare, verifyTransaction } from './transactions';
+import { assertApprovedText, prepare, verifyTransaction } from './transactions';
 import { getEnvPublicClient } from './chains';
 import { currentSdkMarkee } from './migration';
 
@@ -33,7 +33,7 @@ export const checkoutDeps = {
     if (await kv.set(receiptKey, id, { nx: true, ex: 604800 })) return true;
     return await kv.get(receiptKey) === id;
   },
-  board: boardContext, markee: currentSdkMarkee, prepare, verify: verifyTransaction, conversionQuote, conversionStep,
+  board: boardContext, markee: currentSdkMarkee, prepare, approved: assertApprovedText, verify: verifyTransaction, conversionQuote, conversionStep,
   balance: (account: Address) => getEnvPublicClient(8453).getBalance({ address: account }),
   nonce: (account: Address) => getEnvPublicClient(8453).getTransactionCount({ address: account, blockTag: 'pending' }),
   transaction: (hash: Hex) => getEnvPublicClient(8453).getTransaction({ hash }),
@@ -182,6 +182,8 @@ export async function checkoutRequest(operation: string, body: Record<string, un
     const account = address(body.account);
     if (s.account && s.account.toLowerCase() !== account.toLowerCase()) throw new SDKError('WALLET_CHANGED', 'Use the wallet already selected for this checkout.', 409);
     if (!['created', 'ready'].includes(s.status)) throw new SDKError('PAYMENT_IN_PROGRESS', 'Check the existing payment before funding again.', 409);
+    // Refuse an unapproved message before the buyer pays by card, not only when the transaction is prepared.
+    if (s.action.kind === 'create') await checkoutDeps.approved(await checkoutDeps.board(8453, (s.placement as Extract<Placement, { kind: 'board' }>).address), account, s.action);
     if (!s.account) await save(s, { account });
     const balance = await checkoutDeps.balance(account);
     // A funding reserve, not a fee quote. Unspent ETH remains in the user's wallet.

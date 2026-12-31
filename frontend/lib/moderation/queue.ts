@@ -1,3 +1,8 @@
+import type { ApprovalRequest } from './approval-message'
+
+export type LockedApprovalRequest = Pick<ApprovalRequest, 'board' | 'hash' | 'state' | 'requestedAt' | 'expiresAt'>
+export const isLockedRequest = (request: ApprovalRequest | LockedApprovalRequest): request is LockedApprovalRequest => !('requester' in request)
+
 export type ModerationStatus = 'pending' | 'approved' | 'flagged'
 export type ModerationAction = 'flag' | 'unflag' | 'approve'
 // Approve clears a pending message from the queue; unflag reveals a flagged one. Both settle the review.
@@ -20,6 +25,8 @@ export interface ScopeReview {
 
 export interface ModerationItem {
   automatic?: { contentHash: string; reason?: string; siteState?: 'visible' | 'manual-flagged' | 'soft-flagged' | 'unavailable' }
+  // Set on boards that require pre-approval: whether the published text matched an approved request.
+  approval?: 'missing' | 'approved'
   markee: string
   board: string
   kind: 'created' | 'edited'
@@ -59,6 +66,9 @@ export interface QueueResponse {
   items: ModerationItem[]
   // Hidden by a flag in one of the viewer's scopes, so it can be reviewed again.
   flagged: ModerationItem[]
+  // Messages waiting for approval before their buyer can pay, on boards that require it. Only the moderator's
+  // own session or read proof gets their text, name and requester; otherwise each is a `LockedApprovalRequest`.
+  requests: (ApprovalRequest | LockedApprovalRequest)[]
 }
 
 export const MAX_REVIEW_BATCH = 100

@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from 'react'
 import { useAccount } from 'wagmi'
-import { useSiteVerify } from '@/hooks/useSiteVerify'
+import { useSiteVerify, type SiteVerifyResult } from '@/hooks/useSiteVerify'
 import { useWalletAuthFetch } from '@/hooks/useWalletAuthFetch'
 import { Check, Copy } from 'lucide-react'
 import { CopyButton } from '@/components/board-detail/shared'
@@ -203,12 +203,17 @@ export function WebsiteEmbedWizard({ address, name, strategy, onHeaderChange, on
     let detectOk = false
     try {
       const [res] = await Promise.all([
-        verifySite(address, siteUrl).catch(() => ({ verified: false, unauthorized: false, error: 'Network error' })),
+        verifySite(address, siteUrl).catch((): SiteVerifyResult => ({ verified: false, unauthorized: false, error: 'Network error' })),
         wait(STEP_MIN_MS),
       ])
       detectOk = !!res.verified
       if (!detectOk && res.unauthorized) {
         bail(res.error ?? "Only this board's admin can verify a site.")
+        return
+      }
+      // Checked before the reachability match below, which reads the error text and must not catch this message.
+      if (!detectOk && res.reason === 'client-rendered' && res.error) {
+        bail(res.error)
         return
       }
       if (!detectOk) {
@@ -420,7 +425,7 @@ const sign = createMarkeeSign(document.querySelector('#markee'), {
     <>
       <Segmented
         role="tablist"
-        label="Integration method"
+        label="Embed method"
         value={integration}
         onChange={setIntegration}
         options={[

@@ -30,5 +30,8 @@ export const MODERATION_DEFAULTS = {
   hiddenAuthorText: 'hidden',
 } as const
 
+// What the listing APIs return in place of a top message that must not be shown.
+export const HIDDEN_TOP_MESSAGE = 'Content unavailable'
+
 // API endpoint — override if hosting moderation API separately
 export const MODERATION_API = '/api/moderation'

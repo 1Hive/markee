@@ -1,6 +1,9 @@
 'use client'
 
 import { useMessageModeration } from '@/hooks/useMessageModeration'
+import { useBuyRequests } from '@/hooks/useBuyRequests'
+import { RequestToBuyModal } from '@/components/modals/RequestToBuyModal'
+import { ApprovedControls, ApprovedEditNotice, lockedFieldStyle, useApprovedEdit } from '@/components/modals/ApprovalUI'
 import { authorName } from '@/lib/moderation/author-name'
 
 // Streaming ("For Rent") analog of MarkeeSignModal.tsx — same "Change the Markee Sign" list+fund
@@ -41,6 +44,7 @@ import { ModeratedContent, ModeratedAuthor, FlagButton } from '@/components/mode
 import { useCreateStreamFlow, type CreateStreamCalc } from '@/hooks/useCreateStreamFlow'
 import { RABBY_MULTISEND_PREVIEW_NOTE } from '@/lib/tx/safeMultiSend'
 import { RefundConnectionNotice } from '@/components/modals/RefundConnectionNotice'
+import { RefundConnectActions, refundConnectStep, refundProgress } from '@/components/modals/RefundConnectStep'
 import { useOpenStreamFlow } from '@/hooks/useOpenStreamFlow'
 import { useMoveStreamFlow } from '@/hooks/useMoveStreamFlow'
 import { useUpdateStreamRateFlow } from '@/hooks/useUpdateStreamRateFlow'
@@ -412,7 +416,7 @@ export function StreamSignModal({ isOpen, onClose, board, initialView, initialTa
   const [target, setTarget] = useState<StreamingMarkee | null>(null)
   const [message, setMessage] = useState('')
   const [name, setName] = useState('')
-  const messageModeration = useMessageModeration(message, isOpen, { name, inlineChecking: true })
+  const messageModeration = useMessageModeration(message, isOpen, { name, inlineChecking: true, approval: { board, ownButton: true, onUse: (m, n) => { setMessage(m); setName(n) } } })
   const [monthly, setMonthly] = useState('')
   const [newMonthly, setNewMonthly] = useState('')
   const [error, setError] = useState<string | null>(null)
@@ -421,6 +425,10 @@ export function StreamSignModal({ isOpen, onClose, board, initialView, initialTa
   const [manageLastPreset, setManageLastPreset] = useState<'min' | 'win' | null>(null)
   const [depositManagerOpen, setDepositManagerOpen] = useState(false)
   const [reviewOpen, setReviewOpen] = useState(false)
+  // On a board that requires approval, a new message is requested first (RequestToBuyModal) and only
+  // an approved one is bought, with its text locked until the buyer edits it (which needs a new approval).
+  const buyRequests = useBuyRequests(board, isOpen)
+  const locked = buyRequests.required ? buyRequests.approved : null
 
   const { authenticated } = usePrivy()
   const { data: balanceData, refetch: refetchBalance } = useBalance({ address: activeAddress as Address | undefined, chainId: CANONICAL_CHAIN.id })
@@ -462,6 +470,8 @@ export function StreamSignModal({ isOpen, onClose, board, initialView, initialTa
 
   // ── Write flows (called unconditionally; only one is active per view) ──────
   const createFlow = useCreateStreamFlow(boardAddress, isOpen)
+  const [skipConfirm, setSkipConfirm] = useState(false)
+  useEffect(() => { if (!isOpen) setSkipConfirm(false) }, [isOpen])
   const openFlow = useOpenStreamFlow(boardAddress, target?.address, isOpen)
   const moveFlow = useMoveStreamFlow(boardAddress, target?.address, isOpen)
   const rateFlow = useUpdateStreamRateFlow(boardAddress, isOpen)
@@ -584,7 +594,7 @@ export function StreamSignModal({ isOpen, onClose, board, initialView, initialTa
   const [editingMessage, setEditingMessage] = useState(false)
   const [editMessageText, setEditMessageText] = useState('')
   // The Markee keeps its display name, so the edit is judged with it, as the published check will.
-  const editModeration = useMessageModeration(editMessageText, isOpen, { checkWhileTyping: false, name: target?.name ?? '' })
+  const editModeration = useMessageModeration(editMessageText, isOpen, { checkWhileTyping: false, name: target?.name ?? '', approval: { board, markee: target?.address, exactName: true, onUse: m => setEditMessageText(m) } })
   const [editMessageError, setEditMessageError] = useState<string | null>(null)
   const { writeContractAsync: writeEditMessage, isPending: editMessagePending } = useSponsoredWriteContract()
   const [editMessageTxHash, setEditMessageTxHash] = useState<Hex | undefined>(undefined)
@@ -749,6 +759,16 @@ export function StreamSignModal({ isOpen, onClose, board, initialView, initialTa
     setEditingMessage(false); setEditMessageText(''); setEditMessageError(null); setEditMessageTxHash(undefined)
   }, [isOpen, initialView])
 
+  // An approved request is bought exactly as approved. Keyed by its hash: each poll returns a new object.
+  const lockedHash = locked?.hash
+  useEffect(() => {
+    if (!locked || view !== 'list') return
+    setMessage(locked.message); setName(locked.name)
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [lockedHash, view])
+  const approvedEdit = useApprovedEdit({ board, locked, message, name, setMessage, setName })
+  const fieldsLocked = !!locked && !approvedEdit.editing
+
   const pendingStreams = usePendingTxsFor(activeAddress, board)
   const busyRef = useRef(false)
   const streamPendingRef = useRef(false)
@@ -806,8 +826,11 @@ export function StreamSignModal({ isOpen, onClose, board, initialView, initialTa
 
   // ── Success → refetch + close ────────────────────────────────────────────────
   const activeIsSuccess = view === 'list' ? createFlow.isSuccess : view === 'fund' ? (backsOther ? moveFlow.isSuccess : openFlow.isSuccess) : rateFlow.isSuccess
+  // A Safe proposal or an unreadable connection keeps the success panel up so its notice stays readable.
+  const holdOpen = view === 'list' && (createFlow.refund.state === 'proposed' || createFlow.refund.state === 'unknown')
   useEffect(() => {
     if (activeIsSuccess && isOpen) {
+      if (holdOpen) return
       const t = setTimeout(() => {
         refetchBoard()
         backToList()
@@ -819,6 +842,11 @@ export function StreamSignModal({ isOpen, onClose, board, initialView, initialTa
   }, [activeIsSuccess, isOpen])
 
   if (!isOpen) return null
+
+  if (view === 'list' && buyRequests.required && !locked && createFlow.phase === 'idle' && !createFlow.isSuccess && !reviewOpen) {
+    return <RequestToBuyModal board={board} requests={buyRequests} maxLen={maxLen} maxNameLen={maxNameLen} onClose={onClose}
+      priceToWin={minMonthlyWei ? `${formatEther(roundUpToNearestThousandth(topMonthlyWei && topMonthlyWei > 0n ? (topMonthlyWei / minMonthlyWei + 1n) * minMonthlyWei : minMonthlyWei))} ETH/mo` : null} />
+  }
 
   const busy = view === 'list'
     ? createFlow.phase !== 'idle'
@@ -841,11 +869,20 @@ export function StreamSignModal({ isOpen, onClose, board, initialView, initialTa
     ? <FundingNeededNotice neededWei={addFundsWei} ethPrice={ethPrice} onOpenDepositManager={() => setDepositManagerOpen(true)} />
     : null
   const fundReadsLoading = (paysFromWallet && !balancesLoaded) || (view === 'fund' && !(backsOther ? moveFlow.readsReady : openFlow.readsReady))
-  const btnDisabled = busy || activeIsSuccess || blocksOnBalance || fundReadsLoading || !!boardBlockedReason || streamPaymentPending
+  const blocksOnMessage = view === 'list' && !message.trim()
+  const btnDisabled = busy || activeIsSuccess || blocksOnMessage || blocksOnBalance || fundReadsLoading || !!boardBlockedReason || streamPaymentPending
+  // On a board that requires approval, the main button asks for it until this message is approved.
+  // Requesting approval is free, so a draft that can be sent for approval comes before topping up the wallet.
+  const approvalStep = busy ? null
+    : approvedEdit.changed ? { label: approvedEdit.busy ? 'Sending…' : 'Request approval', disabled: approvedEdit.busy || !message.trim(), run: () => { void approvedEdit.request() } }
+    : messageModeration.approvalStep
+  const mainAddFunds = showAddFunds && (!approvalStep || approvalStep.disabled)
+  const mainDisabled = mainAddFunds ? false : approvalStep ? approvalStep.disabled : btnDisabled
   const btnDisabledReason = busy ? 'Transaction in progress'
     : boardBlockedReason ? boardBlockedReason
     : streamPaymentPending ? PENDING_PAYMENT_REASON
     : fundReadsLoading ? 'Loading on-chain data…'
+    : blocksOnMessage ? 'Enter a message to continue'
     : blocksOnBalance ? 'Add ETH to your wallet to continue'
     : null
 
@@ -855,17 +892,28 @@ export function StreamSignModal({ isOpen, onClose, board, initialView, initialTa
   // already covers the deposit, or a wallet that batches approve + action atomically (Safe, smart
   // wallets), the wallet asks for a single transaction. On a board that supports it, a batching
   // wallet also creates the message in that same transaction, leaving one step.
+  const purchased = createFlow.isSuccess || createFlow.purchaseConfirmed
   const createSteps = createFlow.combined ? [
     ...(createFlow.permissionStep ? [{ label: 'Authorize Stream & Buffer', done: createFlow.phase !== 'authorizing', active: createFlow.phase === 'authorizing' }] : []),
-    ...(createFlow.mode === 'sequential' ? [{ label: 'Approve Deposit', done: createFlow.phase === 'streaming' || createFlow.isSuccess, active: createFlow.phase === 'approving' }] : []),
-    { label: 'Create Message & Start Stream', done: createFlow.isSuccess, active: createFlow.phase === 'streaming' && !createFlow.isSuccess },
+    ...(createFlow.mode === 'sequential' ? [{ label: 'Approve Deposit', done: createFlow.phase === 'streaming' || purchased, active: createFlow.phase === 'approving' }] : []),
+    { label: 'Create Message & Start Stream', done: purchased, active: createFlow.phase === 'streaming' && !purchased },
+    ...refundConnectStep(createFlow.refund, purchased, createFlow.isSuccess),
   ] : [
     { label: 'Create Markee Message', done: createFlow.phase !== 'creating' && createFlow.phase !== 'idle', active: createFlow.phase === 'creating' },
     ...(createFlow.mode === 'sequential'
-      ? [{ label: 'Approve Deposit', done: createFlow.phase === 'streaming' || createFlow.isSuccess, active: createFlow.phase === 'approving' }]
+      ? [{ label: 'Approve Deposit', done: createFlow.phase === 'streaming' || purchased, active: createFlow.phase === 'approving' }]
       : []),
-    { label: calc.value > DISPLAY_DUST_WEI ? 'Deposit ETH & Start Stream' : 'Start Stream', done: createFlow.isSuccess, active: createFlow.phase === 'streaming' },
+    { label: calc.value > DISPLAY_DUST_WEI ? 'Deposit ETH & Start Stream' : 'Start Stream', done: purchased, active: createFlow.phase === 'streaming' && !purchased },
+    ...refundConnectStep(createFlow.refund, purchased, createFlow.isSuccess),
   ]
+  const refundText = view === 'list' ? refundProgress(createFlow.refund, createFlow.isPending) : null
+  // A purchase that still needs its refund connection cannot be closed without a deliberate skip, and
+  // closing a held success panel reports the success its timer skipped.
+  const requestClose = () => {
+    if (view === 'list' && createFlow.refund.outstanding) { setSkipConfirm(true); return }
+    onClose()
+    if (holdOpen && activeIsSuccess) { refetchBoard(); onSuccess?.() }
+  }
 
   // Same shape as createSteps' last two steps, just without "Create Markee Message" (the message
   // already exists) -- openFlow/moveFlow expose approving/submitting flags instead of a phase enum,
@@ -882,6 +930,7 @@ export function StreamSignModal({ isOpen, onClose, board, initialView, initialTa
 
   const txHeadline = view === 'list'
     ? (createFlow.isSuccess ? 'Success! Your message is live'
+      : refundText ? refundText.headline
       : createFlow.phase === 'creating' ? (createFlow.isPending ? 'Waiting for wallet…' : 'Creating your message…')
       : createFlow.phase === 'authorizing' ? (createFlow.isPending ? 'Waiting for wallet…' : 'Allowing stream creation…')
       : createFlow.phase === 'approving' ? (createFlow.isPending ? 'Waiting for wallet…' : 'Approving the deposit…')
@@ -900,6 +949,7 @@ export function StreamSignModal({ isOpen, onClose, board, initialView, initialTa
 
   const activeFlow = view === 'list' ? createFlow : view === 'fund' ? (backsOther ? moveFlow : openFlow) : rateFlow
   const txDetail = activeIsSuccess ? 'The sign will refresh in a moment.'
+    : refundText ? refundText.detail
     : !activeFlow.isPending ? 'Usually under 2 seconds on Base.'
     : view === 'list' && createFlow.multiSendPreview ? RABBY_MULTISEND_PREVIEW_NOTE
     : view === 'list' && createFlow.phase === 'authorizing' ? 'Allow this board to create your stream at the requested rate.'
@@ -911,7 +961,7 @@ export function StreamSignModal({ isOpen, onClose, board, initialView, initialTa
   return (
     <>
     <div
-      onClick={() => { if (!busy && (!hasUserEdited || activeIsSuccess) && !cancelBusy && !editMessageBusy) onClose() }}
+      onClick={() => { if (!busy && (!hasUserEdited || activeIsSuccess) && !cancelBusy && !editMessageBusy) requestClose() }}
       style={{
         position: 'fixed', inset: 0, zIndex: 100,
         background: 'rgba(6,10,42,0.8)', backdropFilter: 'blur(8px)',
@@ -941,18 +991,22 @@ export function StreamSignModal({ isOpen, onClose, board, initialView, initialTa
                 <Eye size={13} /> {totalViews.toLocaleString()}
               </span>
             )}
-            <button onClick={onClose} style={{ background: 'transparent', border: 'none', color: MUTED, fontSize: 22, cursor: 'pointer', lineHeight: 1, padding: 4, fontFamily: 'inherit' }}>×</button>
+            <button onClick={requestClose} style={{ background: 'transparent', border: 'none', color: MUTED, fontSize: 22, cursor: 'pointer', lineHeight: 1, padding: 4, fontFamily: 'inherit' }}>×</button>
           </div>
         </div>
 
         {/* ── Tx state panel ── */}
         {busy || activeIsSuccess ? (
-          <TxProgress
-            isSuccess={activeIsSuccess}
-            headline={txHeadline}
-            detail={txDetail}
-            steps={view === 'list' ? createSteps : view === 'fund' ? fundSteps : manageSteps}
-          />
+          <>
+            <TxProgress
+              isSuccess={activeIsSuccess}
+              headline={txHeadline}
+              detail={txDetail}
+              steps={view === 'list' ? createSteps : view === 'fund' ? fundSteps : manageSteps}
+            />
+            {view === 'list' && <RefundConnectActions refund={createFlow.refund} skipConfirm={skipConfirm} setSkipConfirm={setSkipConfirm} />}
+            {view === 'list' && activeIsSuccess && createFlow.refund.state === 'unknown' && <div style={{ padding: '0 22px' }}><RefundConnectionNotice board={boardAddress} isOpen={isOpen} recheckKey={activeIsSuccess} /></div>}
+          </>
 
         ) : isWalletConnectionPending ? (
           <div style={{ padding: '48px 22px', textAlign: 'center', flex: 1 }}>
@@ -996,7 +1050,7 @@ export function StreamSignModal({ isOpen, onClose, board, initialView, initialTa
                 <div style={{ flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column' }}>
                   {/* Existing messages -- own scroll region, capped so it can't crowd out the compose
                       fields below on a short viewport. */}
-                  {markees.length > 0 && (
+                  {markees.length > 0 && !locked && (
                     <div style={{ flexShrink: 0 }}>
                       <div style={{ textAlign: 'center', margin: '0 0 10px', position: 'relative' }}>
                         <div style={{ position: 'absolute', top: '50%', left: 0, right: 0, height: 1, background: BORDER }} />
@@ -1031,25 +1085,32 @@ export function StreamSignModal({ isOpen, onClose, board, initialView, initialTa
                   )}
 
                   {/* Compose fields -- own scroll region, independent of the messages list above. */}
-                  <div style={{ flex: 1, minHeight: 80, overflowY: 'auto' }}>
+                  <div style={{ flex: 1, minHeight: messageModeration.approvalRequired ? 116 : 80, overflowY: 'auto' }}>
                     <div style={{ display: 'flex', flexDirection: 'column', gap: 6, marginBottom: 18 }}>
                       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, fontFamily: MONO, fontSize: 11.5, color: MUTED }}>
                         <span style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
                           <span style={{ letterSpacing: 1, textTransform: 'uppercase', whiteSpace: 'nowrap' }}>Set your message</span>
                           {messageModeration.checkingLabel}
                         </span>
-                        <span style={{ flexShrink: 0 }}>{utf8Length(message)}/{maxLen} bytes</span>
+                        {locked
+                          ? <ApprovedControls request={locked} editing={approvedEdit.editing} onEdit={approvedEdit.start} onCancel={approvedEdit.cancel} />
+                          : <span style={{ flexShrink: 0 }}>{utf8Length(message)}/{maxLen} bytes</span>}
                       </div>
                       <textarea
                         value={message}
                         onChange={e => { setHasUserEdited(true); setMessage(truncateUtf8(e.target.value, maxLen)); if (error) setError(null) }}
-                        placeholder={`Your message here... (${maxLen} bytes max)`}
+                        placeholder="Your message here..."
                         rows={2}
-                        style={{ ...messageBoxStyle, resize: 'vertical' }}
-                        disabled={busy}
-                      />{messageModeration.ui}
+                        style={{ ...messageBoxStyle, resize: 'vertical', ...(fieldsLocked ? lockedFieldStyle : {}) }}
+                        disabled={busy || approvedEdit.busy}
+                        readOnly={fieldsLocked}
+                        tabIndex={fieldsLocked ? -1 : undefined}
+                      />{locked ? null : messageModeration.ui}
+                      {approvedEdit.editing && <ApprovedEditNotice />}
+                      {approvedEdit.error && <p style={{ fontSize: 12, color: '#FF8E8E', margin: 0 }}>{approvedEdit.error}</p>}
                     </div>
 
+                    {!(fieldsLocked && !locked.name) && (
                     <div>
                       <div style={{ fontFamily: MONO, fontSize: 11.5, color: MUTED, letterSpacing: 1, textTransform: 'uppercase', marginBottom: 6 }}>Your Name (optional)</div>
                       <input
@@ -1057,10 +1118,13 @@ export function StreamSignModal({ isOpen, onClose, board, initialView, initialTa
                         value={name}
                         onChange={e => { setHasUserEdited(true); setName(truncateUtf8(e.target.value, maxNameLen)) }}
                         placeholder="tell the world who wrote this..."
-                        style={inputStyle}
-                        disabled={busy}
+                        style={{ ...inputStyle, ...(fieldsLocked ? lockedFieldStyle : {}) }}
+                        disabled={busy || approvedEdit.busy}
+                        readOnly={fieldsLocked}
+                        tabIndex={fieldsLocked ? -1 : undefined}
                       />
                     </div>
+                    )}
                   </div>
 
                   {/* Rate + submit -- affixed footer, always visible regardless of how tall either
@@ -1088,20 +1152,20 @@ export function StreamSignModal({ isOpen, onClose, board, initialView, initialTa
 
                     <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12, marginBottom: 8 }}>
                       <ReceiveCard monthly={monthly} />
-                      <BtnTooltip reason={showAddFunds ? null : btnDisabledReason}>
+                      <BtnTooltip reason={mainAddFunds || approvalStep ? null : btnDisabledReason}>
                         <button
-                          onClick={showAddFunds ? openAddFunds : handleBuyNew}
-                          disabled={showAddFunds ? false : btnDisabled}
+                          onClick={mainAddFunds ? openAddFunds : approvalStep ? approvalStep.run : handleBuyNew}
+                          disabled={mainDisabled}
                           style={{
                             width: '100%', height: '100%', boxSizing: 'border-box',
                             display: 'flex', alignItems: 'center', justifyContent: 'center', textAlign: 'center',
                             background: PINK, color: BG, border: 'none', borderRadius: 10,
                             fontFamily: 'inherit', fontWeight: 800, fontSize: calc.value > DISPLAY_DUST_WEI ? 14 : 17,
-                            cursor: btnDisabled && !showAddFunds ? 'not-allowed' : 'pointer',
-                            opacity: btnDisabled && !showAddFunds ? 0.4 : 1, transition: 'opacity 140ms',
+                            cursor: mainDisabled ? 'not-allowed' : 'pointer',
+                            opacity: mainDisabled ? 0.4 : 1, transition: 'opacity 140ms',
                           }}
                         >
-                          {showAddFunds ? 'Add funds' : calc.value > DISPLAY_DUST_WEI ? `Deposit ${parseFloat(formatEther(calc.value)).toFixed(3)} ETH and Buy` : 'Buy Message'}
+                          {mainAddFunds ? 'Add funds' : approvalStep ? approvalStep.label : calc.value > DISPLAY_DUST_WEI ? `Deposit ${parseFloat(formatEther(calc.value)).toFixed(3)} ETH and Buy` : 'Buy Message'}
                         </button>
                       </BtnTooltip>
                     </div>

@@ -26,6 +26,7 @@ checkoutDeps.balance = async () => 10000000000000000n;
 checkoutDeps.nonce = async () => 7;
 checkoutDeps.transaction = async () => transaction as unknown as Awaited<ReturnType<typeof checkoutDeps.transaction>>;
 checkoutDeps.verify = async () => result;
+checkoutDeps.approved = async () => {};
 const create = () => createCheckout({ placement, action }, 'https://sample.example');
 const errorCode = (code: string) => (e: unknown) => !!e && typeof e === 'object' && 'code' in e && e.code === code;
 
@@ -175,5 +176,16 @@ test('SDK Pay in Markee defaults off and requires an explicit flag plus configur
       if (value === undefined) delete process.env[key];
       else process.env[key] = value;
     }
+  }
+});
+test('an unapproved message is refused before the card payment starts', async () => {
+  const approved = checkoutDeps.approved;
+  checkoutDeps.approved = async () => { throw Object.assign(new Error('approval required'), { code: 'APPROVAL_REQUIRED' }); };
+  try {
+    const s = await create();
+    await assert.rejects(checkoutRequest('balance', { id: s.id, token: s.writeToken, account }), errorCode('APPROVAL_REQUIRED'));
+    assert.equal(records.get(s.id)?.account, undefined, 'the wallet is not bound to a refused checkout');
+  } finally {
+    checkoutDeps.approved = approved;
   }
 });
