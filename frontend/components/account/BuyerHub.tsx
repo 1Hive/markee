@@ -57,7 +57,7 @@ interface MsgRow {
   inactive: boolean
 }
 
-function SortTh({ k, label: text, sort, onSort }: { k: MsgSortKey; label: string; sort: { k: MsgSortKey | null; dir: 'asc' | 'desc' }; onSort: (k: MsgSortKey) => void }) {
+export function SortTh<K extends string>({ k, label: text, sort, onSort }: { k: K; label: string; sort: { k: K | null; dir: 'asc' | 'desc' }; onSort: (k: K) => void }) {
   const on = sort.k === k
   return (
     <button

@@ -16,7 +16,7 @@ import { useIsWrongChain } from '@/hooks/useIsWrongChain'
 import { useSponsoredWriteContract } from '@/hooks/useSponsoredWriteContract'
 import { useTrackedReceipt } from '@/hooks/useTrackedReceipt'
 import { StreamingLeaderboardABI } from '@/lib/contracts/abis'
-import { CANONICAL_CHAIN } from '@/lib/contracts/addresses'
+import { CANONICAL_CHAIN, CANONICAL_CHAIN_ID } from '@/lib/contracts/addresses'
 import { formatRunway } from '@/lib/superfluid/streaming'
 import { balanceAt, balanceFigures, runwayOf, type BalanceSnapshot } from '@/lib/streaming/balance'
 import type { StreamingEarnings } from '@/lib/streaming/earnings'
@@ -24,7 +24,9 @@ import { formatTransactionError, formatReceiptError } from '@/lib/transactionErr
 import { AMBER, BG, BLUE, BORDER, CARD_BG, DANGER, GREEN, MONO, MUTED, PINK, PURPLE, SANS, TEXT, TEXT2 } from '@/lib/design-tokens'
 import type { DepositManagerDeposit, DepositManagerStream } from '@/components/modals/DepositManagerModal'
 import { InfoTip } from '@/components/modals/StreamUI'
-import { PanelHead, SECONDS_PER_MONTH, WalletPending, fmtWeiUsd, isUserRejection } from '@/components/account/primitives'
+import { ModeratedContent } from '@/components/moderation'
+import { SortTh } from '@/components/account/BuyerHub'
+import { PanelHead, SECONDS_PER_MONTH, SegToggle, WalletPending, fmtWeiUsd, isUserRejection } from '@/components/account/primitives'
 import { PulseDot } from '@/components/account/CreatorHub'
 import { BalanceAction } from '@/components/account/BalanceAction'
 import { ConnectRefunds } from '@/components/account/ConnectRefunds'
@@ -205,29 +207,46 @@ const rowStyle = (accent: string | null): React.CSSProperties => ({
   display: 'flex', alignItems: 'center', gap: 12, padding: '10px 14px', borderTop: `1px solid ${BORDER}`,
   boxShadow: accent ? `inset 2px 0 0 ${accent}` : 'none',
 })
-const nameStyle: React.CSSProperties = { display: 'block', fontSize: 13.5, fontWeight: 600, color: TEXT, textDecoration: 'none', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }
-const subStyle: React.CSSProperties = { fontFamily: MONO, fontSize: 11, color: MUTED, marginTop: 2, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }
 const quiet: React.CSSProperties = { fontSize: 12.5, color: MUTED, whiteSpace: 'nowrap' }
 
-function PayingRow({ stream, ethPrice }: { stream: DepositManagerStream; ethPrice: number | null }) {
+const BID_COLS = 'minmax(0,1fr) 104px 104px'
+
+function BidRow({ stream, ethPrice }: { stream: DepositManagerStream; ethPrice: number | null }) {
   const rate = BigInt(stream.rateRaw)
+  const top = stream.topRateRaw != null ? BigInt(stream.topRateRaw) : null
   const status = stream.isTop ? 'Winning'
     : stream.unconnectedPool ? 'Refunds waiting to be claimed'
-    : `${stream.rank > 0 ? `#${stream.rank}` : 'Not ranked'} · refunded while not on top`
+    : stream.rank > 0 ? `Outbid · #${stream.rank}` : 'Outbid'
   return (
-    <div style={rowStyle(stream.isTop ? PINK : null)}>
-      <div style={{ flex: 1, minWidth: 0 }}>
-        <Link href={`/markee/${stream.boardAddress}`} style={nameStyle}>{stream.boardName}</Link>
-        <div style={{ ...subStyle, color: stream.isTop ? PINK : stream.unconnectedPool ? AMBER : MUTED }}>{status}</div>
+    <div
+      className="acct-row acct-row-click"
+      onClick={() => { window.location.href = `/markee/${stream.boardAddress}` }}
+      style={{ ...rowStyle(stream.isTop ? PINK : null), display: 'grid', gridTemplateColumns: BID_COLS, gap: 14, padding: '11px 18px' }}
+    >
+      <div style={{ minWidth: 0 }}>
+        <ModeratedContent chainId={CANONICAL_CHAIN_ID} message={stream.message} markeeId={stream.markeeAddress} className="min-w-0">
+          <span style={{ display: 'block', fontSize: 13.5, fontWeight: 600, color: !stream.message ? MUTED : stream.isTop ? TEXT : TEXT2, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+            {stream.message || 'No message'}
+          </span>
+        </ModeratedContent>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginTop: 3, minWidth: 0 }}>
+          <Link href={`/markee/${stream.boardAddress}`} onClick={e => e.stopPropagation()} title={stream.boardName} style={{ fontFamily: MONO, fontSize: 11.5, color: TEXT2, textDecoration: 'none', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', minWidth: 0 }}>{stream.boardName}</Link>
+          <span style={{ fontFamily: MONO, fontSize: 11, color: MUTED }}>·</span>
+          <span style={{ fontFamily: MONO, fontSize: 11, whiteSpace: 'nowrap', color: stream.isTop ? PINK : stream.unconnectedPool ? AMBER : MUTED }}>{status}</span>
+        </div>
       </div>
-      {stream.rateUnknown ? <span style={quiet}>-</span>
-        : stream.isTop ? <PerMonth rate={rate} ethPrice={ethPrice} color={PINK} sign="−" />
-        : <span style={quiet} title="Your bid, refunded while this message isn't on top">{fmtWeiUsd(rate * SECONDS_PER_MONTH, ethPrice)}/mo bid</span>}
+      <span style={{ display: 'flex', justifyContent: 'flex-end', alignItems: 'center' }}>
+        {stream.rateUnknown ? <span style={quiet}>-</span> : <PerMonth rate={rate} ethPrice={ethPrice} color={stream.isTop ? PINK : TEXT2} />}
+      </span>
+      <span style={{ display: 'flex', justifyContent: 'flex-end', alignItems: 'center' }}>
+        {top === null ? <span style={quiet}>-</span> : <PerMonth rate={top} ethPrice={ethPrice} color={stream.isTop ? PINK : TEXT} />}
+      </span>
     </div>
   )
 }
 
 // ── Your Bids (Buyer Hub) ────────────────────────────────────────────────────
+type BidSortKey = 'bid' | 'winning'
 const chip = (color: string, tint: string): React.CSSProperties => ({ fontFamily: MONO, fontSize: 11, color, background: tint, borderRadius: 99, padding: '1px 8px' })
 
 function YourBids({ streams, legacy, ethPrice, runway, low, runwayPct }: {
@@ -240,11 +259,19 @@ function YourBids({ streams, legacy, ethPrice, runway, low, runwayPct }: {
   runwayPct: number
 }) {
   const [open, setOpen] = useState(false)
+  const [filter, setFilter] = useState<'all' | 'winning' | 'outbid'>('all')
+  const [sort, setSort] = useState<{ k: BidSortKey; dir: 'asc' | 'desc' }>({ k: 'bid', dir: 'desc' })
+  const onSort = (k: BidSortKey) => setSort(prev => ({ k, dir: prev.k === k && prev.dir === 'desc' ? 'asc' : 'desc' }))
   const winning = streams.filter(s => s.isTop).length
   const legacyWinning = legacy.filter(s => s.isTop).length
   const bidTotal = [...streams, ...legacy].reduce((s, x) => s + BigInt(x.rateRaw), 0n)
-  // Winning bids first, then by rank.
-  const sorted = [...streams].sort((a, b) => Number(b.isTop) - Number(a.isTop) || (a.rank || Infinity) - (b.rank || Infinity))
+  const amount = (s: DepositManagerStream) => sort.k === 'bid' ? BigInt(s.rateRaw) : BigInt(s.topRateRaw ?? '0')
+  const list = streams
+    .filter(s => filter === 'all' || (filter === 'winning') === s.isTop)
+    .sort((a, b) => {
+      const d = amount(a) - amount(b)
+      return (d === 0n ? 0 : d > 0n ? 1 : -1) * (sort.dir === 'asc' ? 1 : -1)
+    })
   const old = (n: number) => n > 0 && <span style={{ fontSize: 11.5, fontWeight: 500, color: MUTED }}> + {n} old</span>
   return (
     <section aria-label="Your Bids" className="bal-card" style={{ background: CARD_BG, border: `1px solid ${BORDER}`, borderRadius: 14, overflow: 'hidden' }}>
@@ -254,7 +281,7 @@ function YourBids({ streams, legacy, ethPrice, runway, low, runwayPct }: {
           { l: 'Total Bids', v: <span style={{ fontFamily: MONO, fontSize: 15, fontWeight: 700, color: TEXT }}>{streams.length}{old(legacy.length)}</span> },
           { l: 'Winning Bids', v: <span style={{ fontFamily: MONO, fontSize: 15, fontWeight: 700, color: winning + legacyWinning > 0 ? PINK : TEXT }}>{winning}{old(legacyWinning)}</span> },
           { l: 'Active Bid Total', v: <PerMonth rate={bidTotal} ethPrice={ethPrice} color={TEXT} /> },
-          { l: 'Runs Out In', v: runway === null ? <Skeleton w={110} /> : <span style={{ fontFamily: MONO, fontSize: 15, fontWeight: 700, color: low ? AMBER : TEXT, fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap' }}>{runway}</span> },
+          { l: 'Runs Out In', v: runway === null ? <Skeleton w={110} /> : <span title={runway === '∞' ? 'Covered by earnings' : undefined} style={{ fontFamily: MONO, fontSize: 15, fontWeight: 700, color: low ? AMBER : TEXT, fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap' }}>{runway}</span> },
         ].map(c => (
           <div key={c.l} style={{ padding: '12px 18px' }}>
             <div style={label}>{c.l}</div>
@@ -279,7 +306,29 @@ function YourBids({ streams, legacy, ethPrice, runway, low, runwayPct }: {
             <span style={{ flex: 1 }} />
             <ChevronDown size={16} color={MUTED} style={{ transform: open ? 'rotate(180deg)' : 'none', transition: 'transform 200ms ease' }} />
           </button>
-          {open && sorted.map(st => <PayingRow key={`${st.boardAddress}-${st.markeeAddress}`} stream={st} ethPrice={ethPrice} />)}
+          {open && (
+            <>
+              <div style={{ display: 'flex', justifyContent: 'flex-end', padding: '0 18px 10px' }}>
+                <SegToggle
+                  label="Filter bids"
+                  value={filter}
+                  onChange={setFilter}
+                  options={[
+                    { k: 'all', l: 'All', n: streams.length },
+                    { k: 'winning', l: 'Winning', n: winning },
+                    { k: 'outbid', l: 'Outbid', n: streams.length - winning },
+                  ]}
+                />
+              </div>
+              <div style={{ display: 'grid', gridTemplateColumns: BID_COLS, gap: 14, padding: '9px 18px', borderTop: `1px solid ${BORDER}`, alignItems: 'center' }}>
+                <span style={label}>Message</span>
+                <SortTh k="bid" label="Your Bid" sort={sort} onSort={onSort} />
+                <SortTh k="winning" label="Winning Bid" sort={sort} onSort={onSort} />
+              </div>
+              {list.map(st => <BidRow key={`${st.boardAddress}-${st.markeeAddress}`} stream={st} ethPrice={ethPrice} />)}
+              {list.length === 0 && <div style={{ ...quiet, padding: '14px 18px', borderTop: `1px solid ${BORDER}` }}>{filter === 'winning' ? 'None of your bids are winning right now.' : 'No outbid bids.'}</div>}
+            </>
+          )}
         </>
       )}
     </section>
@@ -420,7 +469,7 @@ export function YourBalance({ wallet, snapshot: data, failed: snapshotFailed, et
         streams={streams}
         legacy={legacy}
         ethPrice={ethPrice}
-        runway={figures ? (runway !== null ? `${rateUnknown ? 'Under ' : ''}${formatRunway(runway)}` : figures.payingRate > 0n ? 'Covered by earnings' : 'Not streaming') : null}
+        runway={figures ? (runway !== null ? `${rateUnknown ? 'Under ' : ''}${formatRunway(runway)}` : figures.payingRate > 0n ? '∞' : 'Not streaming') : null}
         low={low}
         runwayPct={runwayPct}
       />
