@@ -5,7 +5,7 @@
 // SUMMARY.md is the sidebar. A broken link, a missing page or a page left out of SUMMARY.md fails the build.
 import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, watch, writeFileSync } from 'node:fs'
 import { createServer } from 'node:http'
-import { dirname, extname, join, posix } from 'node:path'
+import { dirname, extname, join, posix, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import hljs from 'highlight.js'
 import { Marked } from 'marked'
@@ -149,11 +149,19 @@ function render(page, pages, single, links) {
 
 // Fails the build if a page could put live markup on the site, for example after a marked upgrade.
 function checkEscaping() {
-  const body = ['code', 'pre', 'kbd', 'script']
-    .flatMap(tag => [`a <${tag}> <meta http-equiv="refresh" `, `a <${tag}> <img/src=x onerror=alert(1)>`, `[a <${tag}> <meta x ](https://example.com)`])
-    .join('\n\n')
+  const body = [
+    ...['code', 'pre', 'kbd', 'script'].flatMap(tag => [`a <${tag}> <meta http-equiv="refresh" `, `a <${tag}> <img/src=x onerror=alert(1)>`, `[a <${tag}> <meta x ](https://example.com)`]),
+    '<div onclick="alert(1)">x</div>',
+    'text <b onmouseover=alert(1)>bold</b> after',
+    '<div><span><img src=x onerror=alert(1)',
+    '[<img src=x onerror=alert(1)>](https://example.com)',
+    '`<script>alert(1)</script>`',
+    '```\n<svg onload=alert(1)>\n```',
+    'a <code> <svg/onload=alert(1)> and <svg><script>alert(1)</script></svg>',
+    '| <code> | <img/src=x onerror=alert(1) |\n| --- | --- |\n| a | b |',
+  ].join('\n\n')
   const { html } = render({ file: 'escaping-check.md', key: 'check', body }, [], false, [])
-  if (/<(meta|img|script)\b/i.test(html)) throw new Error('raw HTML in a page is no longer escaped')
+  if (/<(meta|img|script|svg|div onclick|b onmouseover)\b/i.test(html)) throw new Error('raw HTML in a page is no longer escaped')
 }
 
 const MIME = { '.html': 'text/html', '.css': 'text/css', '.js': 'text/javascript', '.json': 'application/json', '.png': 'image/png', '.jpg': 'image/jpeg', '.webp': 'image/webp', '.svg': 'image/svg+xml' }
@@ -285,7 +293,9 @@ function serve() {
     let path = '/_malformed'
     try { path = posix.normalize(decodeURIComponent(new URL(req.url, 'http://x').pathname)) } catch { /* malformed */ }
     const base = path === '/' ? '/index.html' : path
-    const file = [base, `${base}.html`].map(p => at('dist', p)).find(p => extname(p) && existsSync(p))
+    // Only serve files inside dist/. On Windows an encoded backslash would otherwise climb out.
+    const inside = resolve(at('dist')) + sep
+    const file = [base, `${base}.html`].map(p => resolve(at('dist', p))).find(p => p.startsWith(inside) && extname(p) && existsSync(p))
     res.writeHead(file ? 200 : 404, { 'Content-Type': MIME[extname(file ?? '.html')] ?? 'application/octet-stream' })
     res.end(readFileSync(file ?? at('dist', '404.html')))
   }).listen(4000, '127.0.0.1', () => console.log('http://localhost:4000'))
